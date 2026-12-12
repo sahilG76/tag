@@ -29,7 +29,8 @@ This file is self-contained on purpose. Worktree, cloud and CI sessions only see
 | `packages/tokens/` | Design tokens → Swift + CSS (Style Dictionary) | — |
 | `db/migrations/` | Plain SQL migrations (dbmate) | SQL |
 | `db/seed/` | Catalog snapshot loader + fixtures for PR environments | — |
-| `docs/` | `workflow.md` (how we work), repo-level session recaps | — |
+| `docs/` | `factory.md` (how the software factory runs), `feature-map.md` (every screen and route by name), repo-level session recaps | — |
+| `scripts/` | Verification scripts workers and Sahil use to run and check changes (from SAH-72) | — |
 
 Everything we run is hosted on Railway (api, web, pipeline-worker, pipeline-cron, admin, postgres), with one environment per PR.
 
@@ -47,6 +48,27 @@ Filled in per area as M0 lands (SAH-12 to SAH-19). Until then each area's README
 - **Explore never labels taste** on cards. The only style label in the UI is on Tag detail, once saved.
 - **No gender gating.** Department is product metadata and an optional search filter only.
 
+## Comments and docstrings
+
+**No inline comments.** Code explains itself through names, types and structure. Don't leave comments explaining a workaround, a nuanced decision or a TODO. If a decision needs explaining, it belongs in the PR description, the Linear issue, or a better design.
+
+**The only comments allowed are conventions a tool requires,** for example:
+- dbmate's `-- migrate:up` / `-- migrate:down` markers;
+- linter or type-checker directives (`// eslint-disable-next-line <rule>`, `# type: ignore[<code>]`, `# noqa: <code>`), always naming the specific rule;
+- Swift `// MARK: -` section markers;
+- generated-file headers.
+
+**Document public APIs with docstrings,** in each language's official style:
+
+| Language | Style | Covers |
+|---|---|---|
+| Python | [Google style](https://sphinxcontrib-napoleon.readthedocs.io/en/latest/example_google.html) (Napoleon): summary line, then `Args:`, `Returns:`, `Raises:`, `Yields:` as needed | Modules, public classes, functions, methods |
+| TypeScript | [TSDoc](https://tsdoc.org/) `/** … */`: summary, then `@param`, `@returns`, `@throws`, `@example` as needed | Exported functions, classes, types, Hono routes (with their Zod schemas carrying field descriptions for OpenAPI) |
+| Swift | Swift markup for [DocC](https://www.swift.org/documentation/docc/) `///`: summary, then `- Parameters:`, `- Returns:`, `- Throws:` as needed | Public and internal types, functions, properties outside a single file |
+| SQL | None in migrations beyond dbmate's markers. Describe tables and columns in the tech spec | — |
+
+Private helpers whose name and signature say it all need no docstring.
+
 ## How we work
 
-@docs/workflow.md
+@docs/factory.md

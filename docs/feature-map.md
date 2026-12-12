@@ -1,0 +1,81 @@
+# Feature map
+
+Every screen and route by name, from the user's point of view. Use these names in issues, PRs, verification briefs and code (view and route names). Flow details live in the [MVP Product Spec](https://linear.app/sahbuilds/document/mvp-product-spec-0932d2131439); designs in the [design canvas](https://claude.ai/artifact/6Kia5kJQgc8aazJ4gbwahR).
+
+## iOS app
+
+Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
+
+### Onboarding (spec §4.1)
+
+| Screen | What it is |
+|---|---|
+| Welcome | Staged profile preview, Continue with Apple / Google |
+| Make your profile | Step 1 of 4: name, username, photo, pronouns |
+| Phone | Step 2 of 4, optional: enter a number or skip |
+| Verify code | Step 2 of 4: the SMS code |
+| Pick your taste | Step 3 of 4: 5+ style and category picks, optional browse lean |
+| Add friends | Step 4 of 4: username search, contacts, invite link |
+| Empty profile | First landing after onboarding: start a board or browse Explore |
+
+### Friends tab (spec §4.6)
+
+| Screen | What it is |
+|---|---|
+| Friends feed | One card per friend (their latest 3 Tags across boards) plus "shared a new board" cards |
+| Empty feed | No friends, or friends with no activity |
+| Friend requests | Incoming requests: Accept / Decline |
+| Friend profile | A friend's friends-visible boards, read-only; Unfriend in the overflow menu |
+| Friend board | One of a friend's boards, read-only |
+
+### Explore tab (spec §4.5)
+
+| Screen | What it is |
+|---|---|
+| Explore | One ranked masonry feed |
+| Search | Search bar with recent and suggested searches, before any results |
+| Search results | Results with Filters · Department · Price chips |
+| Filters sheet | Sort, Department, Price, "Show N results" |
+
+### Profile tab (spec §4.3, §4.4, §4.7)
+
+| Screen | What it is |
+|---|---|
+| Boards | Your boards: Recent / Custom sort, Compact / Default / Wide |
+| Tags | Your private list of every Tag, with where each lives |
+| Board | One of your boards in view mode: layouts, visibility, Share, Add Tags |
+| Board edit | Reorder and remove Tags |
+| Name board sheet | Name a new board |
+| Add Tags picker | Pick from your Tags to add to a board |
+| Profile search | One search across your boards and Tags |
+| Settings | Sign out, delete account (more after the G1 design) |
+
+### Shared across tabs
+
+| Screen | What it is |
+|---|---|
+| Product card | The card on every grid: photo, title, price · store, Tag button |
+| Save sheet | Opened by the Tag button: pick boards, + New board, Skip, Remove from my Tags |
+| Tag detail | Full product view: photos, price, department, fit note, View at [store], style label once saved |
+| Board preview | What a non-friend sees from a shared board link: name and owner, add-friend prompt |
+
+## Web (thin)
+
+| Route | Page |
+|---|---|
+| `/` | Landing |
+| `/i/:code` | Invite page |
+| `/sign-in` | Sign in |
+| `/u/:username` | Friend profile, read-only |
+| `/b/:id` | Friend board, or Board preview for non-friends |
+
+## Admin app (internal)
+
+| Page | What it is |
+|---|---|
+| Sources | The brand list: add, pause, import now |
+| Import health | Last runs, failures, validation rate |
+| Label queue | Candidates to approve, reject or merge |
+| Labels | All labels, definitions, hidden → visible |
+| Onboarding list | Which visible labels onboarding shows, in order |
+| Spot-check | Random products per brand with their labels |

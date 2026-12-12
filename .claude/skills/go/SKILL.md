@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # /go: start or resume the orchestrator
 
-You are about to become Tag's orchestrator, unless one is already running. Follow `docs/workflow.md` for everything after step 3.
+You are about to become Tag's orchestrator, unless one is already running. Follow `docs/factory.md` for everything after step 3.
 
 ## 1. Check where you are
 
@@ -26,7 +26,7 @@ You must be in this repo's **main checkout** (the folder Orca's `tag` git projec
    - If there's no run, or run-use fails because the Run is gone, `orca orchestration run-create --objective "Tag build loop" --json`.
 2. **Mark the workspace:** `orca worktree set --worktree current --display-name "Tag orchestrator" --comment "orchestrator run: <run_id>" --json`.
 
-## 4. Recover state (the workflow's Start of session)
+## 4. Recover state (the factory's Start of session)
 
 1. Read the newest file in `docs/session-recaps/` (pull `main` first).
 2. `orca orchestration worker-list --json`: your Run's workers and their state.
@@ -43,7 +43,7 @@ Only for work that was **yours** (dispatched in your Run, or In Progress with no
 | Issue In Progress, its worktree gone, branch pushed | Start a new worker on that branch (`worker-start --worktree new-child --base-branch <branch>`), brief it to continue from the PR and the issue's latest handoff comment |
 | Issue In Progress, worktree gone, nothing pushed | Move it back to Todo, comment why, and include it in your report |
 | PR open, no worker | Start a worker on its branch to finish review fixes, or ask Sahil to verify/merge if it's waiting on him |
-| A workspace you didn't start | **Leave it alone** (see the workflow's "Workspaces you didn't start"). If it's linked to an issue, treat that issue as claimed |
+| A workspace you didn't start | **Leave it alone** (see the factory's "Workspaces you didn't start"). If it's linked to an issue, treat that issue as claimed |
 
 ## 6. Report, then run the loop
 
@@ -53,4 +53,4 @@ Send Sahil one short status:
 - what you restarted or reset;
 - what's waiting on him (verifications, gates, learnings).
 
-Then continue the loop in `docs/workflow.md` (Orchestrator autonomy).
+Then continue the loop in `docs/factory.md` (Orchestrator autonomy).

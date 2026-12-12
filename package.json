@@ -1,0 +1,5 @@
+{
+  "name": "tag",
+  "private": true,
+  "description": "Tag monorepo: TypeScript workspaces (web, api, packages)"
+}

@@ -1,0 +1,9 @@
+{
+  "radius": {
+    "$type": "dimension",
+    "sm": { "$value": "8px", "$description": "Small thumbnails, inner tiles." },
+    "md": { "$value": "12px", "$description": "Tag cards, inputs, list buttons." },
+    "lg": { "$value": "20px", "$description": "Bulletin canvas, sheets, large cards." },
+    "pill": { "$value": "999px", "$description": "Buttons and chips (fully round ends)." }
+  }
+}

@@ -1,5 +1,9 @@
 {
   "name": "tag",
   "private": true,
-  "description": "Tag monorepo: TypeScript workspaces (web, api, packages)"
+  "description": "Tag monorepo: TypeScript workspaces (web, api, packages)",
+  "packageManager": "pnpm@12.25.1",
+  "engines": {
+    "node": ">=22"
+  }
 }

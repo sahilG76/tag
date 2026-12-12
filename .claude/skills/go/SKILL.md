@@ -1,0 +1,56 @@
+---
+name: go
+description: Start or resume the Tag orchestrator. Use when Sahil types /go in this repo's main checkout, for example after workspaces were wiped, to find the live orchestrator or become it, re-adopt its workers, reconcile lost work and continue the build loop.
+disable-model-invocation: true
+---
+
+# /go: start or resume the orchestrator
+
+You are about to become Tag's orchestrator, unless one is already running. Follow `docs/workflow.md` for everything after step 3.
+
+## 1. Check where you are
+
+You must be in this repo's **main checkout** (the folder Orca's `tag` git project points at, on branch `main`), not a worktree. If you're in a worktree, stop and tell Sahil to run `/go` from the main checkout.
+
+## 2. Is an orchestrator already running?
+
+1. `orca worktree show --worktree current --json`: read this workspace's display name, comment and live agents.
+2. The orchestrator marks its workspace with the display name **Tag orchestrator** and a comment `orchestrator run: <run_id>`.
+3. If another live agent (not you) is in this workspace and the workspace is marked, **an orchestrator exists**. Don't start a second one. Tell Sahil it's running, and offer to pass his message to it.
+4. Otherwise, continue. If the mark is there but no agent is alive, the old orchestrator died and you're taking over.
+
+## 3. Become the orchestrator
+
+1. **Resume or create the Run.**
+   - If the comment names a run, `orca orchestration run-use --id <run_id> --json`. This re-adopts that Run's surviving workers and their pending questions.
+   - If there's no run, or run-use fails because the Run is gone, `orca orchestration run-create --objective "Tag build loop" --json`.
+2. **Mark the workspace:** `orca worktree set --worktree current --display-name "Tag orchestrator" --comment "orchestrator run: <run_id>" --json`.
+
+## 4. Recover state (the workflow's Start of session)
+
+1. Read the newest file in `docs/session-recaps/` (pull `main` first).
+2. `orca orchestration worker-list --json`: your Run's workers and their state.
+3. `orca worktree ps --json`: every workspace in this project, with linked issues and PRs.
+4. Linear: issues in the Tag project that are In Progress or In Review.
+
+## 5. Reconcile
+
+Only for work that was **yours** (dispatched in your Run, or In Progress with no workspace at all):
+
+| Situation | Action |
+|---|---|
+| Worker alive in your Run | Keep supervising it. Answer any pending `question` first |
+| Issue In Progress, its worktree gone, branch pushed | Start a new worker on that branch (`worker-start --worktree new-child --base-branch <branch>`), brief it to continue from the PR and the issue's latest handoff comment |
+| Issue In Progress, worktree gone, nothing pushed | Move it back to Todo, comment why, and include it in your report |
+| PR open, no worker | Start a worker on its branch to finish review fixes, or ask Sahil to verify/merge if it's waiting on him |
+| A workspace you didn't start | **Leave it alone** (see the workflow's "Workspaces you didn't start"). If it's linked to an issue, treat that issue as claimed |
+
+## 6. Report, then run the loop
+
+Send Sahil one short status:
+- the orchestrator is up;
+- what's in flight;
+- what you restarted or reset;
+- what's waiting on him (verifications, gates, learnings).
+
+Then continue the loop in `docs/workflow.md` (Orchestrator autonomy).

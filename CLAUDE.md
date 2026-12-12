@@ -9,6 +9,7 @@ This file is self-contained on purpose. Worktree, cloud and CI sessions only see
 - **Linear** (team `SAH`, project Tag) holds the specs and every issue: https://linear.app/sahbuilds/project/tag-e2c408dd7e24
   - [MVP Tech Spec](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de): architecture, data model, API, ranking, build plan
   - [MVP Product Spec](https://linear.app/sahbuilds/document/mvp-product-spec-0932d2131439): flows, states, decisions
+  - [Costs & Guardrails](https://linear.app/sahbuilds/document/costs-and-guardrails-3c8543fb08e6): every vendor's cap and our in-code limits. Never change billing or limits
   - [Design canvas](https://claude.ai/artifact/6Kia5kJQgc8aazJ4gbwahR) · [Design system](https://claude.ai/artifact/PNy3uJt34ttxxGyhdgDmDG)
 - Specs are edited in Linear, never copied into this repo. Link to them instead.
 

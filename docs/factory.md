@@ -129,7 +129,28 @@ Recommendation: <one>
 
 Once Sahil decides, the orchestrator writes it into CLAUDE.md or this file, and that change goes through a PR like any other.
 
-**Telling Sahil:** a short message when a PR is ready for him to verify, when a milestone demo is ready, when a gate or learning is waiting on him, or when something failed that the orchestrator couldn't fix. No running commentary.
+### Things only Sahil can do
+
+Agents never create accounts, enter billing details, accept terms, or connect third parties. When an issue needs one of these, the orchestrator sends Sahil a **setup brief** as soon as it knows, not when the worker gets stuck. Only that issue waits.
+
+Examples:
+- **Accounts and billing:** creating a vendor account (Railway, Anthropic, Twilio, PostHog, Sentry, Cloudflare, Apple Developer, a domain registrar); adding a card.
+- **Settings at a vendor:** spending limits, alerts and geo permissions from the Costs & Guardrails doc.
+- **Credentials:** API keys, OAuth apps (Sign in with Apple, Google), the APNs key, App Store Connect.
+- **Integrations and access:** connecting Linear's GitHub integration, Railway's GitHub app, DNS records, refreshing GitHub token scopes.
+
+```
+Setup needed for SAH-<n>: <what>, about <minutes> minutes.
+Why: <what it unblocks>
+Steps:
+  1. Go to <link> and <action>
+  2. Set <setting> to <value> (from Costs & Guardrails)
+  3. Put <secret> in Railway → <service> → Variables as <NAME>. Never paste secrets in chat
+Done when: <how you or I can confirm it worked>
+Reply "done" and I'll continue.
+```
+
+**Telling Sahil:** a short message when a PR is ready for him to verify, when a setup brief needs him, when a milestone demo is ready, when a gate or learning is waiting on him, or when something failed that the orchestrator couldn't fix. No running commentary.
 
 ## Orca setup
 

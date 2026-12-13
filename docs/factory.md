@@ -80,8 +80,9 @@ SAH-<n>: <title> is ready for you to check. PR: <url>
 What changed: <one or two sentences, in product terms>
 
 Try it:
-  iOS:  in Orca, open worktree sah-<n>-<slug> → open apps/ios in Xcode → pick scheme <scheme>
-        and an iPhone simulator → Run (⌘R). Point it at the PR environment: <how>.
+  iOS:  in Orca, open worktree sah-<n>-<slug> and run
+        `scripts/verify-ios --screen <screen> --api <PR environment api URL>`, then use the simulator.
+        Or open apps/ios in Xcode → scheme Tag and an iPhone simulator → Run (⌘R).
   Web:  open <Railway PR environment URL>, or run `<command>` in the worktree and open <localhost URL>.
 
 Check:
@@ -170,7 +171,7 @@ Reply "done" and I'll continue.
 3. Build only what the issue scopes. Note anything out of scope for the orchestrator instead of doing it. Delete code you replace; leave no workarounds, deprecated paths, TODOs or explanatory comments (see CLAUDE.md, Comments and docstrings).
 4. If unsure, ask the orchestrator (`ask`), then end your turn; Orca wakes you with the answer. Never change billing, limits, secrets, CI or Claude docs without an approved decision.
 5. Run the checks for every area you touched (see CLAUDE.md, Build, test, run).
-6. Run the issue's **Done when** steps, including its demo step in the simulator when it has one. Use the verification scripts in `scripts/` once they exist. Keep evidence that fits the change: test output for logic, screenshots for UI, and a short recording only when a flow's transitions are the point and a screenshot can't show them.
+6. Run the issue's **Done when** steps, including its demo step in the simulator when it has one. Use the verification scripts in `scripts/` (`scripts/verify-ios` for iOS). Keep evidence that fits the change: test output for logic, screenshots for UI, and a short recording only when a flow's transitions are the point and a screenshot can't show them.
 7. Push the branch and open a PR with `gh pr create`:
    - title: `SAH-<n>: <issue title>`
    - body: what changed, how it was tested, the Done-when evidence, the Railway PR environment URL, and `Fixes SAH-<n>`.

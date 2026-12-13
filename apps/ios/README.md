@@ -30,6 +30,10 @@ Release builds always use production. Debug builds use production unless told ot
 - In the app: Explore → the server button → paste a PR environment's `api` URL (from the PR's Railway deployment) → Use this PR environment. It is remembered until you choose Use production.
 - At launch: pass `-apiBaseURL <url>`, e.g. `xcrun simctl launch booted com.sahbuilds.tag -apiBaseURL http://localhost:3000`. A local API serves the dev route only when started with `DEV_ROUTES=1`.
 
+## Deep links
+
+`tag://friends`, `tag://explore` and `tag://profile` open a tab, e.g. `xcrun simctl openurl booted tag://profile`. [`scripts/verify-ios`](../../scripts/verify-ios) uses them to screenshot a screen.
+
 ## Developer-only Explore
 
 Debug builds show seed products from `GET /v1/dev/products` on the Explore tab, without signing in. The screen and its sheet sit in `#if DEBUG`, so release builds leave them out, and the route answers `404` in production. Product photos load once the `TAG_IMAGE_BASE_URL` build setting names the image CDN; until then cards show the placeholder.

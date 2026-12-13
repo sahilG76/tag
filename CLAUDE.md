@@ -39,6 +39,17 @@ Everything we run is hosted on Railway (api, web, pipeline-worker, pipeline-cron
 
 Filled in per area as M0 lands (SAH-12 to SAH-19). Until then each area's README says what's there.
 
+### Verify an iOS change
+
+`scripts/verify-ios` builds the app from the current worktree, runs it in a simulator against an API, opens a screen by deep link and saves a screenshot to `.build/verify-ios/out/`:
+
+```sh
+scripts/verify-ios --screen Explore --api https://api-tag-pr-<n>.up.railway.app
+scripts/verify-ios --screen Profile --api http://localhost:3000 --record
+```
+
+Screens are the tabs from `docs/feature-map.md` (`Friends`, `Explore`, `Profile`; debug builds show the dev Explore screen on Explore). `--record` also saves an `.mp4`; `--device`, `--wait` and `--skip-build` are in `--help`. Attach the files as Done-when evidence.
+
 ## Conventions
 
 - **Table ownership:** the pipeline writes only catalog and label tables; the API writes only user tables. Each reads the other's. `jobs` is the one shared table (the API enqueues, the pipeline runs).

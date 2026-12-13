@@ -1,7 +1,7 @@
 import DesignTokens
 import SwiftUI
 
-/// The app's three tabs on the system's floating tab bar: Friends, Explore and Profile.
+/// The app's three tabs on the system's floating tab bar: Friends, Explore and Profile. A deep link such as `tag://explore` selects a tab.
 struct RootView: View {
     @State private var selection: AppTab = .explore
 
@@ -19,6 +19,9 @@ struct RootView: View {
         }
         .tint(Theme.colors.text)
         .preferredColorScheme(.dark)
+        .onOpenURL { url in
+            if let tab = AppTab(deepLink: url) { selection = tab }
+        }
     }
 }
 

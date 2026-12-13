@@ -11,7 +11,7 @@ const header = "# Generated from services/api by `pnpm openapi:generate`. Do not
  * @returns The OpenAPI document as a YAML string.
  */
 export function renderOpenApiYaml(): string {
-  const app = createApp({ db: createOfflineDb(), minAppVersion: "0.0.0" });
+  const app = createApp({ db: createOfflineDb(), minAppVersion: "0.0.0", devRoutes: true });
   const document = app.getOpenAPI31Document({
     openapi: "3.1.0",
     info: { title: "Tag API", version: "1.0.0" },

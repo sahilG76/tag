@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadEnv } from "../src/env.js";
+import { devRoutesEnabled, loadEnv } from "../src/env.js";
 
 const base = { DATABASE_URL: "postgres://localhost:5432/tag_test" };
 
@@ -18,5 +18,45 @@ describe("loadEnv", () => {
 
   it.each(["latest", "42", "v1.2.0"])("rejects MIN_APP_VERSION %s", (version) => {
     expect(() => loadEnv({ ...base, MIN_APP_VERSION: version })).toThrow(/MAJOR\.MINOR/);
+  });
+});
+
+describe("devRoutesEnabled", () => {
+  const production = "prod-env-id";
+
+  it("mounts dev routes in a Railway PR environment", () => {
+    expect(devRoutesEnabled({ RAILWAY_ENVIRONMENT_ID: "pr-env-id", PRODUCTION_ENVIRONMENT_ID: production })).toBe(true);
+  });
+
+  it("never mounts dev routes in production", () => {
+    expect(
+      devRoutesEnabled({ RAILWAY_ENVIRONMENT_ID: production, PRODUCTION_ENVIRONMENT_ID: production, DEV_ROUTES: "1" }),
+    ).toBe(false);
+  });
+
+  it("fails closed on Railway when PRODUCTION_ENVIRONMENT_ID is missing", () => {
+    expect(devRoutesEnabled({ RAILWAY_ENVIRONMENT_ID: "pr-env-id" })).toBe(false);
+  });
+
+  it("fails closed on Railway when PRODUCTION_ENVIRONMENT_ID is empty", () => {
+    expect(devRoutesEnabled({ RAILWAY_ENVIRONMENT_ID: "pr-env-id", PRODUCTION_ENVIRONMENT_ID: "" })).toBe(false);
+  });
+
+  it("fails closed when RAILWAY_ENVIRONMENT_ID is empty", () => {
+    expect(
+      devRoutesEnabled({ RAILWAY_ENVIRONMENT_ID: "", PRODUCTION_ENVIRONMENT_ID: production, DEV_ROUTES: "1" }),
+    ).toBe(false);
+  });
+
+  it("fails closed when RAILWAY_ENVIRONMENT_ID is missing and DEV_ROUTES is not set", () => {
+    expect(devRoutesEnabled({ PRODUCTION_ENVIRONMENT_ID: production })).toBe(false);
+  });
+
+  it.each(["0", "", "true", "yes"])("fails closed locally when DEV_ROUTES is %j", (value) => {
+    expect(devRoutesEnabled({ DEV_ROUTES: value })).toBe(false);
+  });
+
+  it("mounts dev routes locally with DEV_ROUTES=1", () => {
+    expect(devRoutesEnabled({ DEV_ROUTES: "1" })).toBe(true);
   });
 });

@@ -1,5 +1,35 @@
 # iOS app
 
-SwiftUI, iOS 26+. The Xcode project is created in SAH-18 (app shell). See [MVP Tech Spec §7](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de).
+SwiftUI, iOS 26+, with Observation. See [MVP Tech Spec §7](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de).
 
-The API client is a local Swift package, [`Packages/APIClient`](Packages/APIClient), generated from `packages/contract/openapi.yaml`.
+| Path | What |
+|---|---|
+| `Tag.xcodeproj` | The app (`Tag`) and its unit tests (`TagTests`), scheme `Tag`. Folders are synchronized: add files on disk, not in the project |
+| `Tag/` | App sources: `App/` (entry, floating tab bar), one folder per tab, `Networking/` (API environment and client), `Dev/` (debug-only screens) |
+| `TagTests/` | Swift Testing unit tests |
+| [`Packages/APIClient`](Packages/APIClient) | Client generated from `packages/contract/openapi.yaml` |
+| `Packages/DesignTokens` | The generated `Theme` from `packages/tokens` (symlinked) |
+
+Images load through [Nuke](https://github.com/kean/Nuke) (`NukeUI`), resolved by Xcode from `Package.resolved`.
+
+## Run it
+
+Open `Tag.xcodeproj` in Xcode 26, pick the `Tag` scheme and an iPhone simulator, and Run (⌘R). The first time, Xcode asks to trust the `OpenAPIGenerator` plugin: choose Trust & Enable.
+
+From the command line:
+
+```sh
+xcodebuild test -project Tag.xcodeproj -scheme Tag \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -skipPackagePluginValidation
+```
+
+## API environment
+
+Release builds always use production. Debug builds use production unless told otherwise:
+
+- In the app: Explore → the server button → paste a PR environment's `api` URL (from the PR's Railway deployment) → Use this PR environment. It is remembered until you choose Use production.
+- At launch: pass `-apiBaseURL <url>`, e.g. `xcrun simctl launch booted com.sahbuilds.tag -apiBaseURL http://localhost:3000`. A local API serves the dev route only when started with `DEV_ROUTES=1`.
+
+## Developer-only Explore
+
+Debug builds show seed products from `GET /v1/dev/products` on the Explore tab, without signing in. The screen and its sheet sit in `#if DEBUG`, so release builds leave them out, and the route answers `404` in production. Product photos load once the `TAG_IMAGE_BASE_URL` build setting names the image CDN; until then cards show the placeholder.

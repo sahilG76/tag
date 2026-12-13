@@ -11,6 +11,86 @@ components:
       oneOf:
         - $ref: "#/components/schemas/InvalidAppVersion"
         - $ref: "#/components/schemas/InvalidRequest"
+    DevProductCard:
+      properties:
+        available:
+          description: False once the store stops listing it.
+          type: boolean
+        brand:
+          type:
+            - string
+            - "null"
+        currency:
+          description: ISO 4217 code.
+          example: USD
+          type: string
+        id:
+          format: uuid
+          type: string
+        image:
+          $ref: "#/components/schemas/DevProductImage"
+        priceCents:
+          description: Price in the currency's minor unit.
+          example: 18800
+          type:
+            - integer
+            - "null"
+        store:
+          description: The store's display name.
+          type: string
+        tagged:
+          description: "Whether the viewer has tagged it. Always false: this route has no
+            viewer."
+          type: boolean
+        title:
+          type: string
+      required:
+        - id
+        - title
+        - brand
+        - store
+        - priceCents
+        - currency
+        - image
+        - tagged
+        - available
+      type: object
+    DevProductImage:
+      description: The main photo, or null before images are copied.
+      properties:
+        blurhash:
+          description: Placeholder shown while the image loads.
+          type:
+            - string
+            - "null"
+        height:
+          description: Height in pixels.
+          example: 1350
+          type: integer
+        key:
+          description: The image's key on the CDN.
+          type: string
+        width:
+          description: Width in pixels.
+          example: 1080
+          type: integer
+      required:
+        - key
+        - width
+        - height
+        - blurhash
+      type:
+        - object
+        - "null"
+    DevProducts:
+      properties:
+        products:
+          items:
+            $ref: "#/components/schemas/DevProductCard"
+          type: array
+      required:
+        - products
+      type: object
     Health:
       properties:
         db:
@@ -82,6 +162,34 @@ info:
   version: 1.0.0
 openapi: 3.1.0
 paths:
+  /v1/dev/products:
+    get:
+      description: Served only outside production, without a session. The real product
+        endpoints replace it.
+      operationId: listDevProducts
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DevProducts"
+          description: Listed products, newest first, at most 100.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      summary: List seed products for the developer-only Explore screen
+      tags:
+        - dev
   /v1/health:
     get:
       operationId: getHealth

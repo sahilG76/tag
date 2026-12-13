@@ -1,0 +1,35 @@
+import DesignTokens
+import SwiftUI
+
+/// The app's three tabs on the system's floating tab bar: Friends, Explore and Profile.
+struct RootView: View {
+    @State private var selection: AppTab = .explore
+
+    var body: some View {
+        TabView(selection: $selection) {
+            Tab("Friends", systemImage: "person.2", value: AppTab.friends) {
+                FriendsFeedView()
+            }
+            Tab("Explore", systemImage: "safari", value: AppTab.explore) {
+                ExploreView()
+            }
+            Tab("Profile", systemImage: "square.grid.2x2", value: AppTab.profile) {
+                ProfileView()
+            }
+        }
+        .tint(Theme.colors.text)
+        .preferredColorScheme(.dark)
+    }
+}
+
+/// The tabs on the floating tab bar.
+enum AppTab: Hashable {
+    case friends
+    case explore
+    case profile
+}
+
+#Preview {
+    RootView()
+        .environment(APIStore())
+}

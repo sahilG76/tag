@@ -15,21 +15,36 @@ final class DevExploreModel {
     }
 
     private(set) var phase: Phase = .loading
+    private(set) var environment: APIEnvironment?
 
-    /// Fetches products, replacing whatever was shown. A cancelled load, such as one dropped when the
-    /// environment changes, leaves the phase as it was instead of showing an error or stale products.
+    /// Fetches products from an environment, replacing whatever was shown.
     ///
-    /// - Parameter fetch: Returns the products to show.
-    func load(_ fetch: () async throws -> [ProductCard]) async {
-        if case .failed = phase { phase = .loading }
+    /// Switching to a new environment shows `.loading` at once, so the old environment's products never stay
+    /// on screen. A result is dropped when its load was cancelled, or when the environment changed while it was
+    /// in flight, so a refresh started before a switch never overwrites the new environment's products.
+    ///
+    /// - Parameters:
+    ///   - environment: The environment `fetch` reads from.
+    ///   - fetch: Returns the products to show.
+    func load(from environment: APIEnvironment, _ fetch: () async throws -> [ProductCard]) async {
+        if environment != self.environment {
+            self.environment = environment
+            phase = .loading
+        } else if case .failed = phase {
+            phase = .loading
+        }
         do {
             let products = try await fetch()
-            guard !Task.isCancelled else { return }
+            guard isCurrent(environment) else { return }
             phase = .loaded(products)
         } catch {
-            guard !Task.isCancelled, !TagAPI.isCancellation(error) else { return }
+            guard isCurrent(environment), !TagAPI.isCancellation(error) else { return }
             phase = .failed(String(describing: error))
         }
+    }
+
+    private func isCurrent(_ environment: APIEnvironment) -> Bool {
+        !Task.isCancelled && environment == self.environment
     }
 }
 #endif

@@ -35,9 +35,13 @@ struct DevExploreView: View {
             ProgressView()
                 .tint(Theme.colors.muted)
         case .failed(let message):
-            DevMessageView(title: "Couldn't load products", message: message, host: api.environment.baseURL.host())
+            DevMessageView(title: "Couldn't load products", message: message, host: api.environment.baseURL.host()) {
+                Task { await load() }
+            }
         case .loaded(let products) where products.isEmpty:
-            DevMessageView(title: "No products", message: "This environment has no listed products.", host: api.environment.baseURL.host())
+            DevMessageView(title: "No products", message: "This environment has no listed products.", host: api.environment.baseURL.host()) {
+                Task { await load() }
+            }
         case .loaded(let products):
             ScrollView {
                 LazyVGrid(columns: columns, spacing: Theme.Spacing.space4) {
@@ -51,7 +55,7 @@ struct DevExploreView: View {
 
     private func load() async {
         let client = api.client
-        await model.load {
+        await model.load(from: api.environment) {
             try await client.listDevProducts().ok.body.json.products.map(ProductCard.init)
         }
     }
@@ -112,8 +116,16 @@ private struct DevMessageView: View {
     let title: String
     let message: String
     let host: String?
+    let retry: () -> Void
 
     var body: some View {
+        ScrollView {
+            messageStack
+                .containerRelativeFrame(.vertical)
+        }
+    }
+
+    private var messageStack: some View {
         VStack(spacing: Theme.Spacing.space2) {
             Text(title)
                 .font(Theme.Typography.heading.font)
@@ -126,6 +138,10 @@ private struct DevMessageView: View {
                     .font(Theme.Typography.caption.font)
                     .foregroundStyle(Theme.colors.muted)
             }
+            Button("Retry", action: retry)
+                .buttonStyle(.bordered)
+                .tint(Theme.colors.lavender)
+                .padding(.top, Theme.Spacing.space2)
         }
         .multilineTextAlignment(.center)
         .padding(Theme.Spacing.space6)

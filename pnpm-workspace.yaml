@@ -3,3 +3,5 @@ packages:
   - "services/api"
   - "packages/*"
   - ".railway"
+allowBuilds:
+  esbuild: true

@@ -1,0 +1,117 @@
+# Generated from services/api by `pnpm openapi:generate`. Do not edit by hand.
+components:
+  parameters: {}
+  schemas:
+    BadRequest:
+      discriminator:
+        mapping:
+          invalid_app_version: "#/components/schemas/InvalidAppVersion"
+          invalid_request: "#/components/schemas/InvalidRequest"
+        propertyName: error
+      oneOf:
+        - $ref: "#/components/schemas/InvalidAppVersion"
+        - $ref: "#/components/schemas/InvalidRequest"
+    Health:
+      properties:
+        db:
+          description: Whether Postgres answered a query.
+          enum:
+            - ok
+            - error
+          type: string
+        status:
+          description: Overall API health.
+          enum:
+            - ok
+            - degraded
+          type: string
+      required:
+        - status
+        - db
+      type: object
+    InvalidAppVersion:
+      properties:
+        error:
+          enum:
+            - invalid_app_version
+          type: string
+      required:
+        - error
+      type: object
+    InvalidRequest:
+      properties:
+        error:
+          enum:
+            - invalid_request
+          type: string
+        issues:
+          description: One entry per field that failed validation.
+          items:
+            properties:
+              message:
+                type: string
+              path:
+                description: Dotted path to the invalid field.
+                example: limit
+                type: string
+            required:
+              - path
+              - message
+            type: object
+          type: array
+      required:
+        - error
+        - issues
+      type: object
+    UpgradeRequired:
+      properties:
+        error:
+          enum:
+            - upgrade_required
+          type: string
+        minVersion:
+          description: Lowest app version the API accepts.
+          example: 1.2.0
+          type: string
+      required:
+        - error
+        - minVersion
+      type: object
+info:
+  title: Tag API
+  version: 1.0.0
+openapi: 3.1.0
+paths:
+  /v1/health:
+    get:
+      operationId: getHealth
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+          description: The API and its database are up.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+          description: The API is up but its database is not answering.
+      summary: Report API and database health
+      tags:
+        - health
+webhooks: {}

@@ -1,5 +1,13 @@
 {
   "name": "tag",
   "private": true,
-  "description": "Tag monorepo: TypeScript workspaces (web, api, packages)"
+  "description": "Tag monorepo: TypeScript workspaces (web, api, packages)",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "openapi:generate": "pnpm --filter @tag/api openapi:generate",
+    "openapi:check": "pnpm --filter @tag/api openapi:check"
+  }
 }

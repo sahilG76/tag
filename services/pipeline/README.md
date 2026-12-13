@@ -53,4 +53,3 @@ Run from `services/pipeline`:
 |---|---|---|
 | `DATABASE_URL` | required | Postgres connection URL |
 | `PORT` | `8080` | Worker's internal HTTP port |
-

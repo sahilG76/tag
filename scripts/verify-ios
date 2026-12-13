@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Usage: scripts/verify-ios --screen <name> [options]
+
+Builds the iOS app from this worktree, runs it in a simulator, opens a screen
+by deep link and saves a screenshot (and optionally a recording).
+
+  --screen <name>     Screen from docs/feature-map.md: Friends, Explore or Profile
+  --api <url>         API origin, e.g. https://api-tag-pr-12.up.railway.app or
+                      http://localhost:3000. Default: production
+  --device <name>     Simulator name. Default: iPhone 17 Pro
+  --out <dir>         Where to save files. Default: .build/verify-ios/out
+  --wait <seconds>    How long the screen settles before the screenshot. Default: 5
+  --record            Also save a recording from launch to the screenshot
+  --skip-build        Reuse the last build
+  -h, --help          Show this help
+USAGE
+}
+
+die() { echo "verify-ios: $*" >&2; exit 1; }
+
+repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+screen="" api="" device="iPhone 17 Pro" out="$repo/.build/verify-ios/out" settle=5 record=0 build=1
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --screen) screen=${2:?}; shift 2 ;;
+    --api) api=${2:?}; shift 2 ;;
+    --device) device=${2:?}; shift 2 ;;
+    --out) out=${2:?}; shift 2 ;;
+    --wait) settle=${2:?}; shift 2 ;;
+    --record) record=1; shift ;;
+    --skip-build) build=0; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; die "unknown option: $1" ;;
+  esac
+done
+
+[[ -n "$screen" ]] || { usage >&2; die "--screen is required"; }
+route=$(tr '[:upper:]' '[:lower:]' <<<"$screen")
+case "$route" in
+  friends|explore|profile) ;;
+  *) die "unknown screen '$screen'. Routes: Friends, Explore, Profile" ;;
+esac
+
+bundle_id=com.sahbuilds.tag
+if [[ -z "$api" ]]; then
+  api=$(sed -n 's/.*productionURL = URL(string: "\(.*\)")!.*/\1/p' "$repo/apps/ios/Tag/Networking/APIEnvironment.swift")
+  [[ -n "$api" ]] || die "couldn't read the production URL from APIEnvironment.swift"
+fi
+derived="$repo/.build/verify-ios/DerivedData"
+app="$derived/Build/Products/Debug-iphonesimulator/Tag.app"
+
+udid=$(xcrun simctl list devices available -j | python3 -c '
+import json, sys
+name = sys.argv[1]
+devices = [d for runtime in json.load(sys.stdin)["devices"].values() for d in runtime if d["name"] == name]
+devices.sort(key=lambda d: d["state"] != "Booted")
+print(devices[0]["udid"] if devices else "")
+' "$device")
+[[ -n "$udid" ]] || die "no available simulator named '$device' (see: xcrun simctl list devices available)"
+
+if [[ $build -eq 1 ]]; then
+  echo "Building Tag (Debug) for ${device}…"
+  log="$repo/.build/verify-ios/build.log"
+  mkdir -p "$(dirname "$log")"
+  xcodebuild build \
+    -project "$repo/apps/ios/Tag.xcodeproj" -scheme Tag -configuration Debug \
+    -destination "platform=iOS Simulator,id=$udid" \
+    -derivedDataPath "$derived" \
+    -skipPackagePluginValidation -skipMacroValidation >"$log" 2>&1 \
+    || { tail -30 "$log" >&2; die "build failed, full log: $log"; }
+fi
+[[ -d "$app" ]] || die "no build at $app; run without --skip-build"
+
+echo "Booting ${device} (${udid})…"
+xcrun simctl bootstatus "$udid" -b >/dev/null
+open -a Simulator --args -CurrentDeviceUDID "$udid"
+xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
+
+xcrun simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
+xcrun simctl install "$udid" "$app"
+xcrun simctl spawn "$udid" defaults write com.apple.launchservices.schemeapproval \
+  "com.apple.CoreSimulator.CoreSimulatorBridge-->tag" -string "$bundle_id"
+
+mkdir -p "$out"
+stamp=$(date +%Y%m%d-%H%M%S)
+base="$out/$route-$stamp"
+
+recorder=""
+stop_recorder() {
+  [[ -n "$recorder" ]] || return 0
+  kill -INT "$recorder" 2>/dev/null || true
+  wait "$recorder" || true
+  recorder=""
+  echo "Recording:  $base.mp4"
+}
+trap stop_recorder EXIT
+
+if [[ $record -eq 1 ]]; then
+  xcrun simctl io "$udid" recordVideo --codec h264 --force "$base.mp4" >/dev/null 2>&1 &
+  recorder=$!
+  sleep 1
+fi
+
+echo "API: $api"
+xcrun simctl launch "$udid" "$bundle_id" -apiBaseURL "$api" >/dev/null
+sleep 2
+xcrun simctl openurl "$udid" "tag://$route"
+sleep "$settle"
+
+xcrun simctl io "$udid" screenshot "$base.png" >/dev/null
+echo "Screenshot: $base.png"

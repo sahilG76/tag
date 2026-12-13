@@ -10,7 +10,7 @@ by deep link and saves a screenshot (and optionally a recording).
 
   --screen <name>     Screen from docs/feature-map.md: Friends, Explore or Profile
   --api <url>         API origin, e.g. https://api-tag-pr-12.up.railway.app or
-                      http://localhost:3000. Default: the app's stored choice (production)
+                      http://localhost:3000. Default: production
   --device <name>     Simulator name. Default: iPhone 17 Pro
   --out <dir>         Where to save files. Default: .build/verify-ios/out
   --wait <seconds>    How long the screen settles before the screenshot. Default: 5
@@ -47,6 +47,10 @@ case "$route" in
 esac
 
 bundle_id=com.sahbuilds.tag
+if [[ -z "$api" ]]; then
+  api=$(sed -n 's/.*productionURL = URL(string: "\(.*\)")!.*/\1/p' "$repo/apps/ios/Tag/Networking/APIEnvironment.swift")
+  [[ -n "$api" ]] || die "couldn't read the production URL from APIEnvironment.swift"
+fi
 derived="$repo/.build/verify-ios/DerivedData"
 app="$derived/Build/Products/Debug-iphonesimulator/Tag.app"
 
@@ -87,25 +91,26 @@ stamp=$(date +%Y%m%d-%H%M%S)
 base="$out/$route-$stamp"
 
 recorder=""
+stop_recorder() {
+  [[ -n "$recorder" ]] || return 0
+  kill -INT "$recorder" 2>/dev/null || true
+  wait "$recorder" || true
+  recorder=""
+  echo "Recording:  $base.mp4"
+}
+trap stop_recorder EXIT
+
 if [[ $record -eq 1 ]]; then
   xcrun simctl io "$udid" recordVideo --codec h264 --force "$base.mp4" >/dev/null 2>&1 &
   recorder=$!
   sleep 1
 fi
 
-launch_args=()
-[[ -n "$api" ]] && launch_args=(-apiBaseURL "$api")
-echo "Launching${api:+ against $api}…"
-xcrun simctl launch "$udid" "$bundle_id" ${launch_args[@]+"${launch_args[@]}"} >/dev/null
+echo "API: $api"
+xcrun simctl launch "$udid" "$bundle_id" -apiBaseURL "$api" >/dev/null
 sleep 2
 xcrun simctl openurl "$udid" "tag://$route"
 sleep "$settle"
 
-xcrun simctl io "$udid" screenshot "$base.png" >/dev/null 2>&1
+xcrun simctl io "$udid" screenshot "$base.png" >/dev/null
 echo "Screenshot: $base.png"
-
-if [[ -n "$recorder" ]]; then
-  kill -INT "$recorder"
-  wait "$recorder" || true
-  echo "Recording:  $base.mp4"
-fi

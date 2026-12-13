@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { createDb } from "../src/db.js";
+import { startBlackhole } from "./blackhole.js";
 import { testDb } from "./db.js";
 
 describe("GET /v1/health", () => {
@@ -29,4 +30,16 @@ describe("GET /v1/health", () => {
     expect(res.status).toBe(503);
     expect(await res.json()).toEqual({ status: "degraded", db: "error" });
   });
+
+  it("answers 503 instead of hanging when Postgres never responds", async () => {
+    const blackhole = await startBlackhole();
+    const silentDb = createDb(blackhole.url, { connectMs: 200, queryMs: 200 });
+    const app = createApp({ db: silentDb, minAppVersion: "0.0.0" });
+
+    const res = await app.request("/v1/health");
+
+    expect(res.status).toBe(503);
+    await silentDb.destroy();
+    await blackhole.close();
+  }, 2000);
 });

@@ -36,9 +36,9 @@ The two `openapi:*` scripts also run from the repo root. Regenerate and commit t
 | Variable | Default | Meaning |
 |---|---|---|
 | `DATABASE_URL` | required | Postgres connection URL |
-| `MIN_APP_VERSION` | `0.0.0` | Requests with a lower `X-App-Version` get `426` |
+| `MIN_APP_VERSION` | `0.0.0` | `MAJOR.MINOR[.PATCH]`; requests with a lower `X-App-Version` get `426`. Empty counts as unset |
 | `PORT` | `3000` | HTTP port |
 
 ## Routes
 
-Every route is defined with `defineRoute` (`src/routes/define-route.ts`) under `/v1`, so the `400` and `426` responses from the `X-App-Version` middleware appear in the spec for each one. Requests without the header pass through.
+Every route is defined with `defineRoute` (`src/routes/define-route.ts`) under `/v1`, so the `400` and `426` responses from the `X-App-Version` middleware appear in the spec for each one. Requests without the header pass through; a header that is not `MAJOR.MINOR[.PATCH]` gets `400`.

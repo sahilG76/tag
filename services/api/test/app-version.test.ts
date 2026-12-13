@@ -33,12 +33,15 @@ describe("X-App-Version middleware", () => {
     expect((await health()).status).toBe(200);
   });
 
-  it("answers 400 to a header that is not a version", async () => {
-    const res = await health("banana");
+  it.each(["banana", "42", "build-7", "iOS 17.4", "1.2.3.4", "v1.2.0", "1.2.0-beta"])(
+    "answers 400 to the malformed header %s",
+    async (version) => {
+      const res = await health(version);
 
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "invalid_app_version" });
-  });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "invalid_app_version" });
+    },
+  );
 
   it("refuses to start with an invalid minimum", () => {
     expect(() => createApp({ db, minAppVersion: "latest" })).toThrow(/MIN_APP_VERSION/);

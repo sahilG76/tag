@@ -10,6 +10,12 @@ const placeholderBuild = (watchPatterns: string[]) => ({
 
 const pipelineFiles = ["/services/pipeline/**"];
 
+const pipelineBuild = {
+  builder: "DOCKERFILE" as const,
+  dockerfilePath: "/services/pipeline/Dockerfile",
+  watchPatterns: pipelineFiles,
+};
+
 const productionEnvironmentId = "dfbdede9-683c-4a14-841c-b9f69ce80bf6";
 
 export default defineRailway(() => {
@@ -56,18 +62,19 @@ export default defineRailway(() => {
 
   const pipelineWorker = service("pipeline-worker", {
     source: repo,
-    build: placeholderBuild(pipelineFiles),
+    build: pipelineBuild,
+    start: "tag-pipeline-worker",
     healthcheck: "/health",
     healthcheckTimeout: 60,
     deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 5 },
     replicas: { iad: 1 },
-    env: { DATABASE_URL: db.env.DATABASE_URL },
+    env: { DATABASE_URL: db.env.DATABASE_URL, PORT: "8080" },
   });
 
   const pipelineCron = service("pipeline-cron", {
     source: repo,
-    build: placeholderBuild(pipelineFiles),
-    start: "node -e \"console.log(process.env.RAILWAY_SERVICE_NAME + ' placeholder run')\"",
+    build: pipelineBuild,
+    start: "tag-pipeline-cron",
     deploy: { cronSchedule: "0 7 * * *", restartPolicyType: "NEVER" },
     replicas: { iad: 1 },
     env: { DATABASE_URL: db.env.DATABASE_URL },

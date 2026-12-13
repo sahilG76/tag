@@ -6,9 +6,9 @@ Everything Tag runs on Railway is declared in [`railway.ts`](railway.ts) (Railwa
 |---|---|---|
 | `api` | Hono API, health check `GET /v1/health`. Pre-deploy runs migrations, and the seed outside production (`PRODUCTION_ENVIRONMENT_ID`) | `services/api`, `db` |
 | `web` | Placeholder until SAH-64 | `placeholder.Dockerfile` |
-| `pipeline-worker` | Placeholder until SAH-19 | `placeholder.Dockerfile` |
-| `pipeline-cron` | Placeholder cron until SAH-19 | `placeholder.Dockerfile` |
-| `admin` | Placeholder until SAH-19 | `placeholder.Dockerfile` |
+| `pipeline-worker` | Jobs worker, health check `GET /health` on the private network | `services/pipeline/Dockerfile` |
+| `pipeline-cron` | Cron at 07:00 UTC that enqueues scheduled jobs | `services/pipeline/Dockerfile` |
+| `admin` | Placeholder until SAH-22 | `placeholder.Dockerfile` |
 | `postgres` | Postgres, private networking only | — |
 | `images` | Object Storage bucket | — |
 

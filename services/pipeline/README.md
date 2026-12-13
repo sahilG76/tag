@@ -1,3 +1,50 @@
 # Pipeline
 
-Python (uv): catalog import, images, LLM labeling, label growth, admin app (Streamlit). Writes catalog data only. Created in SAH-19. See [MVP Tech Spec §4](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de).
+Python (uv): catalog import, images, LLM labeling, label growth, admin app (Streamlit). Writes catalog and label tables, and `jobs` status, only. See [MVP Tech Spec §4](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de).
+
+## Services
+
+| Railway service | Command | What it does |
+|---|---|---|
+| `pipeline-worker` | `tag-pipeline-worker` | Always on. Claims `jobs` rows with `FOR UPDATE SKIP LOCKED` and runs their handler. Serves `GET /health` on `PORT` (private network) |
+| `pipeline-cron` | `tag-pipeline-cron` | Railway cron (07:00 UTC). Enqueues each job kind due today, unless one is already queued or running, then exits |
+
+Both build from [`Dockerfile`](Dockerfile) with the repo root as the build context.
+
+## Jobs
+
+- **Enqueue** from Python with `jobs.enqueue`, or from SQL: `insert into jobs (kind, payload) values ('heartbeat', '{}')`.
+- **Handlers** live in `handlers.HANDLERS`, keyed by `kind`. A job with an unknown kind fails at once.
+- **Retries:** a handler that raises is retried up to 5 attempts, waiting 30 s, then doubling up to 1 hour. The traceback is stored in `jobs.error`. Raise `PermanentJobError` to fail without retrying.
+- **Crashed workers:** a `running` job locked for over 15 minutes is claimed again.
+- **Schedules** live in `cron.SCHEDULES`. Today the only one is `heartbeat`, daily.
+
+## Local setup (macOS)
+
+```sh
+brew install uv postgresql@18
+uv sync
+```
+
+Tests create a scratch database per run and migrate it with `pnpm --filter @tag/db migrate`, so run `pnpm install` at the repo root first. Postgres must be 18 (the schema uses `uuidv7()`).
+
+## Commands
+
+Run from `services/pipeline`:
+
+| Command | What it does |
+|---|---|
+| `uv run ruff check .` / `uv run ruff format .` | Lint / format |
+| `uv run mypy` | Strict type check of `src` and `tests` |
+| `uv run pytest` | Tests against `DATABASE_URL` (default `postgres://localhost:5432/tag_test?sslmode=disable`) |
+| `uv run tag-pipeline-worker` | Run the worker |
+| `uv run tag-pipeline-cron` | Enqueue today's jobs once |
+
+`src/tag_pipeline/schema.py` is generated from the migrated schema; regenerate it with `pnpm --filter @tag/db types`.
+
+## Environment
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATABASE_URL` | required | Postgres connection URL |
+| `PORT` | `8080` | Worker's internal HTTP port |

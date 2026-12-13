@@ -37,3 +37,9 @@ Release builds always use production. Debug builds use production unless told ot
 ## Developer-only Explore
 
 Debug builds show seed products from `GET /v1/dev/products` on the Explore tab, without signing in. The screen and its sheet sit in `#if DEBUG`, so release builds leave them out, and the route answers `404` in production. Product photos load once the `TAG_IMAGE_BASE_URL` build setting names the image CDN; until then cards show the placeholder.
+
+## Crash and error reporting
+
+[Sentry](https://sahbuilds.sentry.io/projects/tag-ios/) (project `tag-ios`) reports crashes, errors, app hangs and traces, started in `Tag/App/Monitoring.swift`. The DSN comes from the `SENTRY_DSN` build setting through `Info.plist`. Debug builds report to the `debug` environment and keep every trace; release builds report to `production` and keep 10%. No personal details are sent.
+
+The **Upload dSYMs to Sentry** build phase runs [`scripts/upload-dsyms-to-sentry`](scripts/upload-dsyms-to-sentry) for builds with dSYMs (Release by default). It needs the [Sentry CLI](https://cli.sentry.dev/getting-started/) and a `SENTRY_AUTH_TOKEN` environment variable; without either it skips with a build warning, and crashes from that build show unsymbolicated frames.

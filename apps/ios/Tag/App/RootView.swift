@@ -1,4 +1,5 @@
 import DesignTokens
+import SentrySwift
 import SwiftUI
 
 /// The app's three tabs on the system's floating tab bar: Friends, Explore and Profile. A deep link such as `tag://explore` selects a tab.
@@ -8,13 +9,19 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $selection) {
             Tab("Friends", systemImage: "person.2", value: AppTab.friends) {
-                FriendsFeedView()
+                SentryTracedView("Friends") {
+                    FriendsFeedView()
+                }
             }
             Tab("Explore", systemImage: "safari", value: AppTab.explore) {
-                ExploreView()
+                SentryTracedView("Explore") {
+                    ExploreView()
+                }
             }
             Tab("Profile", systemImage: "square.grid.2x2", value: AppTab.profile) {
-                ProfileView()
+                SentryTracedView("Profile") {
+                    ProfileView()
+                }
             }
         }
         .tint(Theme.colors.text)

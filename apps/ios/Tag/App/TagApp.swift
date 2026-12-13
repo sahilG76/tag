@@ -4,6 +4,10 @@ import SwiftUI
 struct TagApp: App {
     @State private var api = APIStore()
 
+    init() {
+        Monitoring.start()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()

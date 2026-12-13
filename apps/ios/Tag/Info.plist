@@ -13,6 +13,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>SentryDSN</key>
+	<string>$(SENTRY_DSN)</string>
 	<key>TagImageBaseURL</key>
 	<string>$(TAG_IMAGE_BASE_URL)</string>
 </dict>

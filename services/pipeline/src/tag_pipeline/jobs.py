@@ -11,6 +11,7 @@ from pydantic import JsonValue
 from tag_pipeline.schema import Jobs
 
 MAX_ATTEMPTS = 5
+HEARTBEAT_INTERVAL = timedelta(seconds=30)
 STALE_AFTER = timedelta(minutes=15)
 FIRST_RETRY_DELAY = timedelta(seconds=30)
 MAX_RETRY_DELAY = timedelta(hours=1)
@@ -50,7 +51,8 @@ def claim(conn: Connection) -> Jobs | None:
     """Claim the next runnable job and mark it running.
 
     Runnable means queued with `run_after` in the past, or running with a lock older than
-    `STALE_AFTER` (its worker died). Rows locked by another worker are skipped.
+    `STALE_AFTER` (its worker died) and attempts left. A stale job out of attempts is marked
+    failed instead. Rows locked by another worker are skipped.
 
     Args:
         conn: Database connection.
@@ -59,6 +61,19 @@ def claim(conn: Connection) -> Jobs | None:
         The claimed job, with `attempts` already counting this run, or None when nothing is runnable.
     """
     with conn.transaction(), conn.cursor(row_factory=class_row(Jobs)) as cur:
+        cur.execute(
+            """
+            update jobs
+            set status = 'failed', locked_at = null,
+                error = 'worker stopped during attempt ' || attempts || ' of ' || %(max)s
+            where id in (
+              select id from jobs
+              where status = 'running' and locked_at < now() - %(stale)s and attempts >= %(max)s
+              for update skip locked
+            )
+            """,
+            {"max": MAX_ATTEMPTS, "stale": STALE_AFTER},
+        )
         return cur.execute(
             """
             update jobs
@@ -66,15 +81,32 @@ def claim(conn: Connection) -> Jobs | None:
             where id = (
               select id from jobs
               where (status = 'queued' and run_after <= now())
-                 or (status = 'running' and locked_at < now() - %s)
+                 or (status = 'running' and locked_at < now() - %(stale)s and attempts < %(max)s)
               order by run_after
               limit 1
               for update skip locked
             )
             returning *
             """,
-            (STALE_AFTER,),
+            {"max": MAX_ATTEMPTS, "stale": STALE_AFTER},
         ).fetchone()
+
+
+def renew(conn: Connection, job: Jobs) -> bool:
+    """Move a claimed job's `locked_at` to now, so it does not go stale while its handler runs.
+
+    Args:
+        conn: Database connection, not the one the handler is using.
+        job: The job as `claim` returned it.
+
+    Returns:
+        False when the claim was lost.
+    """
+    cur = conn.execute(
+        "update jobs set locked_at = clock_timestamp() where id = %s and attempts = %s and status = 'running'",
+        (job.id, job.attempts),
+    )
+    return cur.rowcount == 1
 
 
 def complete(conn: Connection, job: Jobs) -> bool:
@@ -88,8 +120,11 @@ def complete(conn: Connection, job: Jobs) -> bool:
         False when the claim was lost (the job went stale and another worker took it).
     """
     cur = conn.execute(
-        "update jobs set status = 'done', locked_at = null, error = null where id = %s and locked_at = %s",
-        (job.id, job.locked_at),
+        """
+        update jobs set status = 'done', locked_at = null, error = null
+        where id = %s and attempts = %s and status = 'running'
+        """,
+        (job.id, job.attempts),
     )
     return cur.rowcount == 1
 
@@ -113,23 +148,27 @@ def fail(conn: Connection, job: Jobs, error: str, *, retry: bool = True) -> bool
     Args:
         conn: Database connection.
         job: The job as `claim` returned it.
-        error: Error text to store on the job.
+        error: Error text to store on the job. NUL characters, which Postgres text rejects, are removed.
         retry: False to fail the job now, whatever its attempts.
 
     Returns:
         False when the claim was lost (the job went stale and another worker took it).
     """
+    error = error.replace("\x00", "")
     if retry and job.attempts < MAX_ATTEMPTS:
         cur = conn.execute(
             """
             update jobs set status = 'queued', run_after = now() + %s, locked_at = null, error = %s
-            where id = %s and locked_at = %s
+            where id = %s and attempts = %s and status = 'running'
             """,
-            (retry_delay(job.attempts), error, job.id, job.locked_at),
+            (retry_delay(job.attempts), error, job.id, job.attempts),
         )
     else:
         cur = conn.execute(
-            "update jobs set status = 'failed', locked_at = null, error = %s where id = %s and locked_at = %s",
-            (error, job.id, job.locked_at),
+            """
+            update jobs set status = 'failed', locked_at = null, error = %s
+            where id = %s and attempts = %s and status = 'running'
+            """,
+            (error, job.id, job.attempts),
         )
     return cur.rowcount == 1

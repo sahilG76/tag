@@ -6,7 +6,7 @@ Python (uv): catalog import, images, LLM labeling, label growth, admin app (Stre
 
 | Railway service | Command | What it does |
 |---|---|---|
-| `pipeline-worker` | `tag-pipeline-worker` | Always on. Claims `jobs` rows with `FOR UPDATE SKIP LOCKED` and runs their handler. Serves `GET /health` on `PORT` (private network) |
+| `pipeline-worker` | `tag-pipeline-worker` | Always on. Claims `jobs` rows with `FOR UPDATE SKIP LOCKED` and runs their handler. Serves `GET /health` on `PORT` (private network): 200 while the run loop is making progress, 503 once it has not for 2 minutes |
 | `pipeline-cron` | `tag-pipeline-cron` | Railway cron (07:00 UTC). Enqueues each job kind due today, unless one is already queued or running, then exits |
 
 Both build from [`Dockerfile`](Dockerfile) with the repo root as the build context.
@@ -16,7 +16,9 @@ Both build from [`Dockerfile`](Dockerfile) with the repo root as the build conte
 - **Enqueue** from Python with `jobs.enqueue`, or from SQL: `insert into jobs (kind, payload) values ('heartbeat', '{}')`.
 - **Handlers** live in `handlers.HANDLERS`, keyed by `kind`. A job with an unknown kind fails at once.
 - **Retries:** a handler that raises is retried up to 5 attempts, waiting 30 s, then doubling up to 1 hour. The traceback is stored in `jobs.error`. Raise `PermanentJobError` to fail without retrying.
-- **Crashed workers:** a `running` job locked for over 15 minutes is claimed again.
+- **Long jobs:** while a handler runs, the worker renews the job's `locked_at` every 30 s on a second connection.
+- **Crashed workers:** a `running` job whose lock is over 15 minutes old is claimed again, counting as an attempt; one already out of attempts is marked failed.
+- **Database errors** (connection lost, schema missing) are logged, and the worker reconnects after 5 s instead of exiting.
 - **Schedules** live in `cron.SCHEDULES`. Today the only one is `heartbeat`, daily.
 
 ## Local setup (macOS)

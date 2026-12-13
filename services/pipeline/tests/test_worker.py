@@ -1,12 +1,18 @@
+import logging
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from datetime import datetime
 
+import psycopg
+import pytest
 from psycopg import Connection
 
+from tag_pipeline import worker
 from tag_pipeline.config import Settings
 from tag_pipeline.handlers import HANDLERS, Handler
 from tag_pipeline.jobs import PermanentJobError, enqueue
+from tag_pipeline.liveness import Liveness
 from tag_pipeline.schema import Jobs
 from tag_pipeline.worker import run, run_once
 
@@ -24,56 +30,126 @@ def raises(error: Exception) -> Mapping[str, Handler]:
     return {"flaky": handler}
 
 
-def test_run_once_returns_false_with_nothing_queued(conn: Connection) -> None:
-    assert not run_once(conn)
+def wait_for(condition: Callable[[], bool], timeout: float = 10) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.05)
 
 
-def test_run_once_runs_a_heartbeat(conn: Connection) -> None:
+def test_run_once_returns_false_with_nothing_queued(conn: Connection, lock_conn: Connection) -> None:
+    assert not run_once(conn, lock_conn)
+
+
+def test_run_once_runs_a_heartbeat(conn: Connection, lock_conn: Connection) -> None:
     conn.execute("insert into jobs (kind) values ('heartbeat')")
 
-    assert run_once(conn)
+    assert run_once(conn, lock_conn)
 
     assert status_of(conn, "heartbeat") == ("done", 1, None)
 
 
-def test_run_once_records_a_handler_error_and_retries(conn: Connection) -> None:
+def test_run_once_renews_the_lock_while_a_long_handler_runs(conn: Connection, lock_conn: Connection) -> None:
+    enqueue(conn, "slow")
+    seen: list[datetime] = []
+    liveness = Liveness(60)
+
+    def slow(handler_conn: Connection, job: Jobs) -> None:
+        assert job.locked_at is not None
+        seen.append(job.locked_at)
+        time.sleep(0.5)
+        row = handler_conn.execute("select locked_at from jobs where id = %s", (job.id,)).fetchone()
+        assert row is not None
+        seen.append(row[0])
+
+    before = liveness.age_seconds()
+    run_once(conn, lock_conn, {"slow": slow}, heartbeat_seconds=0.1, liveness=liveness)
+
+    assert seen[1] > seen[0]
+    assert liveness.age_seconds() < before + 0.5
+    assert status_of(conn, "slow") == ("done", 1, None)
+
+
+def test_run_once_records_a_handler_error_and_retries(conn: Connection, lock_conn: Connection) -> None:
     enqueue(conn, "flaky")
 
-    run_once(conn, raises(RuntimeError("feed timed out")))
+    run_once(conn, lock_conn, raises(RuntimeError("feed timed out")))
 
     status, attempts, error = status_of(conn, "flaky")
     assert (status, attempts) == ("queued", 1)
     assert error is not None and "feed timed out" in error
 
 
-def test_run_once_fails_a_permanent_error_without_retry(conn: Connection) -> None:
+def test_run_once_stores_an_error_containing_a_nul_byte(conn: Connection, lock_conn: Connection) -> None:
     enqueue(conn, "flaky")
 
-    run_once(conn, raises(PermanentJobError("bad payload")))
+    run_once(conn, lock_conn, raises(RuntimeError("bad\x00byte")))
+
+    status, _, error = status_of(conn, "flaky")
+    assert status == "queued"
+    assert error is not None and "badbyte" in error
+
+
+def test_run_once_logs_an_error_it_cannot_record(
+    conn: Connection, lock_conn: Connection, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken_fail(*args: object, **kwargs: object) -> bool:
+        raise psycopg.DataError("cannot store error")
+
+    monkeypatch.setattr(worker, "fail", broken_fail)
+    enqueue(conn, "flaky")
+
+    assert run_once(conn, lock_conn, raises(RuntimeError("feed timed out")))
+
+    assert "failure could not be recorded" in caplog.text
+    assert "feed timed out" in caplog.text
+
+
+def test_run_once_fails_a_permanent_error_without_retry(conn: Connection, lock_conn: Connection) -> None:
+    enqueue(conn, "flaky")
+
+    run_once(conn, lock_conn, raises(PermanentJobError("bad payload")))
 
     assert status_of(conn, "flaky")[:2] == ("failed", 1)
 
 
-def test_run_once_fails_an_unknown_kind(conn: Connection) -> None:
+def test_run_once_fails_an_unknown_kind(conn: Connection, lock_conn: Connection) -> None:
     enqueue(conn, "no_such_kind")
 
-    run_once(conn)
+    run_once(conn, lock_conn)
 
     assert status_of(conn, "no_such_kind") == ("failed", 1, "unknown job kind 'no_such_kind'")
 
 
 def test_run_processes_a_job_enqueued_from_sql_until_stopped(conn: Connection, database_url: str) -> None:
     stop = threading.Event()
-    worker = threading.Thread(target=run, args=(Settings(database_url=database_url), stop, HANDLERS))
-    worker.start()
+    liveness = Liveness(60)
+    thread = threading.Thread(target=run, args=(Settings(database_url=database_url), stop, HANDLERS, liveness))
+    thread.start()
     try:
         conn.execute("insert into jobs (kind) values ('heartbeat')")
-        deadline = time.monotonic() + 10
-        while status_of(conn, "heartbeat")[0] != "done" and time.monotonic() < deadline:
-            time.sleep(0.1)
+        wait_for(lambda: status_of(conn, "heartbeat")[0] == "done")
     finally:
         stop.set()
-        worker.join(timeout=10)
+        thread.join(timeout=10)
 
     assert status_of(conn, "heartbeat")[0] == "done"
-    assert not worker.is_alive()
+    assert liveness.is_fresh()
+    assert not thread.is_alive()
+
+
+def test_run_keeps_going_when_the_jobs_table_is_missing(
+    unmigrated_database_url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(worker, "RECONNECT_DELAY_SECONDS", 0.05)
+    stop = threading.Event()
+    thread = threading.Thread(target=run, args=(Settings(database_url=unmigrated_database_url), stop))
+    with caplog.at_level(logging.ERROR, logger="tag_pipeline.worker"):
+        thread.start()
+        wait_for(lambda: caplog.text.count("database error") >= 2)
+        alive = thread.is_alive()
+        stop.set()
+        thread.join(timeout=10)
+
+    assert alive
+    assert 'relation "jobs" does not exist' in caplog.text
+    assert not thread.is_alive()

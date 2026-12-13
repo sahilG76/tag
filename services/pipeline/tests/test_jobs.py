@@ -5,6 +5,7 @@ from psycopg import Connection
 from psycopg.rows import class_row
 
 from tag_pipeline.jobs import (
+    HEARTBEAT_INTERVAL,
     MAX_ATTEMPTS,
     MAX_RETRY_DELAY,
     STALE_AFTER,
@@ -12,6 +13,7 @@ from tag_pipeline.jobs import (
     complete,
     enqueue,
     fail,
+    renew,
     retry_delay,
 )
 from tag_pipeline.schema import Jobs
@@ -85,6 +87,49 @@ def test_claim_reclaims_a_stale_running_job(conn: Connection) -> None:
     assert job.attempts == 2
 
 
+def test_claim_fails_a_stale_job_out_of_attempts(conn: Connection) -> None:
+    job_id = enqueue(conn, "heartbeat")
+    conn.execute(
+        "update jobs set status = 'running', attempts = %s, locked_at = now() - %s - interval '1 second' where id = %s",
+        (MAX_ATTEMPTS, STALE_AFTER, job_id),
+    )
+
+    assert claim(conn) is None
+
+    stored = fetch(conn, job_id)
+    assert stored.status == "failed"
+    assert stored.attempts == MAX_ATTEMPTS
+    assert stored.locked_at is None
+    assert stored.error == f"worker stopped during attempt {MAX_ATTEMPTS} of {MAX_ATTEMPTS}"
+
+
+def test_stale_after_leaves_room_for_many_missed_heartbeats() -> None:
+    assert STALE_AFTER >= 10 * HEARTBEAT_INTERVAL
+
+
+def test_renew_moves_locked_at_forward(conn: Connection) -> None:
+    enqueue(conn, "heartbeat")
+    job = claim(conn)
+    assert job is not None and job.locked_at is not None
+
+    assert renew(conn, job)
+
+    renewed = fetch(conn, job.id).locked_at
+    assert renewed is not None and renewed > job.locked_at
+
+
+def test_renew_after_a_lost_claim_changes_nothing(conn: Connection) -> None:
+    enqueue(conn, "heartbeat")
+    job = claim(conn)
+    assert job is not None
+    conn.execute("update jobs set locked_at = now() - %s - interval '1 second' where id = %s", (STALE_AFTER, job.id))
+    reclaimed = claim(conn)
+    assert reclaimed is not None
+
+    assert not renew(conn, job)
+    assert fetch(conn, job.id).locked_at == reclaimed.locked_at
+
+
 def test_complete_marks_the_job_done(conn: Connection) -> None:
     enqueue(conn, "heartbeat", {"source": "test"})
     job = claim(conn)
@@ -123,6 +168,16 @@ def test_fail_queues_a_retry_with_the_error(conn: Connection) -> None:
     assert stored.locked_at is None
     assert stored.run_after >= stored.created_at + retry_delay(1)
     assert claim(conn) is None
+
+
+def test_fail_strips_nul_characters_from_the_error(conn: Connection) -> None:
+    enqueue(conn, "heartbeat")
+    job = claim(conn)
+    assert job is not None
+
+    assert fail(conn, job, "bad\x00byte")
+
+    assert fetch(conn, job.id).error == "badbyte"
 
 
 def test_fail_gives_up_after_max_attempts(conn: Connection) -> None:

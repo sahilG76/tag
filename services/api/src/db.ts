@@ -7,9 +7,9 @@ import {
   PostgresQueryCompiler,
 } from "kysely";
 import pg from "pg";
+import type { Database } from "./schema.js";
 
-/** Database schema as seen by Kysely. Tables are added as migrations land. */
-export type Database = Record<string, never>;
+export type { Database };
 
 /** The Kysely handle the API uses for every query. */
 export type Db = Kysely<Database>;

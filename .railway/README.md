@@ -4,7 +4,7 @@ Everything Tag runs on Railway is declared in [`railway.ts`](railway.ts) (Railwa
 
 | Resource | What | Source |
 |---|---|---|
-| `api` | Hono API, health check `GET /v1/health` | `services/api` |
+| `api` | Hono API, health check `GET /v1/health`. Pre-deploy runs migrations, and the seed in PR environments | `services/api`, `db` |
 | `web` | Placeholder until SAH-64 | `placeholder.Dockerfile` |
 | `pipeline-worker` | Placeholder until SAH-19 | `placeholder.Dockerfile` |
 | `pipeline-cron` | Placeholder cron until SAH-19 | `placeholder.Dockerfile` |

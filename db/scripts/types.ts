@@ -1,0 +1,235 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
+import { requireDatabaseUrl } from "../seed/env.js";
+
+interface Column {
+  table: string;
+  name: string;
+  type: string;
+  elementType: string | null;
+  notNull: boolean;
+  hasDefault: boolean;
+  literals: string[] | null;
+}
+
+interface Table {
+  name: string;
+  columns: Column[];
+}
+
+const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
+const tsPath = `${repoRoot}services/api/src/schema.ts`;
+const pyPath = `${repoRoot}services/pipeline/src/tag_pipeline/schema.py`;
+
+const columnsQuery = `
+  select c.relname as table,
+         a.attname as name,
+         t.typname as type,
+         case when t.typcategory = 'A' then et.typname end as "elementType",
+         a.attnotnull as "notNull",
+         a.atthasdef as "hasDefault"
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+  join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+  join pg_type t on t.oid = a.atttypid
+  left join pg_type et on et.oid = t.typelem
+  where n.nspname = 'public'
+    and c.relkind in ('r', 'p')
+    and not c.relispartition
+    and c.relname <> 'schema_migrations'
+  order by c.relname, a.attnum`;
+
+const checksQuery = `
+  select c.relname as table, pg_get_constraintdef(k.oid) as definition
+  from pg_constraint k
+  join pg_class c on c.oid = k.conrelid
+  join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = 'public' and k.contype = 'c'`;
+
+const literalCheck = /^CHECK \(\((\w+) = ANY \(ARRAY\[(.+)\]\)\)\)$/;
+
+function parseLiteralCheck(definition: string): { column: string; literals: string[] } | null {
+  const match = literalCheck.exec(definition);
+  if (!match?.[1] || !match[2]) return null;
+  const literals = match[2].split(", ").map((item) => /^'(.*)'::text$/.exec(item)?.[1]);
+  if (literals.some((literal) => literal === undefined)) return null;
+  return { column: match[1], literals: literals as string[] };
+}
+
+async function introspect(databaseUrl: string): Promise<Table[]> {
+  const client = new pg.Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    const columns = (await client.query<Omit<Column, "literals">>(columnsQuery)).rows;
+    const checks = (await client.query<{ table: string; definition: string }>(checksQuery)).rows;
+    const literalsByColumn = new Map<string, string[]>();
+    for (const check of checks) {
+      const parsed = parseLiteralCheck(check.definition);
+      if (parsed) literalsByColumn.set(`${check.table}.${parsed.column}`, parsed.literals);
+    }
+    const tables = new Map<string, Table>();
+    for (const column of columns) {
+      const table = tables.get(column.table) ?? { name: column.table, columns: [] };
+      table.columns.push({ ...column, literals: literalsByColumn.get(`${column.table}.${column.name}`) ?? null });
+      tables.set(column.table, table);
+    }
+    return [...tables.values()];
+  } finally {
+    await client.end();
+  }
+}
+
+function pascalCase(name: string): string {
+  return name.replace(/(^|_)([a-z0-9])/g, (_, __, letter: string) => letter.toUpperCase());
+}
+
+const tsScalars: Record<string, string> = {
+  uuid: "string",
+  text: "string",
+  citext: "string",
+  varchar: "string",
+  tsvector: "string",
+  int8: "string",
+  numeric: "string",
+  int2: "number",
+  int4: "number",
+  float4: "number",
+  float8: "number",
+  bool: "boolean",
+  timestamptz: "Timestamp",
+  jsonb: "Json",
+  bytea: "Buffer",
+};
+
+const pyScalars: Record<string, string> = {
+  uuid: "UUID",
+  text: "str",
+  citext: "str",
+  varchar: "str",
+  tsvector: "str",
+  int8: "int",
+  numeric: "Decimal",
+  int2: "int",
+  int4: "int",
+  float4: "float",
+  float8: "float",
+  bool: "bool",
+  timestamptz: "datetime",
+  jsonb: "JsonValue",
+  bytea: "bytes",
+};
+
+function scalar(map: Record<string, string>, column: Column, type: string): string {
+  const mapped = map[type];
+  if (!mapped) throw new Error(`No type mapping for ${column.table}.${column.name} (${type})`);
+  return mapped;
+}
+
+function tsType(column: Column): string {
+  const base = column.literals
+    ? column.literals.map((literal) => JSON.stringify(literal)).join(" | ")
+    : column.elementType
+      ? `${scalar(tsScalars, column, column.elementType)}[]`
+      : scalar(tsScalars, column, column.type);
+  const nullable = column.notNull ? base : `${base} | null`;
+  return column.hasDefault ? `Generated<${nullable}>` : nullable;
+}
+
+function pyType(column: Column): string {
+  const base = column.literals
+    ? `Literal[${column.literals.map((literal) => JSON.stringify(literal)).join(", ")}]`
+    : column.elementType
+      ? `list[${scalar(pyScalars, column, column.elementType)}]`
+      : scalar(pyScalars, column, column.type);
+  return column.notNull ? base : `${base} | None`;
+}
+
+const generatedNote = "Generated by db/scripts/types.ts from the migrated schema.";
+const regenerateNote = "Do not edit; run `pnpm --filter @tag/db types`.";
+
+function renderTs(tables: Table[]): string {
+  const lines = [
+    `// ${generatedNote} ${regenerateNote}`,
+    "",
+    'import type { ColumnType } from "kysely";',
+    "",
+    "export type Generated<T> = ColumnType<T, T | undefined, T>;",
+    "export type Timestamp = ColumnType<Date, Date | string, Date | string>;",
+    "export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };",
+    "export type Json = ColumnType<JsonValue, string, string>;",
+  ];
+  for (const table of tables) {
+    lines.push("", `export interface ${pascalCase(table.name)} {`);
+    for (const column of table.columns) lines.push(`  ${column.name}: ${tsType(column)};`);
+    lines.push("}");
+  }
+  lines.push("", "export interface Database {");
+  for (const table of tables) lines.push(`  ${table.name}: ${pascalCase(table.name)};`);
+  lines.push("}", "");
+  return lines.join("\n");
+}
+
+function wrapPyField(name: string, type: string): string[] {
+  const line = `    ${name}: ${type}`;
+  if (line.length <= 88) return [line];
+  const literal = /^Literal\[(.*)\]( \| None)?$/.exec(type);
+  if (!literal?.[1]) return [line];
+  return [`    ${name}: (`, `        Literal[`, ...literal[1].split(", ").map((item) => `            ${item},`), `        ]${literal[2] ?? ""}`, "    )"];
+}
+
+function renderPy(tables: Table[]): string {
+  const body: string[] = [];
+  for (const table of tables) {
+    body.push("", "", `class ${pascalCase(table.name)}(BaseModel):`, `    """A row of \`${table.name}\`."""`, "");
+    for (const column of table.columns) body.push(...wrapPyField(column.name, pyType(column)));
+  }
+  const text = body.join("\n");
+  const uses = (name: string) => new RegExp(`\\b${name}\\b`).test(text);
+  const stdlib = [
+    ["datetime", "datetime"],
+    ["decimal", "Decimal"],
+    ["typing", "Literal"],
+    ["uuid", "UUID"],
+  ].filter(([, name]) => uses(name!));
+  const pydantic = ["BaseModel", "JsonValue"].filter(uses);
+  const lines = [
+    `"""Row models for every table in the Tag database.`,
+    "",
+    generatedNote,
+    regenerateNote,
+    `"""`,
+    "",
+    ...stdlib.map(([module, name]) => `from ${module} import ${name}`),
+    "",
+    `from pydantic import ${pydantic.join(", ")}`,
+  ];
+  return `${lines.join("\n")}\n${text}\n`;
+}
+
+const check = process.argv.includes("--check");
+const tables = await introspect(requireDatabaseUrl(process.env));
+const outputs = [
+  { path: tsPath, content: renderTs(tables) },
+  { path: pyPath, content: renderPy(tables) },
+];
+
+let stale = false;
+for (const output of outputs) {
+  const name = relative(repoRoot, output.path);
+  if (check) {
+    const committed = await readFile(output.path, "utf8").catch(() => "");
+    if (committed !== output.content) {
+      console.error(`${name} is out of date. Run \`pnpm --filter @tag/db types\` against a migrated database and commit the result.`);
+      stale = true;
+    } else {
+      console.log(`${name} is up to date.`);
+    }
+  } else {
+    await mkdir(dirname(output.path), { recursive: true });
+    await writeFile(output.path, output.content);
+    console.log(`Wrote ${name}`);
+  }
+}
+if (stale) process.exit(1);

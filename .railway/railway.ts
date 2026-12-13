@@ -20,14 +20,15 @@ export default defineRailway(() => {
     build: {
       builder: "RAILPACK",
       buildCommand: "pnpm --filter @tag/api build",
-      watchPatterns: ["/services/api/**", "/packages/**", "/package.json", "/pnpm-lock.yaml", "/pnpm-workspace.yaml"],
+      watchPatterns: ["/services/api/**", "/packages/**", "/db/**", "/package.json", "/pnpm-lock.yaml", "/pnpm-workspace.yaml"],
     },
+    preDeploy: "pnpm --filter @tag/db release",
     start: "pnpm --filter @tag/api start",
     healthcheck: "/v1/health",
     healthcheckTimeout: 60,
     deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 5 },
     replicas: { iad: 1 },
-    env: { DATABASE_URL: db.env.DATABASE_URL, PORT: "8080", MIN_APP_VERSION: preserve() },
+    env: { DATABASE_URL: db.env.DATABASE_URL, PORT: "8080", MIN_APP_VERSION: preserve(), CATALOG_SOURCE_URL: preserve() },
   });
 
   const web = service("web", {

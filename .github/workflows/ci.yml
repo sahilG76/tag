@@ -22,6 +22,7 @@ jobs:
     outputs:
       tokens: ${{ steps.filter.outputs.tokens }}
       api: ${{ steps.filter.outputs.api }}
+      db: ${{ steps.filter.outputs.db }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,6 +49,7 @@ jobs:
           }
           area tokens packages/tokens '^packages/tokens/'
           area api services/api '^(services/api/|packages/contract/|db/)'
+          area db db '^(db/|services/api/src/schema\.ts|services/pipeline/src/tag_pipeline/schema\.py)'
 
   tokens:
     name: tokens
@@ -72,7 +74,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: postgres:18
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -101,10 +103,72 @@ jobs:
       - name: OpenAPI is up to date
         run: pnpm openapi:check
 
+  db:
+    name: db
+    needs: changes
+    if: needs.changes.outputs.db == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tag_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/tag_test?sslmode=disable
+      SEEDED_DATABASE_URL: postgres://postgres:postgres@localhost:5432/tag_seeded?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm --filter @tag/db typecheck
+      - name: Migrations apply to an empty database and roll back
+        run: |
+          pnpm --filter @tag/db migrate
+          pnpm --filter @tag/db rollback
+          pnpm --filter @tag/db migrate
+      - name: Generated types are up to date
+        run: pnpm --filter @tag/db types:check
+      - name: Test
+        run: pnpm --filter @tag/db test
+      - name: Migrations apply to the seed
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          psql "$DATABASE_URL" -c "create database tag_seeded"
+          if [[ -n "$BASE_SHA" ]] && git cat-file -e "$BASE_SHA:db/package.json" 2>/dev/null; then
+            git worktree add "$RUNNER_TEMP/base" "$BASE_SHA"
+            (
+              cd "$RUNNER_TEMP/base"
+              pnpm install --frozen-lockfile
+              DATABASE_URL="$SEEDED_DATABASE_URL" pnpm --filter @tag/db migrate
+              DATABASE_URL="$SEEDED_DATABASE_URL" pnpm --filter @tag/db seed
+            )
+          else
+            echo "The base commit has no seed, so this applies migrations to an empty database before seeding."
+          fi
+          DATABASE_URL="$SEEDED_DATABASE_URL" pnpm --filter @tag/db migrate
+          DATABASE_URL="$SEEDED_DATABASE_URL" pnpm --filter @tag/db seed
+
   ci:
     name: CI
     if: always()
-    needs: [changes, tokens, api]
+    needs: [changes, tokens, api, db]
     runs-on: ubuntu-latest
     steps:
       - name: Every area that ran passed

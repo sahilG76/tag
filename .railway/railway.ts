@@ -34,7 +34,7 @@ export default defineRailway(() => {
     build: {
       builder: "RAILPACK",
       buildCommand: "pnpm --filter @tag/api build",
-      watchPatterns: ["/services/api/**", "/packages/**", "/db/**", "/package.json", "/pnpm-lock.yaml", "/pnpm-workspace.yaml"],
+      watchPatterns: ["/services/api/**", "/packages/**", "/db/**", ...pipelineFiles, "/package.json", "/pnpm-lock.yaml", "/pnpm-workspace.yaml"],
     },
     preDeploy: "pnpm --filter @tag/db release",
     start: "pnpm --filter @tag/api start",

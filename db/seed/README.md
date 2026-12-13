@@ -17,6 +17,6 @@ DATABASE_URL=postgres://postgres:postgres@localhost:5432/tag?sslmode=disable pnp
 DATABASE_URL=postgres://postgres:postgres@localhost:5432/tag?sslmode=disable pnpm seed
 ```
 
-On Railway, `pnpm --filter @tag/db release` migrates and then seeds only when `RAILWAY_ENVIRONMENT_NAME` is a PR environment (`<project>-pr-<number>`). It never seeds `production`.
+On Railway, `pnpm --filter @tag/db release` migrates and then seeds in every environment except `production`. Railway gives PR environments no runtime flag, and their names vary (`tag-pr-6`, `pr-b25d0a-6`), so the rule excludes `production` by name rather than matching PR names. It never seeds `production`.
 
 `CATALOG_SOURCE_URL` is declared on the `api` service but not set yet: production Postgres is private to its environment, so PR environments cannot reach it. Until it is set, PR environments load the fixture catalog.

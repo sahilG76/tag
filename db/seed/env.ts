@@ -12,11 +12,13 @@ export function requireDatabaseUrl(env: NodeJS.ProcessEnv): string {
 }
 
 /**
- * Tells whether a Railway environment is a PR environment, which Railway names `<project>-pr-<number>`.
+ * Tells whether the seed may run on deploy: in any Railway environment except `production`.
+ * Railway exposes no PR flag at runtime and its PR environment names vary (`tag-pr-6`, `pr-b25d0a-6`),
+ * so the rule excludes production rather than matching PR names.
  *
  * @param name - `RAILWAY_ENVIRONMENT_NAME`, if set.
- * @returns `true` only for PR environments; `production` and unset names are `false`.
+ * @returns `false` for `production` and for an unset or empty name (outside Railway), otherwise `true`.
  */
-export function isPrEnvironment(name: string | undefined): boolean {
-  return name !== undefined && /-pr-\d+$/.test(name);
+export function isSeededOnDeploy(name: string | undefined): boolean {
+  return name !== undefined && name !== "" && name !== "production";
 }

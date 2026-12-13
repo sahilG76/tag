@@ -9,7 +9,7 @@
     "migrate": "dbmate --migrations-dir migrations --no-dump-schema --wait up",
     "rollback": "dbmate --migrations-dir migrations --no-dump-schema rollback",
     "seed": "tsx seed/cli.ts",
-    "release": "pnpm run migrate && tsx seed/cli.ts --only-pr-environment",
+    "release": "pnpm run migrate && tsx seed/cli.ts --on-deploy",
     "types": "tsx scripts/types.ts",
     "types:check": "tsx scripts/types.ts --check",
     "typecheck": "tsc",

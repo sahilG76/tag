@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { isPrEnvironment, requireDatabaseUrl } from "../seed/env.js";
+import { isSeededOnDeploy, requireDatabaseUrl } from "../seed/env.js";
 
-describe("isPrEnvironment", () => {
-  it("accepts Railway PR environment names", () => {
-    expect(isPrEnvironment("tag-pr-16")).toBe(true);
+describe("isSeededOnDeploy", () => {
+  it.each(["tag-pr-16", "pr-b25d0a-6"])("seeds the PR environment %s", (name) => {
+    expect(isSeededOnDeploy(name)).toBe(true);
   });
 
-  it.each(["production", "staging", "tag-pr-", "pr-16-copy", undefined])("rejects %s", (name) => {
-    expect(isPrEnvironment(name)).toBe(false);
+  it.each(["production", "", undefined])("never seeds %s", (name) => {
+    expect(isSeededOnDeploy(name)).toBe(false);
   });
 });
 

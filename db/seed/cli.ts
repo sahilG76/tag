@@ -1,11 +1,11 @@
 import pg from "pg";
-import { isPrEnvironment, requireDatabaseUrl } from "./env.js";
+import { isSeededOnDeploy, requireDatabaseUrl } from "./env.js";
 import { seed } from "./seed.js";
 
 const environment = process.env.RAILWAY_ENVIRONMENT_NAME;
 
-if (process.argv.includes("--only-pr-environment") && !isPrEnvironment(environment)) {
-  console.log(`seed: skipped, ${environment ?? "this environment"} is not a PR environment`);
+if (process.argv.includes("--on-deploy") && !isSeededOnDeploy(environment)) {
+  console.log(`seed: skipped, ${environment || "outside Railway"} is not seeded on deploy`);
   process.exit(0);
 }
 

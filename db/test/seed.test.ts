@@ -55,6 +55,38 @@ describe("copyCatalog", () => {
   });
 });
 
+describe("copyCatalog with merged labels", () => {
+  let production: ScratchDatabase;
+  let preview: ScratchDatabase;
+  const merged = "01900000-0000-7000-8000-000000000001";
+  const survivor = "01900000-0000-7000-8000-00000000ffff";
+
+  beforeAll(async () => {
+    [production, preview] = await Promise.all([migratedDatabase(), migratedDatabase()]);
+    await production.client.query(
+      `insert into labels (id, slug, name, kind, status, merged_into) values
+         ($2, 'survivor', 'Survivor', 'style', 'visible', null),
+         ($1, 'merged', 'Merged', 'style', 'merged', $2)`,
+      [merged, survivor],
+    );
+  });
+
+  afterAll(async () => {
+    await Promise.all([production?.drop(), preview?.drop()]);
+  });
+
+  it("copies a label merged into a later label in another batch", async () => {
+    const report = await copyCatalog(production.client, preview.client, 1);
+
+    expect(report.labels).toBe(2);
+    const { rows } = await preview.client.query("select id, merged_into from labels order by id");
+    expect(rows).toEqual([
+      { id: merged, merged_into: survivor },
+      { id: survivor, merged_into: null },
+    ]);
+  });
+});
+
 describe("seed", () => {
   let emptyProduction: ScratchDatabase;
   let preview: ScratchDatabase;

@@ -1,4 +1,4 @@
-import { bucket, defineRailway, github, postgres, preserve, project, service } from "railway/iac";
+import { bucket, database, defineRailway, github, preserve, project, service } from "railway/iac";
 
 const repo = github("sahilG76/tag", { branch: "main" });
 
@@ -11,7 +11,13 @@ const placeholderBuild = (watchPatterns: string[]) => ({
 const pipelineFiles = ["/services/pipeline/**"];
 
 export default defineRailway(() => {
-  const db = postgres("postgres", { region: "iad", volume: { region: "iad", sizeMB: 5000, allowOnlineResize: true } });
+  const db = database("postgres", "postgres", {
+    image: "ghcr.io/railwayapp-templates/postgres-ssl:18",
+    output: "DATABASE_URL",
+    defaultMountPath: "/var/lib/postgresql/data",
+    region: "iad",
+    volume: { region: "iad", sizeMB: 5000, allowOnlineResize: true },
+  });
 
   const images = bucket("images", { region: "iad" });
 

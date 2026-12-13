@@ -1,7 +1,7 @@
-import { OpenAPIHono, z } from "@hono/zod-openapi";
+import { z } from "@hono/zod-openapi";
 import { sql } from "kysely";
 import type { Db } from "../db.js";
-import { defineRoute } from "./define-route.js";
+import { createRouter, defineRoute } from "./define-route.js";
 
 const HealthSchema = z
   .object({
@@ -35,11 +35,12 @@ const healthRoute = defineRoute({
  * @returns A router to mount under `/v1`.
  */
 export function healthRoutes(db: Db) {
-  return new OpenAPIHono().openapi(healthRoute, async (c) => {
+  return createRouter().openapi(healthRoute, async (c) => {
     try {
       await sql`select 1`.execute(db);
       return c.json({ status: "ok" as const, db: "ok" as const }, 200);
-    } catch {
+    } catch (error) {
+      console.error("health check database error", error);
       return c.json({ status: "degraded" as const, db: "error" as const }, 503);
     }
   });

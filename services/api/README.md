@@ -41,4 +41,4 @@ The two `openapi:*` scripts also run from the repo root. Regenerate and commit t
 
 ## Routes
 
-Every route is defined with `defineRoute` (`src/routes/define-route.ts`) under `/v1`, so the `400` and `426` responses from the `X-App-Version` middleware appear in the spec for each one. Requests without the header pass through; a header that is not `MAJOR.MINOR[.PATCH]` gets `400`.
+Every route is defined with `defineRoute` and registered on a `createRouter()` router (`src/routes/define-route.ts`) under `/v1`. `defineRoute` adds the shared `400` (`BadRequest`: `invalid_app_version` or `invalid_request`) and `426` responses to the spec and throws if a route declares its own; `createRouter` answers request validation failures with the `invalid_request` body. Requests without the header pass through; a header that is not `MAJOR.MINOR[.PATCH]` gets `400`.

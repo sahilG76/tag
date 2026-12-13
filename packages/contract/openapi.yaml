@@ -2,6 +2,15 @@
 components:
   parameters: {}
   schemas:
+    BadRequest:
+      discriminator:
+        mapping:
+          invalid_app_version: "#/components/schemas/InvalidAppVersion"
+          invalid_request: "#/components/schemas/InvalidRequest"
+        propertyName: error
+      oneOf:
+        - $ref: "#/components/schemas/InvalidAppVersion"
+        - $ref: "#/components/schemas/InvalidRequest"
     Health:
       properties:
         db:
@@ -28,6 +37,31 @@ components:
           type: string
       required:
         - error
+      type: object
+    InvalidRequest:
+      properties:
+        error:
+          enum:
+            - invalid_request
+          type: string
+        issues:
+          description: One entry per field that failed validation.
+          items:
+            properties:
+              message:
+                type: string
+              path:
+                description: Dotted path to the invalid field.
+                example: limit
+                type: string
+            required:
+              - path
+              - message
+            type: object
+          type: array
+      required:
+        - error
+        - issues
       type: object
     UpgradeRequired:
       properties:
@@ -62,8 +96,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/InvalidAppVersion"
-          description: The X-App-Version header is not a version number.
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
         "426":
           content:
             application/json:

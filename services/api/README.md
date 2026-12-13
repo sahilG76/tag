@@ -5,16 +5,18 @@ TypeScript, Hono + @hono/zod-openapi, Kysely, Vitest against a real Postgres. Wr
 ## Local setup (macOS)
 
 ```sh
-brew install node@22 postgresql@17
-export PATH="/opt/homebrew/opt/node@22/bin:/opt/homebrew/opt/postgresql@17/bin:$PATH"
+brew install node@22 postgresql@18
+export PATH="/opt/homebrew/opt/node@22/bin:/opt/homebrew/opt/postgresql@18/bin:$PATH"
 corepack enable
-brew services start postgresql@17
+brew services start postgresql@18
 createdb tag_test
 pnpm install
 ```
 
+Or run Postgres 18 with Docker: `docker compose up -d` from the repo root (user and password `postgres`, database `tag`). Then create the schema: see [`db/`](../../db/migrations/README.md).
+
 If `brew services` leaves Postgres stopped (`pg_isready` reports no response), start it directly:
-`pg_ctl -D /opt/homebrew/var/postgresql@17 -l /opt/homebrew/var/log/postgresql@17.log start`.
+`pg_ctl -D /opt/homebrew/var/postgresql@18 -l /opt/homebrew/var/log/postgresql@18.log start`.
 
 ## Commands
 

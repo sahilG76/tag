@@ -1,4 +1,4 @@
-import { bucket, defineRailway, github, postgres, preserve, project, service } from "railway/iac";
+import { bucket, database, defineRailway, github, preserve, project, service } from "railway/iac";
 
 const repo = github("sahilG76/tag", { branch: "main" });
 
@@ -10,8 +10,16 @@ const placeholderBuild = (watchPatterns: string[]) => ({
 
 const pipelineFiles = ["/services/pipeline/**"];
 
+const productionEnvironmentId = "dfbdede9-683c-4a14-841c-b9f69ce80bf6";
+
 export default defineRailway(() => {
-  const db = postgres("postgres", { region: "iad", volume: { region: "iad", sizeMB: 5000, allowOnlineResize: true } });
+  const db = database("postgres", "postgres", {
+    image: "ghcr.io/railwayapp-templates/postgres-ssl:18",
+    output: "DATABASE_URL",
+    defaultMountPath: "/var/lib/postgresql/data",
+    region: "iad",
+    volume: { region: "iad", sizeMB: 5000, allowOnlineResize: true },
+  });
 
   const images = bucket("images", { region: "iad" });
 
@@ -20,14 +28,21 @@ export default defineRailway(() => {
     build: {
       builder: "RAILPACK",
       buildCommand: "pnpm --filter @tag/api build",
-      watchPatterns: ["/services/api/**", "/packages/**", "/package.json", "/pnpm-lock.yaml", "/pnpm-workspace.yaml"],
+      watchPatterns: ["/services/api/**", "/packages/**", "/db/**", "/package.json", "/pnpm-lock.yaml", "/pnpm-workspace.yaml"],
     },
+    preDeploy: "pnpm --filter @tag/db release",
     start: "pnpm --filter @tag/api start",
     healthcheck: "/v1/health",
     healthcheckTimeout: 60,
     deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 5 },
     replicas: { iad: 1 },
-    env: { DATABASE_URL: db.env.DATABASE_URL, PORT: "8080", MIN_APP_VERSION: preserve() },
+    env: {
+      DATABASE_URL: db.env.DATABASE_URL,
+      PORT: "8080",
+      MIN_APP_VERSION: preserve(),
+      CATALOG_SOURCE_URL: preserve(),
+      PRODUCTION_ENVIRONMENT_ID: productionEnvironmentId,
+    },
   });
 
   const web = service("web", {

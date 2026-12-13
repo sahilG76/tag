@@ -1,0 +1,29 @@
+{
+  "name": "@tag/db",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "migrate": "dbmate --migrations-dir migrations --no-dump-schema --wait up",
+    "rollback": "dbmate --migrations-dir migrations --no-dump-schema rollback",
+    "seed": "tsx seed/cli.ts",
+    "release": "pnpm run migrate && tsx seed/cli.ts --on-deploy",
+    "types": "tsx scripts/types.ts",
+    "types:check": "tsx scripts/types.ts --check",
+    "typecheck": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "dbmate": "^2.39.0",
+    "pg": "^8.23.1",
+    "tsx": "^4.23.15"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

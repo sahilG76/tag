@@ -22,6 +22,8 @@ jobs:
     outputs:
       tokens: ${{ steps.filter.outputs.tokens }}
       api: ${{ steps.filter.outputs.api }}
+      contract: ${{ steps.filter.outputs.contract }}
+      ios-api-client: ${{ steps.filter.outputs.ios-api-client }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,14 +42,16 @@ jobs:
 
           shared='^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/ci\.yml)$'
           area() {
-            local name=$1 dir=$2 pattern=$3 run=false
-            if [[ -f "$dir/package.json" ]] && grep -qE "$pattern|$shared" <<<"$changed"; then
+            local name=$1 marker=$2 pattern=$3 run=false
+            if [[ -f "$marker" ]] && grep -qE "$pattern|$shared" <<<"$changed"; then
               run=true
             fi
             echo "$name=$run" | tee -a "$GITHUB_OUTPUT"
           }
-          area tokens packages/tokens '^packages/tokens/'
-          area api services/api '^(services/api/|packages/contract/|db/)'
+          area tokens packages/tokens/package.json '^packages/tokens/'
+          area api services/api/package.json '^(services/api/|packages/contract/|db/)'
+          area contract packages/contract/package.json '^(packages/contract/|services/api/)'
+          area ios-api-client apps/ios/Packages/APIClient/Package.swift '^(apps/ios/Packages/APIClient/|packages/contract/openapi\.yaml$)'
 
   tokens:
     name: tokens
@@ -101,10 +105,70 @@ jobs:
       - name: OpenAPI is up to date
         run: pnpm openapi:check
 
+  contract:
+    name: contract
+    needs: changes
+    if: needs.changes.outputs.contract == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tag_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/tag_test
+      API_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Generated client is up to date
+        run: pnpm --filter @tag/contract check
+      - name: Typecheck
+        run: pnpm --filter @tag/contract typecheck
+      - name: Start the API
+        run: |
+          pnpm --filter @tag/api exec tsx src/server.ts > api.log 2>&1 &
+          for _ in $(seq 1 60); do
+            curl -sf "$API_URL/v1/health" && exit 0
+            sleep 1
+          done
+          cat api.log
+          exit 1
+      - name: Test against the API
+        run: pnpm --filter @tag/contract test
+
+  ios-api-client:
+    name: ios-api-client
+    needs: changes
+    if: needs.changes.outputs.ios-api-client == 'true'
+    runs-on: macos-26
+    defaults:
+      run:
+        working-directory: apps/ios/Packages/APIClient
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift --version
+      - name: Build and test
+        run: swift test
+
   ci:
     name: CI
     if: always()
-    needs: [changes, tokens, api]
+    needs: [changes, tokens, api, contract, ios-api-client]
     runs-on: ubuntu-latest
     steps:
       - name: Every area that ran passed

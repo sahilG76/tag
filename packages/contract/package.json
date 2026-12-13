@@ -1,0 +1,36 @@
+{
+  "name": "@tag/contract",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Tag API contract: openapi.yaml and the TypeScript client generated from it",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "generated"
+  ],
+  "scripts": {
+    "generate": "openapi-typescript openapi.yaml -o generated/schema.ts",
+    "check": "pnpm generate && git diff --exit-code -- generated",
+    "typecheck": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "openapi-fetch": "^0.17.0",
+    "openapi-react-query": "^0.5.4"
+  },
+  "peerDependencies": {
+    "@tanstack/react-query": "^5.80.0"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "^5.108.7",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.3",
+    "openapi-typescript": "^7.13.0",
+    "react": "^19.3.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

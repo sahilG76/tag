@@ -6,7 +6,7 @@ Python (uv): catalog import, images, LLM labeling, label growth, admin app (Stre
 
 | Railway service | Command | What it does |
 |---|---|---|
-| `pipeline-worker` | `tag-pipeline-worker` | Always on. Claims `jobs` rows with `FOR UPDATE SKIP LOCKED` and runs their handler. Serves `GET /health` on `PORT` (private network): 200 while the run loop is making progress, 503 once it has not for 2 minutes |
+| `pipeline-worker` | `tag-pipeline-worker` | Always on. Claims `jobs` rows with `FOR UPDATE SKIP LOCKED` and runs their handler. Serves `GET /health` on `PORT` (private network): 200 while the run loop is making progress, 503 once it has not for 2 minutes. A watchdog exits the process at that point, so Railway restarts it |
 | `pipeline-cron` | `tag-pipeline-cron` | Railway cron (07:00 UTC). Enqueues each job kind due today, unless one is already queued or running, then exits |
 
 Both build from [`Dockerfile`](Dockerfile) with the repo root as the build context.
@@ -18,8 +18,10 @@ Both build from [`Dockerfile`](Dockerfile) with the repo root as the build conte
 - **Retries:** a handler that raises is retried up to 5 attempts, waiting 30 s, then doubling up to 1 hour. The traceback is stored in `jobs.error`. Raise `PermanentJobError` to fail without retrying.
 - **Long jobs:** while a handler runs, the worker renews the job's `locked_at` every 30 s on a second connection.
 - **Crashed workers:** a `running` job whose lock is over 15 minutes old is claimed again, counting as an attempt; one already out of attempts is marked failed.
-- **Broken connections:** if either connection breaks or a lock renewal fails during a job, the worker reconnects and then records the job's result (done, or its failure with backoff).
+- **Broken connections:** if either connection breaks or a lock renewal fails during a job, or a connection breaks while its result is written, the worker reconnects and then records the job's result (done, or its failure with backoff).
 - **Other errors** in the loop (schema missing, a row that does not validate) are logged, and the worker reconnects after 5 s instead of exiting.
+- **Hangs:** connections time out after 10 s, use TCP keepalives (a dead peer is noticed in about a minute), and cancel any statement after 5 minutes. If the loop still makes no progress for 2 minutes (no poll, lock renewal or error backoff), the watchdog exits the process with code 1 and Railway's ON_FAILURE policy restarts it.
+- **Shutdown:** on SIGTERM the worker finishes its current job. A result that could not be recorded because a connection broke is written once on a fresh connection, or logged at error level if that fails (the job is then reclaimed once stale).
 - **Schedules** live in `cron.SCHEDULES`. Today the only one is `heartbeat`, daily.
 
 ## Local setup (macOS)

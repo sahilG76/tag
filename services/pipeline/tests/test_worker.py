@@ -11,10 +11,10 @@ from psycopg import Connection
 from tag_pipeline import worker
 from tag_pipeline.config import Settings
 from tag_pipeline.handlers import HANDLERS, Handler
-from tag_pipeline.jobs import PermanentJobError, claim, enqueue
+from tag_pipeline.jobs import PermanentJobError, claim, complete, enqueue
 from tag_pipeline.liveness import Liveness
 from tag_pipeline.schema import Jobs
-from tag_pipeline.worker import ConnectionLost, run, run_once
+from tag_pipeline.worker import ConnectionLost, connect, run, run_once, watch
 
 
 def status_of(conn: Connection, kind: str) -> tuple[str, int, str | None]:
@@ -235,3 +235,99 @@ def test_run_survives_a_non_database_error_from_claim(
     assert "row did not validate" in caplog.text
     assert status_of(conn, "heartbeat")[0] == "done"
     assert not thread.is_alive()
+
+
+def test_connect_sets_timeouts_and_keepalives(database_url: str) -> None:
+    with connect(database_url) as connection:
+        parameters = connection.info.get_parameters()
+        timeout = connection.execute("show statement_timeout").fetchone()
+
+    assert connection.autocommit
+    assert parameters["connect_timeout"] == "10"
+    assert parameters["keepalives"] == "1"
+    assert parameters["keepalives_idle"] == "30"
+    assert timeout == ("5min",)
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_watch_exits_when_liveness_goes_stale() -> None:
+    clock = FakeClock()
+    liveness = Liveness(60, clock)
+    exits: list[int] = []
+    stop = threading.Event()
+    thread = threading.Thread(target=watch, args=(liveness, stop, exits.append, 0.01))
+    thread.start()
+    time.sleep(0.05)
+    assert exits == []
+
+    clock.now += 61
+    thread.join(timeout=5)
+
+    assert exits == [1]
+    assert not thread.is_alive()
+
+
+def test_run_once_raises_connection_lost_when_recording_the_result_breaks_conn(
+    conn: Connection, lock_conn: Connection, database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def complete_on_dead_conn(record_conn: Connection, job: Jobs) -> bool:
+        terminate(lock_conn, record_conn)
+        return complete(record_conn, job)
+
+    monkeypatch.setattr(worker, "complete", complete_on_dead_conn)
+    enqueue(conn, "heartbeat")
+    with psycopg.connect(database_url, autocommit=True) as work_conn:
+        with pytest.raises(ConnectionLost) as lost:
+            run_once(work_conn, lock_conn)
+        assert work_conn.broken
+
+    monkeypatch.setattr(worker, "complete", complete)
+    assert status_of(conn, "heartbeat")[0] == "running"
+    lost.value.outcome(conn)
+    assert status_of(conn, "heartbeat") == ("done", 1, None)
+
+
+def stops_then_dies(conn: Connection, stop: threading.Event, then: Callable[[], None] = lambda: None) -> Handler:
+    def handler(handler_conn: Connection, job: Jobs) -> None:
+        stop.set()
+        then()
+        terminate(conn, handler_conn)
+        handler_conn.execute("select 1")
+
+    return handler
+
+
+def test_run_records_a_pending_result_before_exiting_on_stop(conn: Connection, database_url: str) -> None:
+    stop = threading.Event()
+    enqueue(conn, "dies")
+
+    run(Settings(database_url=database_url), stop, {"dies": stops_then_dies(conn, stop)})
+
+    status, attempts, error = status_of(conn, "dies")
+    assert (status, attempts) == ("queued", 1)
+    assert error is not None and "terminat" in error
+
+
+def test_run_logs_a_pending_result_it_cannot_record_before_exiting(
+    conn: Connection, database_url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def unreachable(database_url: str) -> Connection:
+        raise psycopg.OperationalError("database unreachable")
+
+    stop = threading.Event()
+    job_id = enqueue(conn, "dies")
+    handler = stops_then_dies(conn, stop, lambda: monkeypatch.setattr(worker, "connect", unreachable))
+
+    with caplog.at_level(logging.ERROR, logger="tag_pipeline.worker"):
+        run(Settings(database_url=database_url), stop, {"dies": handler})
+
+    assert status_of(conn, "dies")[0] == "running"
+    assert f"job {job_id} (dies) result could not be recorded before exit" in caplog.text
+    assert "database unreachable" in caplog.text

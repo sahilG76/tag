@@ -1,11 +1,13 @@
 """The always-on worker: claims jobs from the `jobs` table and runs their handlers."""
 
 import logging
+import os
 import signal
 import threading
 import traceback
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from datetime import timedelta
 from functools import partial
 
 import psycopg
@@ -23,21 +25,29 @@ log = logging.getLogger(__name__)
 POLL_INTERVAL_SECONDS = 1.0
 RECONNECT_DELAY_SECONDS = 5.0
 LIVENESS_MAX_AGE_SECONDS = 4 * HEARTBEAT_INTERVAL.total_seconds()
+WATCHDOG_INTERVAL_SECONDS = 10.0
+CONNECT_TIMEOUT = timedelta(seconds=10)
+STATEMENT_TIMEOUT = timedelta(minutes=5)
+KEEPALIVES_IDLE = timedelta(seconds=30)
+KEEPALIVES_INTERVAL = timedelta(seconds=10)
+KEEPALIVES_COUNT = 3
 
 Outcome = Callable[[Connection], None]
 
 
 class ConnectionLost(Exception):
-    """A connection broke, or lock renewal failed, while a job ran.
+    """A connection broke, or lock renewal failed, while a job ran or its result was being recorded.
 
     `run` rebuilds both connections, then records `outcome` on the new one.
 
     Attributes:
+        job: The job whose result is not recorded yet.
         outcome: Records the job's result (done, or its failure) on a healthy connection.
     """
 
     def __init__(self, job: Jobs, outcome: Outcome) -> None:
         super().__init__(f"connection lost while job {job.id} ({job.kind}) ran")
+        self.job = job
         self.outcome = outcome
 
 
@@ -76,8 +86,41 @@ def _renewing_lock(
         renewer.join()
 
 
+def connect(database_url: str) -> Connection:
+    """Open an autocommit connection that cannot hang the worker.
+
+    Connecting times out after `CONNECT_TIMEOUT`, TCP keepalives detect a dead peer within about a
+    minute, and each statement is cancelled after `STATEMENT_TIMEOUT`.
+
+    Args:
+        database_url: Postgres connection URL.
+
+    Returns:
+        The open connection.
+    """
+    return psycopg.connect(
+        database_url,
+        autocommit=True,
+        connect_timeout=int(CONNECT_TIMEOUT.total_seconds()),
+        keepalives=1,
+        keepalives_idle=int(KEEPALIVES_IDLE.total_seconds()),
+        keepalives_interval=int(KEEPALIVES_INTERVAL.total_seconds()),
+        keepalives_count=KEEPALIVES_COUNT,
+        options=f"-c statement_timeout={int(STATEMENT_TIMEOUT.total_seconds() * 1000)}",
+    )
+
+
 def _is_unusable(conn: Connection) -> bool:
     return conn.closed or conn.broken
+
+
+def _record(job: Jobs, outcome: Outcome, conn: Connection) -> None:
+    try:
+        outcome(conn)
+    except psycopg.Error as error:
+        if _is_unusable(conn):
+            raise ConnectionLost(job, outcome) from error
+        raise
 
 
 def _record_done(job: Jobs, conn: Connection) -> None:
@@ -142,8 +185,21 @@ def run_once(
             outcome = partial(_record_done, job)
     if renewer.failed or _is_unusable(conn) or _is_unusable(lock_conn):
         raise ConnectionLost(job, outcome)
-    outcome(conn)
+    _record(job, outcome, conn)
     return True
+
+
+def _record_before_exit(settings: Settings, lost: ConnectionLost) -> None:
+    try:
+        with connect(settings.database_url) as conn:
+            lost.outcome(conn)
+        log.info("job %s (%s) result recorded before exit", lost.job.id, lost.job.kind)
+    except Exception:
+        log.exception(
+            "job %s (%s) result could not be recorded before exit; it will be reclaimed once stale",
+            lost.job.id,
+            lost.job.kind,
+        )
 
 
 def run(
@@ -154,23 +210,21 @@ def run(
 ) -> None:
     """Run jobs until `stop` is set, rebuilding both connections after any error.
 
-    A job interrupted by a lost connection has its outcome recorded once the new connections are up.
+    A job interrupted by a lost connection has its result recorded once the new connections are up,
+    or, if `stop` is set first, once on a fresh connection before returning.
 
     Args:
         settings: Pipeline settings.
         stop: Set to finish the current job and return.
         handlers: Handlers keyed by job kind.
-        liveness: Beaten after every poll and lock renewal.
+        liveness: Beaten after every poll, lock renewal and error backoff.
     """
-    pending: Outcome | None = None
+    pending: ConnectionLost | None = None
     while not stop.is_set():
         try:
-            with (
-                psycopg.connect(settings.database_url, autocommit=True) as conn,
-                psycopg.connect(settings.database_url, autocommit=True) as lock_conn,
-            ):
+            with connect(settings.database_url) as conn, connect(settings.database_url) as lock_conn:
                 if pending is not None:
-                    pending(conn)
+                    _record(pending.job, pending.outcome, conn)
                     pending = None
                 while not stop.is_set():
                     ran = run_once(conn, lock_conn, handlers, liveness=liveness)
@@ -179,11 +233,40 @@ def run(
                     if not ran:
                         stop.wait(POLL_INTERVAL_SECONDS)
         except ConnectionLost as lost:
-            log.warning("%s; reconnecting to record its outcome", lost)
-            pending = lost.outcome
+            log.warning("%s; reconnecting to record its result", lost)
+            pending = lost
         except Exception:
             log.exception("worker loop error; retrying in %.0f s", RECONNECT_DELAY_SECONDS)
             stop.wait(RECONNECT_DELAY_SECONDS)
+            if liveness is not None:
+                liveness.beat()
+    if pending is not None:
+        _record_before_exit(settings, pending)
+
+
+def watch(
+    liveness: Liveness,
+    stop: threading.Event,
+    exit_process: Callable[[int], object] = os._exit,
+    interval_seconds: float = WATCHDOG_INTERVAL_SECONDS,
+) -> None:
+    """Exit the process once `liveness` goes stale, so Railway restarts the worker.
+
+    Args:
+        liveness: The run loop's liveness.
+        stop: Set to stop watching.
+        exit_process: Called with exit code 1 when liveness is stale.
+        interval_seconds: Seconds between checks.
+    """
+    while not stop.wait(interval_seconds):
+        if not liveness.is_fresh():
+            log.critical(
+                "worker loop made no progress for %.0f s (limit %.0f s); exiting",
+                liveness.age_seconds(),
+                liveness.max_age_seconds,
+            )
+            exit_process(1)
+            return
 
 
 def main() -> None:
@@ -196,6 +279,7 @@ def main() -> None:
     liveness = Liveness(LIVENESS_MAX_AGE_SECONDS)
     server = InternalServer(settings.port, liveness)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=watch, args=(liveness, stop), name="watchdog", daemon=True).start()
     log.info("worker started; internal server on port %d", server.port)
     try:
         run(settings, stop, liveness=liveness)

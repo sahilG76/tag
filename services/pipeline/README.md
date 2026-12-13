@@ -18,7 +18,8 @@ Both build from [`Dockerfile`](Dockerfile) with the repo root as the build conte
 - **Retries:** a handler that raises is retried up to 5 attempts, waiting 30 s, then doubling up to 1 hour. The traceback is stored in `jobs.error`. Raise `PermanentJobError` to fail without retrying.
 - **Long jobs:** while a handler runs, the worker renews the job's `locked_at` every 30 s on a second connection.
 - **Crashed workers:** a `running` job whose lock is over 15 minutes old is claimed again, counting as an attempt; one already out of attempts is marked failed.
-- **Database errors** (connection lost, schema missing) are logged, and the worker reconnects after 5 s instead of exiting.
+- **Broken connections:** if either connection breaks or a lock renewal fails during a job, the worker reconnects and then records the job's result (done, or its failure with backoff).
+- **Other errors** in the loop (schema missing, a row that does not validate) are logged, and the worker reconnects after 5 s instead of exiting.
 - **Schedules** live in `cron.SCHEDULES`. Today the only one is `heartbeat`, daily.
 
 ## Local setup (macOS)

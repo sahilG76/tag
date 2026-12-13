@@ -12,6 +12,7 @@ This file is self-contained on purpose. Worktree, cloud and CI sessions only see
   - [Costs & Guardrails](https://linear.app/sahbuilds/document/costs-and-guardrails-3c8543fb08e6): every vendor's cap and our in-code limits. Never change billing or limits
   - [Design canvas](https://claude.ai/artifact/6Kia5kJQgc8aazJ4gbwahR) · [Design system](https://claude.ai/artifact/PNy3uJt34ttxxGyhdgDmDG)
 - Specs are edited in Linear, never copied into this repo. Link to them instead.
+- Agents read specs in Linear through the Linear plugin (enabled in `.claude/settings.json`). Workers never edit spec documents: they propose changes to the orchestrator, which edits Linear.
 
 ## Terms
 

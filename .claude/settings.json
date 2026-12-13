@@ -1,4 +1,7 @@
 {
+  "enabledPlugins": {
+    "linear@anthropic-plugin-directory": true
+  },
   "hooks": {
     "PreToolUse": [
       {

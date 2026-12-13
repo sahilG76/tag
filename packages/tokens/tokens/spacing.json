@@ -1,0 +1,11 @@
+{
+  "space": {
+    "$type": "dimension",
+    "1": { "$value": "4px", "$description": "Icon-to-label gaps in the tab bar." },
+    "2": { "$value": "8px", "$description": "Chip gaps, tight stacks." },
+    "3": { "$value": "12px", "$description": "Card gaps in grids and feeds." },
+    "4": { "$value": "16px", "$description": "Screen side padding on dense screens; card padding." },
+    "6": { "$value": "24px", "$description": "Screen side padding; section gaps." },
+    "8": { "$value": "32px", "$description": "Bottom padding above the home indicator; large section gaps." }
+  }
+}

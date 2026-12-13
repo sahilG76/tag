@@ -1,0 +1,24 @@
+{
+  "color": {
+    "$type": "color",
+    "ground": { "$value": "#121110", "$description": "Page background, dark-first.", "$extensions": { "tag.light": "#F5F3EF" } },
+    "surface": { "$value": "#1C1B19", "$description": "Sheets, inputs, feed cards.", "$extensions": { "tag.light": "#FFFFFF" } },
+    "surface-raised": { "$value": "#262421", "$description": "Chips, layout switch, photo placeholder while loading.", "$extensions": { "tag.light": "#ECE9E4" } },
+    "ink-raised": { "$value": "#2A2826", "$description": "Toasts and raised tiles on the dark ground." },
+    "line": { "$value": "#2E2C29", "$description": "Hairline borders and dividers.", "$extensions": { "tag.light": "#E2DED8" } },
+    "line-strong": { "$value": "#3A3734", "$description": "Unselected chip and input borders.", "$extensions": { "tag.light": "#D6D1CA" } },
+    "line-dashed": { "$value": "#5A5651", "$description": "Dashed outlines on empty states. Decorative only." },
+    "text": { "$value": "#F5F3EF", "$description": "Primary text and icons on the dark ground (cream). Also the fill of selected chips and segments, with ink text.", "$extensions": { "tag.light": "#151515" } },
+    "muted": { "$value": "#A9A5A0", "$description": "Secondary text on the dark ground, 7.4:1 on ground.", "$extensions": { "tag.light": "#5E5B57" } },
+    "ink": { "$value": "#151515", "$description": "Text on lavender, cream and other light fills." },
+    "lavender": { "$value": "#C7B6F7", "$description": "Brand: primary buttons (ink text), tagged state, logo tag. On the dark ground it can also be text or an icon." },
+    "lavender-deep": { "$value": "#9F8CE0", "$description": "Shading inside the tag mark. Decorative only." },
+    "olive": { "$value": "#6E7B3F", "$description": "News and success fills: count badges, 'Added to…' confirmation, style label pill on Tag detail. White text on it. Never an action. Under ~5% of a screen." },
+    "olive-text": { "$value": "#A3B061", "$description": "Olive as text or dots on the dark ground: toast dot, availability, unread dots." },
+    "on-olive": { "$value": "#FFFFFF", "$description": "Text and icons on an olive fill." },
+    "red": { "$value": "#BC3F24", "$description": "Negative fills: error pills like 'No longer available'. White text on it (5.4:1). Rare, never decorative, never on the tag mark." },
+    "red-text": { "$value": "#F27A5B", "$description": "Red as text or dots on the dark ground (6.9:1): inline errors, failure-toast dot, destructive confirm text." },
+    "on-red": { "$value": "#FFFFFF", "$description": "Text and icons on a red fill." },
+    "photo-chip": { "$value": "rgba(21,21,21,0.55)", "$description": "Price pill and friends/lock chip over photos." }
+  }
+}

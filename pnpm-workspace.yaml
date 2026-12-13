@@ -2,3 +2,4 @@ packages:
   - "apps/web"
   - "services/api"
   - "packages/*"
+  - ".railway"

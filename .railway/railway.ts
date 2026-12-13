@@ -1,0 +1,75 @@
+import { bucket, defineRailway, github, postgres, project, service } from "railway/iac";
+
+const repo = github("sahilG76/tag", { branch: "main" });
+
+const placeholderBuild = (watchPatterns: string[]) => ({
+  builder: "DOCKERFILE" as const,
+  dockerfilePath: "/.railway/placeholder.Dockerfile",
+  watchPatterns: [...watchPatterns, "/.railway/placeholder.Dockerfile"],
+});
+
+const pipelineFiles = ["/services/pipeline/**"];
+
+export default defineRailway(() => {
+  const db = postgres("postgres", { region: "iad", volume: { region: "iad", sizeMB: 5000, allowOnlineResize: true } });
+
+  const images = bucket("images", { region: "iad" });
+
+  const api = service("api", {
+    source: repo,
+    build: {
+      builder: "RAILPACK",
+      buildCommand: "pnpm --filter @tag/api build",
+      watchPatterns: ["/services/api/**", "/packages/**", "/package.json", "/pnpm-lock.yaml", "/pnpm-workspace.yaml"],
+    },
+    start: "pnpm --filter @tag/api start",
+    healthcheck: "/v1/health",
+    healthcheckTimeout: 60,
+    deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 5 },
+    replicas: { iad: 1 },
+    env: { DATABASE_URL: db.env.DATABASE_URL, PORT: "8080" },
+  });
+
+  const web = service("web", {
+    source: repo,
+    build: placeholderBuild(["/apps/web/**", "/packages/**"]),
+    healthcheck: "/health",
+    healthcheckTimeout: 60,
+    deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 5 },
+    replicas: { iad: 1 },
+  });
+
+  const pipelineWorker = service("pipeline-worker", {
+    source: repo,
+    build: placeholderBuild(pipelineFiles),
+    healthcheck: "/health",
+    healthcheckTimeout: 60,
+    deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 5 },
+    replicas: { iad: 1 },
+    env: { DATABASE_URL: db.env.DATABASE_URL },
+  });
+
+  const pipelineCron = service("pipeline-cron", {
+    source: repo,
+    build: placeholderBuild(pipelineFiles),
+    start: "node -e \"console.log(process.env.RAILWAY_SERVICE_NAME + ' placeholder run')\"",
+    deploy: { cronSchedule: "0 7 * * *", restartPolicyType: "NEVER" },
+    replicas: { iad: 1 },
+    env: { DATABASE_URL: db.env.DATABASE_URL },
+  });
+
+  const admin = service("admin", {
+    source: repo,
+    build: placeholderBuild(pipelineFiles),
+    healthcheck: "/health",
+    healthcheckTimeout: 60,
+    deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 5 },
+    replicas: { iad: 1 },
+    env: { DATABASE_URL: db.env.DATABASE_URL },
+  });
+
+  return project("tag", {
+    variables: { managed: true },
+    resources: [db, images, api, web, pipelineWorker, pipelineCron, admin],
+  });
+});

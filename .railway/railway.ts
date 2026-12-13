@@ -1,4 +1,4 @@
-import { bucket, defineRailway, github, postgres, project, service } from "railway/iac";
+import { bucket, defineRailway, github, postgres, preserve, project, service } from "railway/iac";
 
 const repo = github("sahilG76/tag", { branch: "main" });
 
@@ -27,7 +27,7 @@ export default defineRailway(() => {
     healthcheckTimeout: 60,
     deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 5 },
     replicas: { iad: 1 },
-    env: { DATABASE_URL: db.env.DATABASE_URL, PORT: "8080" },
+    env: { DATABASE_URL: db.env.DATABASE_URL, PORT: "8080", MIN_APP_VERSION: preserve() },
   });
 
   const web = service("web", {

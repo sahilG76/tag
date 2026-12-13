@@ -11,14 +11,22 @@ export function requireDatabaseUrl(env: NodeJS.ProcessEnv): string {
   return url;
 }
 
+/** Whether {@link deploySeedDecision} lets the seed run, and why. */
+export type DeploySeedDecision = { seed: true } | { seed: false; reason: string };
+
 /**
- * Tells whether the seed may run on deploy: in any Railway environment except `production`.
- * Railway exposes no PR flag at runtime and its PR environment names vary (`tag-pr-6`, `pr-b25d0a-6`),
- * so the rule excludes production rather than matching PR names.
+ * Decides whether the seed may run on deploy. It fails closed: it seeds only inside Railway, in an
+ * environment whose id differs from `PRODUCTION_ENVIRONMENT_ID`, and refuses when that variable is missing.
+ * Environment ids never change, unlike names.
  *
- * @param name - `RAILWAY_ENVIRONMENT_NAME`, if set.
- * @returns `false` for `production` and for an unset or empty name (outside Railway), otherwise `true`.
+ * @param env - The raw environment, usually `process.env`.
+ * @returns `{ seed: true }`, or `{ seed: false }` with the reason it will not seed.
  */
-export function isSeededOnDeploy(name: string | undefined): boolean {
-  return name !== undefined && name !== "" && name !== "production";
+export function deploySeedDecision(env: NodeJS.ProcessEnv): DeploySeedDecision {
+  const current = env.RAILWAY_ENVIRONMENT_ID;
+  const production = env.PRODUCTION_ENVIRONMENT_ID;
+  if (!current) return { seed: false, reason: "RAILWAY_ENVIRONMENT_ID is not set, so this is not a Railway deploy" };
+  if (!production) return { seed: false, reason: "refusing to seed: PRODUCTION_ENVIRONMENT_ID is not set" };
+  if (current === production) return { seed: false, reason: "this is the production environment" };
+  return { seed: true };
 }

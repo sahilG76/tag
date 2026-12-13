@@ -10,6 +10,8 @@ const placeholderBuild = (watchPatterns: string[]) => ({
 
 const pipelineFiles = ["/services/pipeline/**"];
 
+const productionEnvironmentId = "dfbdede9-683c-4a14-841c-b9f69ce80bf6";
+
 export default defineRailway(() => {
   const db = database("postgres", "postgres", {
     image: "ghcr.io/railwayapp-templates/postgres-ssl:18",
@@ -34,7 +36,13 @@ export default defineRailway(() => {
     healthcheckTimeout: 60,
     deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 5 },
     replicas: { iad: 1 },
-    env: { DATABASE_URL: db.env.DATABASE_URL, PORT: "8080", MIN_APP_VERSION: preserve(), CATALOG_SOURCE_URL: preserve() },
+    env: {
+      DATABASE_URL: db.env.DATABASE_URL,
+      PORT: "8080",
+      MIN_APP_VERSION: preserve(),
+      CATALOG_SOURCE_URL: preserve(),
+      PRODUCTION_ENVIRONMENT_ID: productionEnvironmentId,
+    },
   });
 
   const web = service("web", {

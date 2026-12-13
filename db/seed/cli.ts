@@ -1,12 +1,13 @@
 import pg from "pg";
-import { isSeededOnDeploy, requireDatabaseUrl } from "./env.js";
+import { deploySeedDecision, requireDatabaseUrl } from "./env.js";
 import { seed } from "./seed.js";
 
-const environment = process.env.RAILWAY_ENVIRONMENT_NAME;
-
-if (process.argv.includes("--on-deploy") && !isSeededOnDeploy(environment)) {
-  console.log(`seed: skipped, ${environment || "outside Railway"} is not seeded on deploy`);
-  process.exit(0);
+if (process.argv.includes("--on-deploy")) {
+  const decision = deploySeedDecision(process.env);
+  if (!decision.seed) {
+    console.log(`seed: skipped, ${decision.reason}`);
+    process.exit(0);
+  }
 }
 
 const databaseUrl = requireDatabaseUrl(process.env);

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { catalogTables, copyCatalog } from "../seed/catalog.js";
-import { seed } from "../seed/seed.js";
+import { fixtureUserIds, seed } from "../seed/seed.js";
 import { count, migratedDatabase, type ScratchDatabase } from "./databases.js";
 
 const userTables = ["profiles", "friendships", "friend_requests", "boards", "tags", "board_items", "taste_picks"];
@@ -125,5 +125,29 @@ describe("seed", () => {
 
     expect(second.catalog).toBe("existing");
     expect(second.counts).toEqual(first.counts);
+  });
+
+  it("creates exactly the fixture profiles", async () => {
+    const { rows } = await preview.client.query<{ user_id: string }>("select user_id from profiles order by user_id");
+    expect(rows.map((row) => row.user_id)).toEqual(fixtureUserIds);
+  });
+});
+
+describe("seed on a database with real profiles", () => {
+  let database: ScratchDatabase;
+
+  beforeAll(async () => {
+    database = await migratedDatabase();
+    await database.client.query("insert into profiles (user_id, username, name) values (uuidv7(), 'real.person', 'Real')");
+  });
+
+  afterAll(async () => {
+    await database?.drop();
+  });
+
+  it("refuses and writes nothing", async () => {
+    await expect(seed(database.client)).rejects.toThrow("refusing to seed: the database has 1 profiles the seed did not create");
+    expect(await count(database.client, "products")).toBe(0);
+    expect(await count(database.client, "profiles")).toBe(1);
   });
 });

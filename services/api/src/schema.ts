@@ -7,12 +7,6 @@ export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 export type Json = ColumnType<JsonValue, string, string>;
 
-export interface Blocks {
-  blocker_id: string;
-  blocked_id: string;
-  created_at: Generated<Timestamp>;
-}
-
 export interface BoardItems {
   board_id: string;
   tag_id: string;
@@ -221,7 +215,6 @@ export interface UserTaste {
 }
 
 export interface Database {
-  blocks: Blocks;
   board_items: BoardItems;
   boards: Boards;
   clicks: Clicks;

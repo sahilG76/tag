@@ -11,14 +11,6 @@ from uuid import UUID
 from pydantic import BaseModel, JsonValue
 
 
-class Blocks(BaseModel):
-    """A row of `blocks`."""
-
-    blocker_id: UUID
-    blocked_id: UUID
-    created_at: datetime
-
-
 class BoardItems(BaseModel):
     """A row of `board_items`."""
 

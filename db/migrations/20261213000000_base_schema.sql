@@ -43,16 +43,6 @@ create table friendships (
 
 create index friendships_user_b on friendships (user_b);
 
-create table blocks (
-  blocker_id uuid not null,
-  blocked_id uuid not null,
-  created_at timestamptz not null default now(),
-  primary key (blocker_id, blocked_id),
-  check (blocker_id <> blocked_id)
-);
-
-create index blocks_blocked_id on blocks (blocked_id);
-
 create table push_tokens (
   token text primary key,
   user_id uuid not null,
@@ -276,7 +266,6 @@ drop table products;
 drop table labels;
 drop table sources;
 drop table push_tokens;
-drop table blocks;
 drop table friendships;
 drop table friend_requests;
 drop table phone_hashes;

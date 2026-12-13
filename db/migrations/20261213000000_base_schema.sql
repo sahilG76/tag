@@ -3,7 +3,7 @@ create extension if not exists citext;
 
 create table profiles (
   user_id uuid primary key,
-  username citext not null unique check (username ~ '^[a-z0-9._]{3,20}$'),
+  username citext not null unique check (username::text ~ '^[a-z0-9._]{3,20}$'),
   name text not null,
   pronouns text,
   photo_key text,

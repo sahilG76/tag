@@ -1,0 +1,18 @@
+{
+  "name": "@tag/tokens",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Design tokens for Tag, generated into a Swift Theme and CSS variables with Style Dictionary",
+  "exports": {
+    "./tokens.css": "./generated/tokens.css"
+  },
+  "files": ["generated"],
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node build.mjs && git diff --exit-code -- generated"
+  },
+  "devDependencies": {
+    "style-dictionary": "5.8.0"
+  }
+}

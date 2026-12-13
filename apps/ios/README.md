@@ -28,7 +28,7 @@ xcodebuild test -project Tag.xcodeproj -scheme Tag \
 Release builds always use production. Debug builds use production unless told otherwise:
 
 - In the app: Explore → the server button → paste a PR environment's `api` URL (from the PR's Railway deployment) → Use this PR environment. It is remembered until you choose Use production.
-- At launch: pass `-apiBaseURL <url>`, e.g. `xcrun simctl launch booted com.sahbuilds.tag -apiBaseURL http://localhost:3000`.
+- At launch: pass `-apiBaseURL <url>`, e.g. `xcrun simctl launch booted com.sahbuilds.tag -apiBaseURL http://localhost:3000`. A local API serves the dev route only when started with `DEV_ROUTES=1`.
 
 ## Developer-only Explore
 

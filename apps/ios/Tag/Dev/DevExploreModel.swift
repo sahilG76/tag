@@ -1,4 +1,5 @@
 #if DEBUG
+import APIClient
 import Foundation
 import Observation
 
@@ -15,16 +16,18 @@ final class DevExploreModel {
 
     private(set) var phase: Phase = .loading
 
-    /// Fetches products, replacing whatever was shown.
+    /// Fetches products, replacing whatever was shown. A cancelled load, such as one dropped when the
+    /// environment changes, leaves the phase as it was instead of showing an error or stale products.
     ///
     /// - Parameter fetch: Returns the products to show.
     func load(_ fetch: () async throws -> [ProductCard]) async {
         if case .failed = phase { phase = .loading }
         do {
-            phase = .loaded(try await fetch())
-        } catch is CancellationError {
-            return
+            let products = try await fetch()
+            guard !Task.isCancelled else { return }
+            phase = .loaded(products)
         } catch {
+            guard !Task.isCancelled, !TagAPI.isCancellation(error) else { return }
             phase = .failed(String(describing: error))
         }
     }

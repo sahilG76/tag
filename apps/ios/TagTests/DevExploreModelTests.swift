@@ -27,6 +27,43 @@ private struct LoadFailed: Error {}
         }
     }
 
+    @Test(arguments: [CancellationError() as any Error, URLError(.cancelled)])
+    func ignoresCancellation(error: any Error) async {
+        let model = DevExploreModel()
+
+        await model.load { throw error }
+
+        #expect(model.phase == .loading)
+    }
+
+    @Test func ignoresAFailureAfterItsTaskIsCancelled() async {
+        let model = DevExploreModel()
+        let task = Task {
+            await model.load {
+                withUnsafeCurrentTask { $0?.cancel() }
+                throw LoadFailed()
+            }
+        }
+
+        await task.value
+
+        #expect(model.phase == .loading)
+    }
+
+    @Test func ignoresProductsThatArriveAfterItsTaskIsCancelled() async {
+        let model = DevExploreModel()
+        let task = Task { [card] in
+            await model.load {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return [card]
+            }
+        }
+
+        await task.value
+
+        #expect(model.phase == .loading)
+    }
+
     @Test func recoversAfterAFailure() async {
         let model = DevExploreModel()
         await model.load { throw LoadFailed() }

@@ -24,19 +24,39 @@ describe("loadEnv", () => {
 describe("devRoutesEnabled", () => {
   const production = "prod-env-id";
 
-  it("mounts dev routes outside Railway", () => {
-    expect(devRoutesEnabled({})).toBe(true);
-  });
-
-  it("mounts dev routes in a Railway environment that is not production", () => {
+  it("mounts dev routes in a Railway PR environment", () => {
     expect(devRoutesEnabled({ RAILWAY_ENVIRONMENT_ID: "pr-env-id", PRODUCTION_ENVIRONMENT_ID: production })).toBe(true);
   });
 
   it("never mounts dev routes in production", () => {
-    expect(devRoutesEnabled({ RAILWAY_ENVIRONMENT_ID: production, PRODUCTION_ENVIRONMENT_ID: production })).toBe(false);
+    expect(
+      devRoutesEnabled({ RAILWAY_ENVIRONMENT_ID: production, PRODUCTION_ENVIRONMENT_ID: production, DEV_ROUTES: "1" }),
+    ).toBe(false);
   });
 
   it("fails closed on Railway when PRODUCTION_ENVIRONMENT_ID is missing", () => {
-    expect(devRoutesEnabled({ RAILWAY_ENVIRONMENT_ID: "some-env-id" })).toBe(false);
+    expect(devRoutesEnabled({ RAILWAY_ENVIRONMENT_ID: "pr-env-id" })).toBe(false);
+  });
+
+  it("fails closed on Railway when PRODUCTION_ENVIRONMENT_ID is empty", () => {
+    expect(devRoutesEnabled({ RAILWAY_ENVIRONMENT_ID: "pr-env-id", PRODUCTION_ENVIRONMENT_ID: "" })).toBe(false);
+  });
+
+  it("fails closed when RAILWAY_ENVIRONMENT_ID is empty", () => {
+    expect(
+      devRoutesEnabled({ RAILWAY_ENVIRONMENT_ID: "", PRODUCTION_ENVIRONMENT_ID: production, DEV_ROUTES: "1" }),
+    ).toBe(false);
+  });
+
+  it("fails closed when RAILWAY_ENVIRONMENT_ID is missing and DEV_ROUTES is not set", () => {
+    expect(devRoutesEnabled({ PRODUCTION_ENVIRONMENT_ID: production })).toBe(false);
+  });
+
+  it.each(["0", "", "true", "yes"])("fails closed locally when DEV_ROUTES is %j", (value) => {
+    expect(devRoutesEnabled({ DEV_ROUTES: value })).toBe(false);
+  });
+
+  it("mounts dev routes locally with DEV_ROUTES=1", () => {
+    expect(devRoutesEnabled({ DEV_ROUTES: "1" })).toBe(true);
   });
 });

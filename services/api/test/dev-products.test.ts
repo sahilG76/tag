@@ -102,6 +102,15 @@ describe("GET /v1/dev/products", () => {
     expect(ours.map((product) => product.id)).not.toContain(unlistedId);
   });
 
+  it("answers 404 when the environment is unknown", async () => {
+    const env = loadEnv({ DATABASE_URL: "postgres://localhost:5432/tag_test" });
+    const app = createApp({ db, minAppVersion: "0.0.0", devRoutes: devRoutesEnabled(env) });
+
+    const res = await app.request("/v1/dev/products");
+
+    expect(res.status).toBe(404);
+  });
+
   it("answers 404 in production", async () => {
     const env = loadEnv({
       DATABASE_URL: "postgres://localhost:5432/tag_test",

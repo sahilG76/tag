@@ -42,6 +42,7 @@ The two `openapi:*` scripts also run from the repo root. Regenerate and commit t
 | `PORT` | `3000` | HTTP port |
 | `RAILWAY_ENVIRONMENT_ID` | set by Railway | With `PRODUCTION_ENVIRONMENT_ID`, decides whether developer-only routes are mounted |
 | `PRODUCTION_ENVIRONMENT_ID` | from `.railway/railway.ts` | The production environment's id |
+| `DEV_ROUTES` | unset | Off Railway only: `1` mounts developer-only routes. Any other value, or unset, leaves them off |
 
 ## Routes
 
@@ -49,6 +50,11 @@ Every route is defined with `defineRoute` and registered on a `createRouter()` r
 
 ### Developer-only routes
 
-`GET /v1/dev/products` lists seed products, without a session, for the iOS app's developer-only Explore screen. It is mounted only where `devRoutesEnabled` allows (`src/env.ts`), failing closed like the deploy seed: locally (no `RAILWAY_ENVIRONMENT_ID`) or in a Railway environment whose id differs from `PRODUCTION_ENVIRONMENT_ID`. Production answers `404`. It is in `openapi.yaml` so the generated clients have it; the real product endpoints replace it.
+`GET /v1/dev/products` lists seed products, without a session, for the iOS app's developer-only Explore screen. It is mounted only where `devRoutesEnabled` allows (`src/env.ts`), which fails closed:
+
+- On Railway: only when `RAILWAY_ENVIRONMENT_ID` and `PRODUCTION_ENVIRONMENT_ID` are both set, non-empty and different, as in PR environments. Production answers `404`.
+- Off Railway (no `RAILWAY_ENVIRONMENT_ID`): only with `DEV_ROUTES=1`, e.g. `DEV_ROUTES=1 pnpm dev`.
+
+Anything else, including an empty `RAILWAY_ENVIRONMENT_ID`, leaves it off. It is in `openapi.yaml` so the generated clients have it; the real product endpoints replace it.
 
 Tests that read catalog tables need a migrated database: run `pnpm --filter @tag/db migrate` against `DATABASE_URL` first.

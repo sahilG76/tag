@@ -187,7 +187,20 @@ jobs:
       - name: Pick an iPhone simulator
         id: simulator
         run: |
-          udid=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
+          udid=$(xcrun simctl list devices available --json | jq -r '
+            [ .devices | to_entries[]
+              | (.key | capture("SimRuntime\\.iOS-(?<major>[0-9]+)-(?<minor>[0-9]+)")) as $runtime
+              | ($runtime.major | tonumber) as $major
+              | select($major >= 26)
+              | .value[]
+              | select(.isAvailable and (.name | startswith("iPhone")))
+              | { udid, major: $major, minor: ($runtime.minor | tonumber) } ]
+            | sort_by(.major, .minor) | last | .udid // empty')
+          if [[ -z "$udid" ]]; then
+            echo "No available iPhone simulator on an iOS 26+ runtime:"
+            xcrun simctl list devices available
+            exit 1
+          fi
           echo "Using simulator $udid"
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
       - name: Build and test (Debug)

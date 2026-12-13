@@ -40,7 +40,15 @@ The two `openapi:*` scripts also run from the repo root. Regenerate and commit t
 | `DATABASE_URL` | required | Postgres connection URL |
 | `MIN_APP_VERSION` | `0.0.0` | `MAJOR.MINOR[.PATCH]`; requests with a lower `X-App-Version` get `426`. Empty counts as unset |
 | `PORT` | `3000` | HTTP port |
+| `RAILWAY_ENVIRONMENT_ID` | set by Railway | With `PRODUCTION_ENVIRONMENT_ID`, decides whether developer-only routes are mounted |
+| `PRODUCTION_ENVIRONMENT_ID` | from `.railway/railway.ts` | The production environment's id |
 
 ## Routes
 
 Every route is defined with `defineRoute` and registered on a `createRouter()` router (`src/routes/define-route.ts`) under `/v1`. `defineRoute` adds the shared `400` (`BadRequest`: `invalid_app_version` or `invalid_request`) and `426` responses to the spec and throws if a route declares its own; `createRouter` answers request validation failures with the `invalid_request` body. Requests without the header pass through; a header that is not `MAJOR.MINOR[.PATCH]` gets `400`.
+
+### Developer-only routes
+
+`GET /v1/dev/products` lists seed products, without a session, for the iOS app's developer-only Explore screen. It is mounted only where `devRoutesEnabled` allows (`src/env.ts`), failing closed like the deploy seed: locally (no `RAILWAY_ENVIRONMENT_ID`) or in a Railway environment whose id differs from `PRODUCTION_ENVIRONMENT_ID`. Production answers `404`. It is in `openapi.yaml` so the generated clients have it; the real product endpoints replace it.
+
+Tests that read catalog tables need a migrated database: run `pnpm --filter @tag/db migrate` against `DATABASE_URL` first.

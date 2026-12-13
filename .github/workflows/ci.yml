@@ -24,6 +24,7 @@ jobs:
       api: ${{ steps.filter.outputs.api }}
       contract: ${{ steps.filter.outputs.contract }}
       ios-api-client: ${{ steps.filter.outputs.ios-api-client }}
+      ios: ${{ steps.filter.outputs.ios }}
       db: ${{ steps.filter.outputs.db }}
     steps:
       - uses: actions/checkout@v7
@@ -53,6 +54,7 @@ jobs:
           area api services/api/package.json '^(services/api/|packages/contract/|db/)'
           area contract packages/contract/package.json '^(packages/contract/|services/api/)'
           area ios-api-client apps/ios/Packages/APIClient/Package.swift '^(apps/ios/Packages/APIClient/|packages/contract/openapi\.yaml$)'
+          area ios apps/ios/Tag.xcodeproj/project.pbxproj '^(apps/ios/|packages/contract/openapi\.yaml$|packages/tokens/generated/Theme\.swift$)'
           area db db/package.json '^(db/|services/api/src/schema\.ts|services/pipeline/src/tag_pipeline/schema\.py)'
 
   tokens:
@@ -100,6 +102,10 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Migrate the test database
+        run: pnpm --filter @tag/db migrate
+        env:
+          DATABASE_URL: ${{ env.DATABASE_URL }}?sslmode=disable
       - name: Typecheck
         run: pnpm --filter @tag/api typecheck
       - name: Test
@@ -167,6 +173,34 @@ jobs:
       - name: Build and test
         run: swift test
 
+  ios:
+    name: ios
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-26
+    defaults:
+      run:
+        working-directory: apps/ios
+    steps:
+      - uses: actions/checkout@v7
+      - run: xcodebuild -version
+      - name: Pick an iPhone simulator
+        id: simulator
+        run: |
+          udid=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
+          echo "Using simulator $udid"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      - name: Build and test (Debug)
+        run: |
+          xcodebuild test -project Tag.xcodeproj -scheme Tag \
+            -destination "id=${{ steps.simulator.outputs.udid }}" \
+            -skipPackagePluginValidation -skipMacroValidation
+      - name: Build (Release)
+        run: |
+          xcodebuild build -project Tag.xcodeproj -scheme Tag -configuration Release \
+            -destination "generic/platform=iOS Simulator" \
+            -skipPackagePluginValidation -skipMacroValidation
+
   db:
     name: db
     needs: changes
@@ -232,7 +266,7 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: [changes, tokens, api, contract, ios-api-client, db]
+    needs: [changes, tokens, api, contract, ios-api-client, ios, db]
     runs-on: ubuntu-latest
     steps:
       - name: Every area that ran passed

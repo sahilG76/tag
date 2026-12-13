@@ -5,7 +5,7 @@ import { testDb } from "./db.js";
 
 describe("X-App-Version middleware", () => {
   const db = testDb();
-  const app = createApp({ db, minAppVersion: "1.2.0" });
+  const app = createApp({ db, minAppVersion: "1.2.0", devRoutes: false });
   const health = (version?: string) =>
     app.request("/v1/health", { headers: version === undefined ? {} : { [APP_VERSION_HEADER]: version } });
 
@@ -44,6 +44,6 @@ describe("X-App-Version middleware", () => {
   );
 
   it("refuses to start with an invalid minimum", () => {
-    expect(() => createApp({ db, minAppVersion: "latest" })).toThrow(/MIN_APP_VERSION/);
+    expect(() => createApp({ db, minAppVersion: "latest", devRoutes: false })).toThrow(/MIN_APP_VERSION/);
   });
 });

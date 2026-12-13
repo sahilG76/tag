@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/v1/dev/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List seed products for the developer-only Explore screen
+         * @description Served only outside production, without a session. The real product endpoints replace it.
+         */
+        get: operations["listDevProducts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/health": {
         parameters: {
             query?: never;
@@ -26,6 +46,49 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         BadRequest: components["schemas"]["InvalidAppVersion"] | components["schemas"]["InvalidRequest"];
+        DevProductCard: {
+            /** @description False once the store stops listing it. */
+            available: boolean;
+            brand: string | null;
+            /**
+             * @description ISO 4217 code.
+             * @example USD
+             */
+            currency: string;
+            /** Format: uuid */
+            id: string;
+            image: components["schemas"]["DevProductImage"];
+            /**
+             * @description Price in the currency's minor unit.
+             * @example 18800
+             */
+            priceCents: number | null;
+            /** @description The store's display name. */
+            store: string;
+            /** @description Whether the viewer has tagged it. Always false: this route has no viewer. */
+            tagged: boolean;
+            title: string;
+        };
+        /** @description The main photo, or null before images are copied. */
+        DevProductImage: {
+            /** @description Placeholder shown while the image loads. */
+            blurhash: string | null;
+            /**
+             * @description Height in pixels.
+             * @example 1350
+             */
+            height: number;
+            /** @description The image's key on the CDN. */
+            key: string;
+            /**
+             * @description Width in pixels.
+             * @example 1080
+             */
+            width: number;
+        } | null;
+        DevProducts: {
+            products: components["schemas"]["DevProductCard"][];
+        };
         Health: {
             /**
              * @description Whether Postgres answered a query.
@@ -79,6 +142,44 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listDevProducts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Listed products, newest first, at most 100. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevProducts"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
     getHealth: {
         parameters: {
             query?: never;

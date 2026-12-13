@@ -2,5 +2,6 @@ packages:
   - "apps/web"
   - "services/api"
   - "packages/*"
+  - ".railway"
 allowBuilds:
   esbuild: true

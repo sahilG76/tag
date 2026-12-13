@@ -1,0 +1,37 @@
+# Railway
+
+Everything Tag runs on Railway is declared in [`railway.ts`](railway.ts) (Railway Infrastructure as Code). See [MVP Tech Spec §2 and §9.1](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de).
+
+| Resource | What | Source |
+|---|---|---|
+| `api` | Hono API, health check `GET /v1/health` | `services/api` |
+| `web` | Placeholder until SAH-64 | `placeholder.Dockerfile` |
+| `pipeline-worker` | Placeholder until SAH-19 | `placeholder.Dockerfile` |
+| `pipeline-cron` | Placeholder cron until SAH-19 | `placeholder.Dockerfile` |
+| `admin` | Placeholder until SAH-19 | `placeholder.Dockerfile` |
+| `postgres` | Postgres, private networking only | — |
+| `images` | Object Storage bucket | — |
+
+Every service deploys from `main` to `production`. Each PR gets its own environment, cloned from `production`. Watch patterns decide which services a change redeploys.
+
+## Change the infrastructure
+
+Railway does not read `.railway/` on deploy. Changes take effect only when someone applies them:
+
+```bash
+pnpm install
+railway login
+railway link --project tag --environment production
+railway config plan
+railway config apply
+```
+
+`plan` is read-only. Review it in the PR, then run `apply` after merge. Applies that delete anything need `--confirm-destructive`.
+
+Variables are managed by this file. Values come from Railway references (such as `db.env.DATABASE_URL`) or `preserve()`; secret values are never written here. Set secrets in Railway → service → Variables, and declare them as `preserve()` so `apply` keeps them.
+
+## Set outside this file
+
+- Railway-generated domains for `api`, `web` and `admin` (`railway domain --service <name>`). Custom domains wait for a root domain.
+- Project settings: PR environments and Focused PR environments.
+- Spending limits and alerts, set by Sahil only.

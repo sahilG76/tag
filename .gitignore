@@ -36,3 +36,6 @@ xcuserdata/
 
 # Local Claude settings
 .claude/settings.local.json
+
+# Local Xcode overrides
+apps/ios/Config/Local.xcconfig

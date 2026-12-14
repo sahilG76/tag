@@ -1,0 +1,23 @@
+#!/bin/bash
+set -uo pipefail
+
+if [[ "${DEBUG_INFORMATION_FORMAT:-}" != dwarf-with-dsym ]]; then
+  exit 0
+fi
+
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+if ! command -v sentry >/dev/null; then
+  echo "warning: the Sentry CLI is not installed (https://cli.sentry.dev/getting-started/), so dSYMs were not uploaded to Sentry"
+  exit 0
+fi
+if [[ -z "${SENTRY_AUTH_TOKEN:-}" ]] && ! sentry auth status >/dev/null 2>&1; then
+  echo "warning: SENTRY_AUTH_TOKEN is not set and the Sentry CLI is not logged in (sentry auth login), so dSYMs were not uploaded to Sentry and crashes from this build won't be symbolicated"
+  exit 0
+fi
+
+export SENTRY_ORG=sahbuilds SENTRY_PROJECT=tag-ios
+if output=$(sentry debug-files upload --type dsym "$DWARF_DSYM_FOLDER_PATH" 2>&1); then
+  echo "Uploaded dSYMs to Sentry"
+else
+  echo "warning: uploading dSYMs to Sentry failed: $output"
+fi

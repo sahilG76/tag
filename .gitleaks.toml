@@ -1,0 +1,12 @@
+title = "Tag"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "PostHog project tokens are public client keys"
+regexes = ['''^phc_[A-Za-z0-9]+$''']
+
+[[allowlists]]
+description = "Sentry DSNs are public client keys"
+regexes = ['''^https://[0-9a-f]{32}@o[0-9]+\.ingest\.(us\.|de\.)?sentry\.io/[0-9]+$''']

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from tag_pipeline.admin.access import allowed_email
-from tag_pipeline.admin.main import secrets_toml, streamlit_args
+from tag_pipeline.admin.main import secrets_toml, streamlit_args, write_secrets
 from tag_pipeline.admin.settings import (
     AdminSettings,
     DevSignInOnRailwayError,
@@ -114,3 +114,15 @@ def test_streamlit_args_bind_port_and_secrets() -> None:
 )
 def test_allowed_email(claims: dict[str, object], expected: str | None) -> None:
     assert allowed_email(claims, ALLOWLIST) == expected
+
+
+def test_write_secrets_overwrites_one_private_file(tmp_path: Path) -> None:
+    path = tmp_path / "tag-admin" / "secrets.toml"
+
+    write_secrets(path, "first = 1\n")
+    path.chmod(0o644)
+    write_secrets(path, "second = 2\n")
+
+    assert path.read_text() == "second = 2\n"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert [p.name for p in path.parent.iterdir()] == ["secrets.toml"]

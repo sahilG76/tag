@@ -45,7 +45,7 @@ Run it by hand with `insert into jobs (kind) values ('sync_labels')`. The seed (
 
 [`src/tag_pipeline/admin/`](src/tag_pipeline/admin/), pages named as in [`docs/feature-map.md`](../../docs/feature-map.md). Today it has **Sources**: add a Shopify or affiliate source, pause or resume it, keep its permission note, and **Import now**, which enqueues an `import_source` job with `{"source_id": …}` unless one is already queued or running for that source. A paused source can't be imported. The app writes only `sources` and enqueues `jobs`.
 
-**Sign-in:** Streamlit's OIDC login with Google. `tag-pipeline-admin` writes Streamlit's `[auth]` secrets to a private temporary file at start, from the environment, then runs Streamlit. Only a verified Google email on `ADMIN_ALLOWED_EMAILS` gets in; everyone else is refused, and so is everyone while the Google client isn't set. The cookie secret is generated on each start, so a restart signs everyone out.
+**Sign-in:** Streamlit's OIDC login with Google. `tag-pipeline-admin` writes Streamlit's `[auth]` secrets from the environment to `~/.config/tag-admin/secrets.toml` (mode 0600, overwritten on each start), then runs Streamlit. Only a verified Google email on `ADMIN_ALLOWED_EMAILS` gets in; everyone else is refused, and so is everyone while the Google client isn't set. The cookie secret is generated on each start, so a restart signs everyone out.
 
 **Google redirect URIs:** the OAuth client must list `https://<RAILWAY_PUBLIC_DOMAIN>/oauth2callback` for every environment that should allow sign-in (Google takes no wildcards), and `http://localhost:8501/oauth2callback` for local runs.
 

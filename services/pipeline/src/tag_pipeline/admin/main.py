@@ -3,12 +3,12 @@
 import json
 import os
 import secrets
-import tempfile
 from pathlib import Path
 
 from tag_pipeline.admin.settings import AdminSettings
 
 APP_SCRIPT = Path(__file__).with_name("app.py")
+SECRETS_FILE = Path.home() / ".config" / "tag-admin" / "secrets.toml"
 
 
 def secrets_toml(sections: dict[str, dict[str, str]]) -> str:
@@ -50,15 +50,26 @@ def streamlit_args(settings: AdminSettings, secrets_file: Path) -> list[str]:
     ]
 
 
+def write_secrets(path: Path, text: str) -> None:
+    """Write the secrets file readable by its owner only, replacing what an earlier start wrote.
+
+    Args:
+        path: Where to write.
+        text: The TOML text.
+    """
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as file:
+        file.write(text)
+
+
 def main() -> None:
-    """Write the secrets to a private temporary file and replace this process with Streamlit.
+    """Write the secrets to `SECRETS_FILE` and replace this process with Streamlit.
 
     The cookie secret is generated on each start, so a restart signs everyone out.
     """
     settings = AdminSettings.from_env()
-    secrets_dir = Path(tempfile.mkdtemp(prefix="tag-admin-"))
-    secrets_file = secrets_dir / "secrets.toml"
-    secrets_file.touch(mode=0o600)
-    secrets_file.write_text(secrets_toml(settings.auth_secrets(secrets.token_urlsafe(32))))
-    args = streamlit_args(settings, secrets_file)
+    write_secrets(SECRETS_FILE, secrets_toml(settings.auth_secrets(secrets.token_urlsafe(32))))
+    args = streamlit_args(settings, SECRETS_FILE)
     os.execvp(args[0], args)

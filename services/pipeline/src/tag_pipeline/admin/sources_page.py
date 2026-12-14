@@ -16,6 +16,7 @@ from tag_pipeline.schema import Sources
 
 KIND_LABELS = {"shopify": "Shopify", "affiliate": "Affiliate feed"}
 ADD_FIELDS = ("add_name", "add_domain", "add_feed_url", "add_note")
+GONE = "That source no longer exists. The list is now up to date."
 
 
 @contextmanager
@@ -50,19 +51,33 @@ def _add() -> None:
 
 
 def _set_status(source_id: UUID, status: Literal["active", "paused"]) -> None:
-    with _connect() as conn:
-        sources.set_status(conn, source_id, status)
+    try:
+        with _connect() as conn:
+            sources.set_status(conn, source_id, status)
+    except sources.SourceNotFoundError:
+        st.toast(GONE, icon=":material/error:")
 
 
 def _save_note(source_id: UUID) -> None:
-    with _connect() as conn:
-        sources.set_permission_note(conn, source_id, st.session_state[f"note-{source_id}"])
+    try:
+        with _connect() as conn:
+            sources.set_permission_note(conn, source_id, st.session_state[f"note-{source_id}"])
+    except sources.SourceNotFoundError:
+        st.toast(GONE, icon=":material/error:")
+        return
     st.toast("Permission note saved")
 
 
 def _import_now(source_id: UUID, name: str) -> None:
-    with _connect() as conn:
-        job_id = sources.import_now(conn, source_id)
+    try:
+        with _connect() as conn:
+            job_id = sources.import_now(conn, source_id)
+    except sources.SourceNotFoundError:
+        st.toast(GONE, icon=":material/error:")
+        return
+    except sources.SourcePausedError:
+        st.toast(f"{name} is paused. Resume it to import.", icon=":material/error:")
+        return
     st.toast(f"Import of {name} queued" if job_id else f"An import of {name} is already queued")
 
 

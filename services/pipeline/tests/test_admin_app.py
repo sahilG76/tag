@@ -146,3 +146,28 @@ def test_saves_a_permission_note(db: Connection) -> None:
     app.button(key=f"save-note-{source.id}").click().run()
 
     assert sources.list_sources(db)[0].permission_note == "Signed affiliate terms"
+
+
+def test_import_now_on_a_source_paused_elsewhere_explains_instead_of_failing(db: Connection) -> None:
+    source = sources.add_source(db, NewSource(kind="shopify", name="Brand", domain="brand.example.com"))
+    app = _run(ADMIN)
+    sources.set_status(db, source.id, "paused")
+
+    app.button(key=f"import-{source.id}").click().run()
+
+    assert not app.exception
+    assert [t.value for t in app.toast] == ["Brand is paused. Resume it to import."]
+    assert db.execute("select count(*) from jobs").fetchone() == (0,)
+    assert app.button(key=f"import-{source.id}").disabled
+
+
+def test_actions_on_a_source_removed_elsewhere_explain_instead_of_failing(db: Connection) -> None:
+    source = sources.add_source(db, NewSource(kind="shopify", name="Brand", domain="brand.example.com"))
+    app = _run(ADMIN)
+    db.execute("delete from sources where id = %s", (source.id,))
+
+    app.button(key=f"save-note-{source.id}").click().run()
+
+    assert not app.exception
+    assert [t.value for t in app.toast] == ["That source no longer exists. The list is now up to date."]
+    assert "No sources yet" in _texts(app)

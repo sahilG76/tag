@@ -15,7 +15,7 @@ enum Monitoring {
     ///   - bundle: The bundle whose `Info.plist` holds the DSN.
     ///   - environment: The process environment, checked for XCTest.
     static func start(bundle: Bundle = .main, environment: [String: String] = ProcessInfo.processInfo.environment) {
-        guard let dsn = dsn(in: bundle.infoDictionary ?? [:], environment: environment) else { return }
+        guard let dsn = AppConfiguration.serviceKey(dsnKey, in: bundle.infoDictionary ?? [:], environment: environment) else { return }
         SentrySDK.start { options in
             options.dsn = dsn
             options.sendDefaultPii = false
@@ -27,18 +27,5 @@ enum Monitoring {
             options.tracesSampleRate = 0.1
             #endif
         }
-    }
-
-    /// The DSN Sentry should start with.
-    ///
-    /// - Parameters:
-    ///   - infoDictionary: The app's `Info.plist` values.
-    ///   - environment: The process environment.
-    /// - Returns: The DSN, or `nil` when it is missing or empty, or when XCTest hosts the app.
-    static func dsn(in infoDictionary: [String: Any], environment: [String: String]) -> String? {
-        guard environment["XCTestConfigurationFilePath"] == nil,
-              let dsn = infoDictionary[dsnKey] as? String, !dsn.isEmpty
-        else { return nil }
-        return dsn
     }
 }

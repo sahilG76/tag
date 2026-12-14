@@ -11,6 +11,7 @@
 		A10000000000000000000002 /* DesignTokens in Frameworks */ = {isa = PBXBuildFile; productRef = A30000000000000000000002 /* DesignTokens */; };
 		A10000000000000000000003 /* NukeUI in Frameworks */ = {isa = PBXBuildFile; productRef = A30000000000000000000003 /* NukeUI */; };
 		A10000000000000000000004 /* SentrySPM in Frameworks */ = {isa = PBXBuildFile; productRef = A30000000000000000000004 /* SentrySPM */; };
+		A10000000000000000000005 /* PostHog in Frameworks */ = {isa = PBXBuildFile; productRef = A30000000000000000000005 /* PostHog */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -64,6 +65,7 @@
 				A10000000000000000000002 /* DesignTokens in Frameworks */,
 				A10000000000000000000003 /* NukeUI in Frameworks */,
 				A10000000000000000000004 /* SentrySPM in Frameworks */,
+				A10000000000000000000005 /* PostHog in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -129,6 +131,7 @@
 				A30000000000000000000002 /* DesignTokens */,
 				A30000000000000000000003 /* NukeUI */,
 				A30000000000000000000004 /* SentrySPM */,
+				A30000000000000000000005 /* PostHog */,
 			);
 			productName = Tag;
 			productReference = A70000000000000000000001 /* Tag.app */;
@@ -188,6 +191,7 @@
 				B00000000000000000000002 /* XCLocalSwiftPackageReference "Packages/DesignTokens" */,
 				B10000000000000000000001 /* XCRemoteSwiftPackageReference "Nuke" */,
 				B10000000000000000000002 /* XCRemoteSwiftPackageReference "sentry-cocoa" */,
+				B10000000000000000000003 /* XCRemoteSwiftPackageReference "posthog-ios" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = AB0000000000000000000002 /* Products */;
@@ -373,6 +377,7 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_STRICT_CONCURRENCY = complete;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				POSTHOG_PROJECT_TOKEN = phc_BAXNEoKmPnRj5DU5ETj3mEo4CsWi7ZJYLNW9QSZtVdmo;
 				SENTRY_DSN = "https://879bbaaac339bd81c4ae355834b063a4@o4512596558086144.ingest.us.sentry.io/4512596564967424";
 				TAG_IMAGE_BASE_URL = "";
 				TARGETED_DEVICE_FAMILY = 1;
@@ -475,6 +480,14 @@
 				minimumVersion = 9.37.0;
 			};
 		};
+		B10000000000000000000003 /* XCRemoteSwiftPackageReference "posthog-ios" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/PostHog/posthog-ios";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 4.5.5;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -495,6 +508,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = B10000000000000000000002 /* XCRemoteSwiftPackageReference "sentry-cocoa" */;
 			productName = SentrySPM;
+		};
+		A30000000000000000000005 /* PostHog */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B10000000000000000000003 /* XCRemoteSwiftPackageReference "posthog-ios" */;
+			productName = PostHog;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

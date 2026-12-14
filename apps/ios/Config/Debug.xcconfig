@@ -1,2 +1,3 @@
+POSTHOG_PROJECT_TOKEN =
 SENTRY_DSN =
 #include? "Local.xcconfig"

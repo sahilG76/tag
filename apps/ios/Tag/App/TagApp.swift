@@ -6,6 +6,7 @@ struct TagApp: App {
 
     init() {
         Monitoring.start()
+        Analytics.start()
     }
 
     var body: some Scene {

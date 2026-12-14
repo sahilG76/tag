@@ -42,12 +42,21 @@ Debug builds show seed products from `GET /v1/dev/products` on the Explore tab, 
 
 [Sentry](https://sahbuilds.sentry.io/projects/tag-ios/) (project `tag-ios`) reports crashes, errors, app hangs and traces, started in `Tag/App/Monitoring.swift`. The DSN comes from the `SENTRY_DSN` build setting through `Info.plist`. Release builds have it and report to `production`, keeping 10% of traces. No personal details are sent.
 
-Debug builds and test runs send nothing: `SENTRY_DSN` is empty in Debug ([`Config/Debug.xcconfig`](Config/Debug.xcconfig)), and the app never starts Sentry under XCTest. To try Sentry from a Debug build, create the git-ignored `Config/Local.xcconfig` with the DSN from the Release build settings, writing `//` as `/$()/` because xcconfig treats `//` as a comment:
+## Product analytics
+
+[PostHog](https://us.posthog.com) (project Tag, US cloud) receives the events in `AnalyticsEvent` (`Tag/App/Analytics.swift`), named as in [Tech Spec §9.3](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de). Send them with `Analytics.capture(_:properties:)`. `Analytics.identify(userID:)` takes only the user id; never send names, emails or phone numbers. Screen views, app lifecycle and push events, session replay and surveys are off. The project token comes from the `POSTHOG_PROJECT_TOKEN` build setting through `Info.plist`, set for Release.
+
+## Debug builds and tests
+
+Debug builds and test runs send nothing to Sentry or PostHog: `SENTRY_DSN` and `POSTHOG_PROJECT_TOKEN` are empty in Debug ([`Config/Debug.xcconfig`](Config/Debug.xcconfig)), and the app starts neither under XCTest. To try either from a Debug build, create the git-ignored `Config/Local.xcconfig` with the values from the Release build settings, writing `//` as `/$()/` because xcconfig treats `//` as a comment:
 
 ```
 SENTRY_DSN = https:/$()/<key>@o4512596558086144.ingest.us.sentry.io/4512596564967424
+POSTHOG_PROJECT_TOKEN = <project token>
 ```
 
-It then reports to the `debug` environment and keeps every trace. Delete the file when you're done.
+Sentry then reports to the `debug` environment and keeps every trace. Delete the file when you're done.
+
+## dSYM upload
 
 The **Upload dSYMs to Sentry** build phase runs [`scripts/upload-dsyms-to-sentry`](scripts/upload-dsyms-to-sentry) for builds with dSYMs (Release by default). It needs the [Sentry CLI](https://cli.sentry.dev/getting-started/) and either a `SENTRY_AUTH_TOKEN` environment variable (CI) or the CLI's own login (`sentry auth login`, enough for Xcode on your Mac). With neither it skips with a build warning, and crashes from that build show unsymbolicated frames.

@@ -267,6 +267,8 @@ jobs:
         run: pnpm --filter @tag/db types:check
       - name: Test
         run: pnpm --filter @tag/db test
+      - name: Seed applies to the migrated empty database
+        run: pnpm --filter @tag/db seed
       - name: Migrations apply to the seed
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
@@ -281,10 +283,9 @@ jobs:
               DATABASE_URL="$SEEDED_DATABASE_URL" pnpm --filter @tag/db seed
             )
           else
-            echo "The base commit has no seed, so this applies migrations to an empty database before seeding."
+            echo "The base commit has no seed, so this applies migrations to an empty database."
           fi
           DATABASE_URL="$SEEDED_DATABASE_URL" pnpm --filter @tag/db migrate
-          DATABASE_URL="$SEEDED_DATABASE_URL" pnpm --filter @tag/db seed
 
   pipeline:
     name: pipeline
@@ -312,6 +313,8 @@ jobs:
         working-directory: services/pipeline
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:

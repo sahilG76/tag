@@ -331,3 +331,21 @@ def test_run_logs_a_pending_result_it_cannot_record_before_exiting(
     assert status_of(conn, "dies")[0] == "running"
     assert f"job {job_id} (dies) result could not be recorded before exit" in caplog.text
     assert "database unreachable" in caplog.text
+
+
+def test_enqueue_startup_jobs_enqueues_sync_labels_once(conn: Connection, database_url: str) -> None:
+    settings = Settings(database_url=database_url)
+
+    worker.enqueue_startup_jobs(settings)
+    worker.enqueue_startup_jobs(settings)
+
+    assert conn.execute("select kind, status from jobs").fetchall() == [("sync_labels", "queued")]
+
+
+def test_enqueue_startup_jobs_logs_an_unmigrated_database(
+    unmigrated_database_url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.ERROR, logger="tag_pipeline.worker"):
+        worker.enqueue_startup_jobs(Settings(database_url=unmigrated_database_url))
+
+    assert "startup jobs not enqueued" in caplog.text

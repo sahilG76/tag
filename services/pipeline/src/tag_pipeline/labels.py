@@ -23,6 +23,7 @@ class LabelSpec(BaseModel):
         slug: Stable key, lower case words joined by `-`. Paired with `id` for good.
         name: Name shown to people, exactly as designed.
         definition: One or two sentences for the labeling model: what it looks like, what it excludes.
+        onboarding: Whether onboarding offers it. False for labels used only in labeling and ranking.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -31,6 +32,7 @@ class LabelSpec(BaseModel):
     slug: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
     name: str = Field(min_length=1)
     definition: str = Field(min_length=1)
+    onboarding: bool = True
 
     @model_validator(mode="after")
     def _uuid7(self) -> LabelSpec:
@@ -40,7 +42,10 @@ class LabelSpec(BaseModel):
 
 
 class LabelList(BaseModel):
-    """Every label in `labels.yaml`, in onboarding order: styles first, then categories."""
+    """Every label in `labels.yaml`, in onboarding order: styles first, then categories.
+
+    Labels with `onboarding: false` keep their place in the file but are left out of the onboarding list.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -57,7 +62,7 @@ class LabelList(BaseModel):
         return self
 
     def ordered(self) -> list[tuple[Literal["style", "category"], LabelSpec]]:
-        """Every label with its kind, in onboarding order."""
+        """Every label with its kind, in file order."""
         return [("style", label) for label in self.styles] + [("category", label) for label in self.categories]
 
 
@@ -100,7 +105,7 @@ def sync(conn: Connection, labels: LabelList) -> SyncReport:
 
     Labels are matched by id. New ones are inserted as `visible`. Existing ones take the file's name, kind
     and definition and keep their status. `onboarding_labels` is replaced by the file's order, keeping only
-    labels that are `visible`.
+    labels marked for onboarding that are `visible`.
 
     Args:
         conn: Database connection.
@@ -122,6 +127,7 @@ def sync(conn: Connection, labels: LabelList) -> SyncReport:
                 "name": label.name,
                 "kind": kind,
                 "definition": label.definition,
+                "onboarding": label.onboarding,
             }
             for position, (kind, label) in enumerate(labels.ordered(), start=1)
         ]
@@ -167,8 +173,9 @@ def sync(conn: Connection, labels: LabelList) -> SyncReport:
             """
             insert into onboarding_labels (position, label_id)
             select row_number() over (order by r.position), l.id
-            from jsonb_to_recordset(%s) as r (position int, id uuid)
+            from jsonb_to_recordset(%s) as r (position int, id uuid, onboarding boolean)
             join labels l on l.id = r.id and l.status = 'visible'
+            where r.onboarding
             """,
             (rows,),
         )

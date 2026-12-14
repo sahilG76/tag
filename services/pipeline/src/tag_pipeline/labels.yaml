@@ -175,15 +175,15 @@ categories:
   - id: 01a271f5-da85-75dd-a0ec-830fa9d20224
     slug: tops
     name: Tops
-    definition: Clothing worn on the upper body, such as t-shirts, shirts, blouses, sweaters, hoodies and tank tops. Not for jackets and coats (Outerwear); dresses, jumpsuits and swimwear take no category.
+    definition: Clothing worn on the upper body, such as t-shirts, shirts, blouses, sweaters, hoodies and tank tops. Not for jackets and coats (Outerwear) or one-piece garments (Dresses).
   - id: 01a271f5-da85-75dd-a0ec-831063282f04
     slug: bottoms
     name: Bottoms
-    definition: Clothing worn on the lower body, such as trousers, jeans, shorts, skirts and leggings. Not for footwear (Shoes); underwear and socks take no category.
+    definition: Clothing worn on the lower body, such as trousers, jeans, shorts, skirts and leggings. Not for swim shorts (Swim), tights (Underwear) or jumpsuits (Dresses).
   - id: 01a271f5-da85-75dd-a0ec-83114e5bc4d3
     slug: shoes
     name: Shoes
-    definition: Footwear of any kind, such as sneakers, boots, sandals, heels, loafers and slippers. Not for socks or shoe-care products.
+    definition: Footwear of any kind, such as sneakers, boots, sandals, heels, loafers and slippers. Not for socks (Underwear).
   - id: 01a271f5-da85-75dd-a0ec-83126f8fab29
     slug: bags
     name: Bags
@@ -191,7 +191,7 @@ categories:
   - id: 01a271f5-da85-75dd-a0ec-8313d6ed5558
     slug: jewelry
     name: Jewelry
-    definition: Pieces worn as adornment, such as necklaces, rings, earrings, bracelets, brooches and watches. Not for bags; hats, belts, scarves, sunglasses and hair accessories take no category.
+    definition: Pieces worn as adornment, such as necklaces, rings, earrings, bracelets, brooches and watches. Not for hats, belts, scarves, sunglasses or hair accessories (Accessories).
   - id: 01a271f5-da85-75dd-a0ec-83144bbc4921
     slug: outerwear
     name: Outerwear
@@ -204,3 +204,23 @@ categories:
     slug: beauty
     name: Beauty
     definition: Personal-care products, such as makeup, skincare, haircare, fragrance, nail polish and beauty tools. Not for jewelry or home fragrance like candles (Home).
+  - id: 01a271fa-7af9-7441-ac8c-bee9c380c4ce
+    slug: dresses
+    name: Dresses
+    onboarding: false
+    definition: One-piece garments that cover the body, such as dresses, jumpsuits and rompers. Not for skirts (Bottoms) or swimsuits (Swim).
+  - id: 01a271fa-7af9-7441-ac8c-beea7ee0b730
+    slug: swim
+    name: Swim
+    onboarding: false
+    definition: Swimwear and beach cover-ups, such as swimsuits, bikinis, swim trunks, rash guards and sarongs. Not for everyday shorts (Bottoms) or beach bags (Bags).
+  - id: 01a271fa-7af9-7441-ac8c-beeb8f070fd6
+    slug: underwear
+    name: Underwear
+    onboarding: false
+    definition: Underwear, socks and sleepwear basics, such as briefs, boxers, bras, undershirts, socks, tights and pajamas. Not for loungewear meant to be worn out (Tops, Bottoms).
+  - id: 01a271fa-7af9-7441-ac8c-beec404030c0
+    slug: accessories
+    name: Accessories
+    onboarding: false
+    definition: Worn accessories other than jewelry and bags, such as hats, belts, scarves, gloves, sunglasses and hair accessories. Not for jewelry and watches (Jewelry) or bags and wallets (Bags).

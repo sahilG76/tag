@@ -28,7 +28,7 @@ Both build from [`Dockerfile`](Dockerfile) with the repo root as the build conte
 
 ## Labels
 
-[`src/tag_pipeline/labels.yaml`](src/tag_pipeline/labels.yaml) is the fixed label list: the 43 styles and 8 categories from the onboarding design, in onboarding order, each with a definition written for the labeling model. Edit labels there, by PR.
+[`src/tag_pipeline/labels.yaml`](src/tag_pipeline/labels.yaml) is the fixed label list: the 43 styles and 8 categories from the onboarding design, in onboarding order, then 4 categories marked `onboarding: false` (Dresses, Swim, Underwear, Accessories) so every product gets exactly one category. Each has a definition written for the labeling model. Edit labels there, by PR.
 
 Every label has a fixed `id`, a UUIDv7 generated once and committed, so a label has the same id in every database and catalog copies line up. Give a new label a fresh id (`uv run python -c "import uuid; print(uuid.uuid7())"`). Never change or reuse an id: a test checks every committed version of the file, and `sync_labels` refuses (without retrying) when the database pairs an id or slug differently.
 
@@ -36,7 +36,7 @@ The `sync_labels` job writes it to the database in one transaction:
 
 - inserts new labels as `visible`, matched by `id`;
 - updates an existing label's name, kind and definition, keeping its status;
-- replaces `onboarding_labels` with the file's order (styles, then categories), keeping only `visible` labels.
+- replaces `onboarding_labels` with the file's order (styles, then categories), keeping only `visible` labels not marked `onboarding: false`.
 
 Run it by hand with `insert into jobs (kind) values ('sync_labels')`. The seed (`db/seed`) reads the same file.
 

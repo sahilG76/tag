@@ -112,10 +112,10 @@ describe("seed", () => {
     }
   });
 
-  it("adds every label from labels.yaml as visible, with the onboarding list in the designed order", async () => {
+  it("adds every label from labels.yaml as visible, with only the designed ones in onboarding, in order", async () => {
     const kinds = await preview.client.query("select kind, status, count(*)::int from labels group by kind, status order by kind");
     expect(kinds.rows).toEqual([
-      { kind: "category", status: "visible", count: 8 },
+      { kind: "category", status: "visible", count: 12 },
       { kind: "style", status: "visible", count: 43 },
     ]);
     const { rows } = await preview.client.query<{ position: number; name: string }>(
@@ -171,8 +171,8 @@ describe("seed with a copied onboarding list", () => {
   it("keeps the copied list and adds no labels twice", async () => {
     const report = await seed(preview.client, production.client);
 
-    expect(report.copied?.labels).toBe(51);
-    expect(report.counts.labels).toBe(51);
+    expect(report.copied?.labels).toBe(55);
+    expect(report.counts.labels).toBe(55);
     expect(report.counts.onboarding_labels).toBe(2);
   });
 });
@@ -200,7 +200,7 @@ describe("seed after the pipeline synced labels", () => {
     expect(report.copied?.product_labels).toBe(await count(production.client, "product_labels"));
     const query = "select id, slug from labels order by id";
     expect((await preview.client.query(query)).rows).toEqual((await production.client.query(query)).rows);
-    expect(report.counts.labels).toBe(51);
+    expect(report.counts.labels).toBe(55);
   });
 });
 

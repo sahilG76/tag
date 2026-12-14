@@ -10,6 +10,7 @@ interface LabelEntry {
   slug: string;
   name: string;
   definition: string;
+  onboarding?: boolean;
 }
 
 interface LabelFile {
@@ -27,9 +28,9 @@ export interface LabelReport {
 
 /**
  * Inserts the labels in the pipeline's `labels.yaml` that the database lacks, as `visible` with the file's fixed
- * ids (the same in every database, so catalog copies line up), and fills an empty
- * `onboarding_labels` in the file's order (styles, then categories). Existing rows are kept. The caller owns the
- * transaction.
+ * ids (the same in every database, so catalog copies line up), and fills an empty `onboarding_labels` in the
+ * file's order (styles, then categories), leaving out labels marked `onboarding: false`. Existing rows are kept.
+ * The caller owns the transaction.
  *
  * @param client - A connection to the database to fill.
  * @returns What was inserted.
@@ -39,7 +40,7 @@ export async function insertLabels(client: pg.ClientBase): Promise<LabelReport> 
   const rows = [
     ...file.styles.map((label) => ({ ...label, kind: "style" })),
     ...file.categories.map((label) => ({ ...label, kind: "category" })),
-  ].map((label, index) => ({ ...label, position: index + 1 }));
+  ].map((label, index) => ({ ...label, onboarding: label.onboarding ?? true, position: index + 1 }));
   const labels = await client.query(
     `insert into labels (id, slug, name, kind, definition, status)
      select id, slug, name, kind, definition, 'visible'
@@ -50,9 +51,9 @@ export async function insertLabels(client: pg.ClientBase): Promise<LabelReport> 
   const onboarding = await client.query(
     `insert into onboarding_labels (position, label_id)
      select row_number() over (order by r.position), l.id
-     from jsonb_to_recordset($1::jsonb) as r (position int, id uuid)
+     from jsonb_to_recordset($1::jsonb) as r (position int, id uuid, onboarding boolean)
      join labels l on l.id = r.id and l.status = 'visible'
-     where not exists (select 1 from onboarding_labels)`,
+     where r.onboarding and not exists (select 1 from onboarding_labels)`,
     [JSON.stringify(rows)],
   );
   return { labels: labels.rowCount ?? 0, onboarding: onboarding.rowCount ?? 0 };

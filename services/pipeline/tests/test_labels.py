@@ -21,6 +21,7 @@ DESIGNED_STYLES = [
     "Japanese", "Mod", "Thrifted", "Designer", "Sustainable",
 ]  # fmt: skip
 DESIGNED_CATEGORIES = ["Tops", "Bottoms", "Shoes", "Bags", "Jewelry", "Outerwear", "Home", "Beauty"]
+LABELING_ONLY_CATEGORIES = ["Dresses", "Swim", "Underwear", "Accessories"]
 
 
 @pytest.fixture
@@ -42,7 +43,8 @@ def test_the_file_lists_the_designed_labels_in_order() -> None:
     label_list = labels.load()
 
     assert [label.name for label in label_list.styles] == DESIGNED_STYLES
-    assert [label.name for label in label_list.categories] == DESIGNED_CATEGORIES
+    assert [label.name for label in label_list.categories] == DESIGNED_CATEGORIES + LABELING_ONLY_CATEGORIES
+    assert [label.name for _, label in label_list.ordered() if not label.onboarding] == LABELING_ONLY_CATEGORIES
 
 
 def test_every_definition_is_one_or_two_sentences() -> None:
@@ -124,9 +126,9 @@ def test_ids_are_never_reused_across_committed_versions() -> None:
 def test_sync_inserts_every_label_visible_with_the_onboarding_order(db: Connection) -> None:
     report = labels.sync(db, labels.load())
 
-    assert report == labels.SyncReport(inserted=51, updated=0, onboarding=51)
+    assert report == labels.SyncReport(inserted=55, updated=0, onboarding=51)
     rows = db.execute("select kind, status, count(*) from labels group by kind, status order by kind").fetchall()
-    assert rows == [("category", "visible", 8), ("style", "visible", 43)]
+    assert rows == [("category", "visible", 12), ("style", "visible", 43)]
     assert onboarding(db) == list(enumerate(DESIGNED_STYLES + DESIGNED_CATEGORIES, start=1))
     file_ids = {label.slug: label.id for _, label in labels.load().ordered()}
     assert dict(db.execute("select slug, id from labels").fetchall()) == file_ids

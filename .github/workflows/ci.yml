@@ -43,7 +43,7 @@ jobs:
           echo "Changed files:"
           echo "$changed"
 
-          shared='^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/ci\.yml)$'
+          shared='^(package\.json|biome\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/ci\.yml)$'
           area() {
             local name=$1 marker=$2 pattern=$3 run=false
             if [[ -f "$marker" ]] && grep -qE "$pattern|$shared" <<<"$changed"; then
@@ -72,6 +72,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm exec biome ci packages/tokens
       - name: Generated tokens are up to date
         run: pnpm --filter @tag/tokens check
 
@@ -104,6 +106,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm exec biome ci services/api
       - name: Migrate the test database
         run: pnpm --filter @tag/db migrate
         env:
@@ -145,6 +149,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm exec biome ci packages/contract
       - name: Generated client is up to date
         run: pnpm --filter @tag/contract check
       - name: Typecheck
@@ -248,6 +254,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm exec biome ci db
       - name: Typecheck
         run: pnpm --filter @tag/db typecheck
       - name: Migrations apply to an empty database and roll back

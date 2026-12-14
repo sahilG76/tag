@@ -32,8 +32,11 @@ class RepoTestCase(unittest.TestCase):
 
     def hook(self, command: str) -> int:
         payload = json.dumps({"tool_input": {"command": command}, "cwd": str(self.root)})
-        with mock.patch("sys.stdin", io.StringIO(payload)), mock.patch("sys.stderr", io.StringIO()):
-            return guard_secrets.main()
+        stderr = io.StringIO()
+        with mock.patch("sys.stdin", io.StringIO(payload)), mock.patch("sys.stderr", stderr):
+            code = guard_secrets.main()
+        self.stderr = stderr.getvalue()
+        return code
 
 
 class UntrackedFilesTest(RepoTestCase):
@@ -102,10 +105,36 @@ class TargetRepoTest(RepoTestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.hook(command), 2)
 
-    def test_ignores_commit_as_plain_text(self) -> None:
-        (self.root / "config.py").write_text(FAKE_KEY)
+    def test_blocks_commit_text_it_cannot_tie_to_a_repo(self) -> None:
+        self.assertEqual(self.hook('git log --grep commit && echo "git commit"'), 2)
+        self.assertIn(guard_secrets.UNRESOLVED, self.stderr)
 
-        self.assertEqual(self.hook('git log --grep commit && echo "git commit"'), 0)
+    def test_blocks_a_commit_inside_command_substitution(self) -> None:
+        clean = self.make_repo()
+        for command in (
+            'echo "$(git commit -m x)"',
+            f'git -C {clean} commit -m x && echo "$(git -C {self.other} commit -m y)"',
+            f"git -C {clean} commit -m x && echo `git -C {self.other} commit -m y`",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.hook(command), 2)
+                self.assertIn(guard_secrets.UNRESOLVED, self.stderr)
+
+    def test_a_separator_at_the_end_of_a_line_splits_commands(self) -> None:
+        clean = self.make_repo()
+
+        self.assertEqual(self.hook(f"cd {self.other} &&\ngit commit -m x"), 2)
+        self.assertIn(guard_secrets.REASON, self.stderr)
+        self.assertEqual(self.hook(f"cd {clean};\ngit add -A &&\ngit commit -m x"), 0)
+
+    def test_follows_cd_after_a_shell_keyword_or_brace(self) -> None:
+        for command in (
+            f"if true; then cd {self.other}; git commit -m x; fi",
+            f"{{ cd {self.other}; git commit -m x; }}",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.hook(command), 2)
+                self.assertIn(guard_secrets.REASON, self.stderr)
 
 
 @unittest.skipIf(shutil.which("gitleaks") is None, "gitleaks is not installed")

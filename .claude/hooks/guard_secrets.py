@@ -31,6 +31,7 @@ SHELLS = {"bash", "sh", "zsh", "eval", "env", "xargs", "sudo", "command", "exec"
 GIT_OPTIONS_WITH_VALUE = {"-c", "--config-env", "--exec-path", "--namespace", "--super-prefix", "--list-cmds"}
 KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}"}
 UNSAFE_PATH = re.compile(r"[$`*?\[{]|^~")
+SUBSTITUTION = re.compile(r"`|\$\(")
 UNRESOLVED = (
     "Blocked: this command commits to a repository the secrets hook can't identify for sure, so it can't be scanned. "
     "Run the commit from inside the repo (`cd <literal path> && git commit ...` or `git -C <literal path> commit ...`)."
@@ -216,8 +217,9 @@ def commit_dirs(command: str, cwd: str) -> list[str | None]:
     """List the directories where a shell command runs ``git commit``.
 
     Follows ``cd`` and ``git -C`` with literal paths. Anything it can't follow
-    for sure (expansions, ``cd`` without a path, a nested shell, ``--git-dir``,
-    ``GIT_*`` variables, unbalanced quotes) is listed as None.
+    for sure (expansions, ``cd`` without a path, a nested shell, a commit inside
+    a command substitution, ``--git-dir``, ``GIT_*`` variables, unbalanced
+    quotes) is listed as None.
 
     Args:
         command: The Bash command about to run.
@@ -238,10 +240,16 @@ def commit_dirs(command: str, cwd: str) -> list[str | None]:
     current: str | None = cwd
     words: list[str] = []
     for token in [*tokens, ";"]:
-        if token not in SEPARATORS and token not in {"(", ")"}:
+        operator = token.strip(" \t\r\n") or "\n"
+        if operator not in SEPARATORS and operator not in {"(", ")"}:
             words.append(token)
             continue
-        if words and words[0] in {"cd", "pushd", "popd"}:
+        while words and words[0] in KEYWORDS:
+            words.pop(0)
+        substituted = next((index for index, word in enumerate(words) if SUBSTITUTION.search(word)), None)
+        if substituted is not None and COMMIT.search(" ".join(words[substituted:])):
+            found.append(None)
+        elif words and words[0] in {"cd", "pushd", "popd"}:
             current = resolve(current, words[1]) if words[0] == "cd" and len(words) == 2 else None
         elif words and words[0] in SHELLS and COMMIT.search(" ".join(words)):
             found.append(None)
@@ -250,9 +258,9 @@ def commit_dirs(command: str, cwd: str) -> list[str | None]:
             if commits:
                 found.append(where)
         words = []
-        if token == "(":
+        if operator == "(":
             stack.append(current)
-        elif token == ")" and stack:
+        elif operator == ")" and stack:
             current = stack.pop()
     return found
 
@@ -272,7 +280,7 @@ def check(payload: dict[str, object]) -> int:
         return 0
     cwd = payload.get("cwd")
     dirs = commit_dirs(command, cwd if isinstance(cwd, str) and cwd else os.getcwd())
-    if any(directory is None or not os.path.isdir(directory) for directory in dirs):
+    if not dirs or any(directory is None or not os.path.isdir(directory) for directory in dirs):
         print(UNRESOLVED, file=sys.stderr)
         return 2
     roots = {git(directory, "rev-parse", "--show-toplevel") for directory in dirs if directory} - {""}

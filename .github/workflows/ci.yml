@@ -353,7 +353,15 @@ jobs:
           tar -xzf "$tarball" gitleaks
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: No secrets in the repo history
-        run: gitleaks git --redact --no-banner --exit-code 1 --log-opts="HEAD" .
+        env:
+          BASE_BRANCH: ${{ github.base_ref || 'main' }}
+        run: |
+          config=.gitleaks.toml
+          if git show "origin/$BASE_BRANCH:.gitleaks.toml" > "$RUNNER_TEMP/gitleaks.toml" 2>/dev/null; then
+            config="$RUNNER_TEMP/gitleaks.toml"
+          fi
+          echo "Using the gitleaks config from $config"
+          gitleaks git --config "$config" --redact --no-banner --exit-code 1 --log-opts="HEAD" .
       - name: Test the secrets hook
         working-directory: .claude/hooks
         run: python3 -m unittest -v test_guard_secrets

@@ -9,5 +9,4 @@ regexes = ['''^phc_[A-Za-z0-9]+$''']
 
 [[allowlists]]
 description = "Sentry DSNs are public client keys"
-regexTarget = "line"
-regexes = ['''https://[0-9a-f]+@o[0-9]+\.ingest\.(us\.|de\.)?sentry\.io/[0-9]+''']
+regexes = ['''^https://[0-9a-f]{32}@o[0-9]+\.ingest\.(us\.|de\.)?sentry\.io/[0-9]+$''']

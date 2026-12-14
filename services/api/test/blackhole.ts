@@ -1,5 +1,5 @@
-import { createServer, type Server, type Socket } from "node:net";
 import type { AddressInfo } from "node:net";
+import { createServer, type Server, type Socket } from "node:net";
 
 export async function startBlackhole(): Promise<{ url: string; close: () => Promise<void> }> {
   const sockets = new Set<Socket>();

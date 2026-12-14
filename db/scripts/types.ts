@@ -72,7 +72,10 @@ async function introspect(databaseUrl: string): Promise<Table[]> {
     const tables = new Map<string, Table>();
     for (const column of columns) {
       const table = tables.get(column.table) ?? { name: column.table, columns: [] };
-      table.columns.push({ ...column, literals: literalsByColumn.get(`${column.table}.${column.name}`) ?? null });
+      table.columns.push({
+        ...column,
+        literals: literalsByColumn.get(`${column.table}.${column.name}`) ?? null,
+      });
       tables.set(column.table, table);
     }
     return [...tables.values()];
@@ -176,23 +179,37 @@ function wrapPyField(name: string, type: string): string[] {
   if (line.length <= 88) return [line];
   const literal = /^Literal\[(.*)\]( \| None)?$/.exec(type);
   if (!literal?.[1]) return [line];
-  return [`    ${name}: (`, `        Literal[`, ...literal[1].split(", ").map((item) => `            ${item},`), `        ]${literal[2] ?? ""}`, "    )"];
+  return [
+    `    ${name}: (`,
+    `        Literal[`,
+    ...literal[1].split(", ").map((item) => `            ${item},`),
+    `        ]${literal[2] ?? ""}`,
+    "    )",
+  ];
 }
 
 function renderPy(tables: Table[]): string {
   const body: string[] = [];
   for (const table of tables) {
-    body.push("", "", `class ${pascalCase(table.name)}(BaseModel):`, `    """A row of \`${table.name}\`."""`, "");
+    body.push(
+      "",
+      "",
+      `class ${pascalCase(table.name)}(BaseModel):`,
+      `    """A row of \`${table.name}\`."""`,
+      "",
+    );
     for (const column of table.columns) body.push(...wrapPyField(column.name, pyType(column)));
   }
   const text = body.join("\n");
   const uses = (name: string) => new RegExp(`\\b${name}\\b`).test(text);
-  const stdlib = [
-    ["datetime", "datetime"],
-    ["decimal", "Decimal"],
-    ["typing", "Literal"],
-    ["uuid", "UUID"],
-  ].filter(([, name]) => uses(name!));
+  const stdlib = (
+    [
+      ["datetime", "datetime"],
+      ["decimal", "Decimal"],
+      ["typing", "Literal"],
+      ["uuid", "UUID"],
+    ] as const
+  ).filter(([, name]) => uses(name));
   const pydantic = ["BaseModel", "JsonValue"].filter(uses);
   const lines = [
     `"""Row models for every table in the Tag database.`,
@@ -221,7 +238,9 @@ for (const output of outputs) {
   if (check) {
     const committed = await readFile(output.path, "utf8").catch(() => "");
     if (committed !== output.content) {
-      console.error(`${name} is out of date. Run \`pnpm --filter @tag/db types\` against a migrated database and commit the result.`);
+      console.error(
+        `${name} is out of date. Run \`pnpm --filter @tag/db types\` against a migrated database and commit the result.`,
+      );
       stale = true;
     } else {
       console.log(`${name} is up to date.`);

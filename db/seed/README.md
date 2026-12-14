@@ -3,7 +3,7 @@
 Fills a migrated database with a catalog and fixture people, so PR environments and local setups have something to look at. See [MVP Tech Spec §9.1](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de).
 
 1. **Catalog.** When `CATALOG_SOURCE_URL` is set, copies the catalog tables listed in `catalog.ts` (`sources`, `labels`, `products`, `product_images`, `product_labels`, `onboarding_labels`) from that database. Nothing else is ever copied: no user tables and no label queues. Columns that exist on only one side are skipped, so a PR whose migrations are ahead of production still copies.
-2. **Labels.** Adds every label in the pipeline's [`labels.yaml`](../../services/pipeline/src/tag_pipeline/labels.yaml) whose slug is missing, as `visible`, and fills `onboarding_labels` in the file's order when it is empty.
+2. **Labels.** Adds every label in the pipeline's [`labels.yaml`](../../services/pipeline/src/tag_pipeline/labels.yaml) whose id and slug are both missing, as `visible` with the file's fixed id, and fills `onboarding_labels` in the file's order when it is empty.
 3. **Fallback.** When the database still has no products (no source, or the source's catalog is empty), loads `fixtures/catalog.sql`, whose products use labels from step 2 by slug.
 4. **People.** Loads `fixtures/users.sql`: four profiles (`ava`, `ben.k`, `cleo_m`, `dev`), two friendships, one pending request, boards and Tags. Tags point at whichever listed products the catalog has.
 

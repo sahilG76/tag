@@ -177,6 +177,33 @@ describe("seed with a copied onboarding list", () => {
   });
 });
 
+describe("seed after the pipeline synced labels", () => {
+  let production: ScratchDatabase;
+  let preview: ScratchDatabase;
+
+  beforeAll(async () => {
+    [production, preview] = await Promise.all([migratedDatabase(), migratedDatabase()]);
+    await insertLabels(production.client);
+    await production.client.query(await fixture("catalog"));
+    await insertLabels(preview.client);
+  });
+
+  afterAll(async () => {
+    await Promise.all([production?.drop(), preview?.drop()]);
+  });
+
+  it("copies production's product labels onto the same label ids", async () => {
+    const report = await seed(preview.client, production.client);
+
+    expect(report.catalog).toBe("copied");
+    expect(report.copied?.labels).toBe(0);
+    expect(report.copied?.product_labels).toBe(await count(production.client, "product_labels"));
+    const query = "select id, slug from labels order by id";
+    expect((await preview.client.query(query)).rows).toEqual((await production.client.query(query)).rows);
+    expect(report.counts.labels).toBe(51);
+  });
+});
+
 describe("seed on a database with real profiles", () => {
   let database: ScratchDatabase;
 

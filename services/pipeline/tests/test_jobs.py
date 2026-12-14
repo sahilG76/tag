@@ -1,3 +1,4 @@
+import time
 from datetime import timedelta
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from tag_pipeline.jobs import (
     claim,
     complete,
     enqueue,
+    enqueue_unless_pending,
     fail,
     renew,
     retry_delay,
@@ -208,3 +210,25 @@ def test_retry_delay_doubles_and_is_capped() -> None:
     assert retry_delay(2) == timedelta(seconds=60)
     assert retry_delay(3) == timedelta(seconds=120)
     assert retry_delay(20) == MAX_RETRY_DELAY
+
+
+def test_enqueue_unless_pending_skips_a_kind_already_pending(conn: Connection) -> None:
+    first = enqueue_unless_pending(conn, "sync_labels")
+
+    assert first is not None
+    assert enqueue_unless_pending(conn, "sync_labels") is None
+    assert conn.execute("select count(*) from jobs").fetchone() == (1,)
+
+
+def test_enqueue_unless_pending_returns_at_once_while_another_caller_holds_the_lock(
+    conn: Connection, lock_conn: Connection
+) -> None:
+    with lock_conn.transaction():
+        lock_conn.execute("select pg_advisory_xact_lock(hashtext('enqueue:sync_labels'))")
+        started = time.monotonic()
+
+        assert enqueue_unless_pending(conn, "sync_labels") is None
+        assert time.monotonic() - started < 1
+
+    assert conn.execute("select count(*) from jobs").fetchone() == (0,)
+    assert enqueue_unless_pending(conn, "sync_labels") is not None

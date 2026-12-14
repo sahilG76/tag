@@ -61,7 +61,7 @@ def enqueue_due(conn: Connection, today: date, schedules: Iterable[Schedule] = S
     for schedule in due(schedules, today):
         job_id = enqueue_unless_pending(conn, schedule.kind)
         if job_id is None:
-            log.info("%s already pending; skipped", schedule.kind)
+            log.info("%s already pending or being enqueued; skipped", schedule.kind)
             continue
         log.info("enqueued %s job %s", schedule.kind, job_id)
         enqueued.append(job_id)

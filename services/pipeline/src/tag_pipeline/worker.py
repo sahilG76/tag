@@ -308,9 +308,10 @@ def main() -> None:
     liveness = Liveness(LIVENESS_MAX_AGE_SECONDS)
     server = InternalServer(settings.port, liveness)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    threading.Thread(target=watch, args=(liveness, stop), name="watchdog", daemon=True).start()
     log.info("worker started; internal server on port %d", server.port)
     enqueue_startup_jobs(settings)
+    liveness.beat()
+    threading.Thread(target=watch, args=(liveness, stop), name="watchdog", daemon=True).start()
     try:
         run(settings, stop, liveness=liveness)
     finally:

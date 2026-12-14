@@ -1,155 +1,206 @@
 styles:
-  - slug: minimal
+  - id: 01a271f5-da85-75dd-a0ec-82e487872b5a
+    slug: minimal
     name: Minimal
     definition: Pared-back pieces in neutral or solid colors with clean lines, simple shapes and little or no visible branding; for home, plain forms and uncluttered surfaces. Not for loud prints, heavy embellishment or large logos.
-  - slug: streetwear
+  - id: 01a271f5-da85-75dd-a0ec-82e5fd587b33
+    slug: streetwear
     name: Streetwear
     definition: Casual urban clothing built around graphic tees, hoodies, oversized fits, sneakers and prominent brand logos or limited drops. Not for tailored or formal pieces, or for skate-brand gear with skate roots (Skater).
-  - slug: vintage
+  - id: 01a271f5-da85-75dd-a0ec-82e62e3ddd45
+    slug: vintage
     name: Vintage
     definition: Pieces that are genuinely decades old, or new ones made to reproduce an older era's look, with period cuts, fabrics and wear. Not for modern basics; add the decade label too when the era is clear.
-  - slug: workwear
+  - id: 01a271f5-da85-75dd-a0ec-82e719516e70
+    slug: workwear
     name: Workwear
     definition: Durable clothing from trade and labor traditions, such as heavy canvas and denim, chore coats, carpenter pants, overalls and work boots with reinforced stitching. Not for technical outdoor gear (Gorpcore) or military-style cargo pieces (Utility).
-  - slug: quiet-luxury
+  - id: 01a271f5-da85-75dd-a0ec-82e824ebbcaa
+    slug: quiet-luxury
     name: Quiet luxury
     definition: Understated, high-quality pieces in fine materials like cashmere, silk, fine wool and smooth leather, with refined cuts and no visible logos. Not for logo-heavy designer items or trend-driven pieces.
-  - slug: y2k
+  - id: 01a271f5-da85-75dd-a0ec-82e92e02aa2d
+    slug: y2k
     name: Y2K
     definition: The glossy pop look of the turn of the millennium, such as low-rise jeans, baby tees, metallics, rhinestones, butterfly motifs, velour sets and tinted sunglasses. Not for plainer 2000s items without that shiny, playful styling (2000s).
-  - slug: preppy
+  - id: 01a271f5-da85-75dd-a0ec-82eaa2ebede7
+    slug: preppy
     name: Preppy
     definition: Classic collegiate and country-club style, such as polos, oxford shirts, cable knits, chinos, pleated skirts, blazers, loafers, stripes and plaids. Not for formal suiting alone (Tailored) or muted luxury pieces without collegiate cues.
-  - slug: old-money
+  - id: 01a271f5-da85-75dd-a0ec-82eb45f2be10
+    slug: old-money
     name: Old money
     definition: A traditional upper-class look with equestrian, tennis and yachting cues, such as navy blazers, cashmere crewnecks, tweed, pearls, riding boots and pressed linen in muted tones. Not for modern minimal luxury without those heritage cues (Quiet luxury).
-  - slug: athleisure
+  - id: 01a271f5-da85-75dd-a0ec-82ecf6ccdcee
+    slug: athleisure
     name: Athleisure
     definition: Athletic-style pieces in performance fabrics made for everyday wear, such as leggings, joggers, sports bras, zip-ups and sneakers. Not for retro sports-uniform pieces like jerseys and track jackets (Sporty).
-  - slug: boho
+  - id: 01a271f5-da85-75dd-a0ec-82ed561eddc4
+    slug: boho
     name: Boho
     definition: A free-spirited bohemian look with flowing maxi dresses, peasant blouses, fringe, crochet, paisley and earthy prints, and layered jewelry; for home, macramé, rattan and woven textiles. Not for structured or minimal pieces.
-  - slug: tailored
+  - id: 01a271f5-da85-75dd-a0ec-82eeeaa22812
+    slug: tailored
     name: Tailored
     definition: Structured, precisely cut pieces such as suits, blazers, creased trousers, crisp shirts and sharp-shouldered coats. Not for relaxed or slouchy fits, even in formal fabrics.
-  - slug: gorpcore
+  - id: 01a271f5-da85-75dd-a0ec-82efa0f4c1c8
+    slug: gorpcore
     name: Gorpcore
     definition: Outdoor and hiking gear worn as everyday style, such as fleeces, waterproof shells, puffers, trail shoes and technical hiking pants, often in bright or earthy colors. Not for sleek all-black urban gear (Techwear) or rugged work clothes (Workwear).
-  - slug: scandi
+  - id: 01a271f5-da85-75dd-a0ec-82f0b2ce701e
+    slug: scandi
     name: Scandi
     definition: Scandinavian style with relaxed, practical shapes in muted neutrals and soft pastels, quality knits and simple prints; for home, light wood, white walls and functional forms. Not for stark all-black minimalism or glamorous pieces.
-  - slug: parisian
+  - id: 01a271f5-da85-75dd-a0ec-82f1298a774d
+    slug: parisian
     name: Parisian
     definition: Effortless French style, such as Breton stripes, trench coats, straight jeans, silk blouses, ballet flats and red lipstick, worn slightly undone. Not for loud, logo-driven or overtly trendy looks.
-  - slug: coastal
+  - id: 01a271f5-da85-75dd-a0ec-82f2fe2863b1
+    slug: coastal
     name: Coastal
     definition: Relaxed seaside style with linen, stripes, white and blue palettes, sun-faded tones, espadrilles and straw bags; for home, whitewashed wood, rattan and nautical touches. Not for heavy fabrics or dark palettes.
-  - slug: cottagecore
+  - id: 01a271f5-da85-75dd-a0ec-82f3809a232a
+    slug: cottagecore
     name: Cottagecore
     definition: Romanticized countryside style, such as floral prairie dresses, puff sleeves, gingham, lace collars, aprons and wicker baskets; for home, rustic and handmade goods. Not for city-glam feminine pieces (Romantic) or bows-and-pink looks (Coquette).
-  - slug: grunge
+  - id: 01a271f5-da85-75dd-a0ec-82f4b9b428a9
+    slug: grunge
     name: Grunge
     definition: A worn-in, 90s-rooted look with flannel shirts, ripped denim, band tees, oversized knits and combat boots in dark or faded tones. Not for studded, safety-pinned pieces (Punk).
-  - slug: punk
+  - id: 01a271f5-da85-75dd-a0ec-82f5d6e55d4d
+    slug: punk
     name: Punk
     definition: A rebellious, DIY look with leather jackets, studs, spikes, safety pins, tartan, patches, chains and heavy boots. Not for dark romantic pieces without the hardware (Goth).
-  - slug: goth
+  - id: 01a271f5-da85-75dd-a0ec-82f68259d34a
+    slug: goth
     name: Goth
     definition: Dark, dramatic style with all-black clothing, lace, velvet, corsets, silver jewelry with crosses or moons, and platform boots. Not for plain black basics (Minimal) or studded punk pieces (Punk).
-  - slug: skater
+  - id: 01a271f5-da85-75dd-a0ec-82f70b106cc0
+    slug: skater
     name: Skater
     definition: Skateboarding culture, such as loose jeans and cargos, graphic tees, hoodies, flat-soled skate shoes, beanies and skate-brand logos. Not for hype-driven streetwear drops without skate roots (Streetwear).
-  - slug: normcore
+  - id: 01a271f5-da85-75dd-a0ec-82f84922814d
+    slug: normcore
     name: Normcore
     definition: Deliberately plain, ordinary everyday clothes, such as basic tees, straight jeans, fleece jackets and dad sneakers, chosen to look unremarkable. Not for elevated pieces focused on fine materials or design (Minimal, Quiet luxury).
-  - slug: techwear
+  - id: 01a271f5-da85-75dd-a0ec-82f91b79af3f
+    slug: techwear
     name: Techwear
     definition: Functional urban gear in black or dark technical fabrics, with waterproof shells, straps, buckles, cargo pockets and futuristic cuts. Not for colorful outdoor hiking gear (Gorpcore).
-  - slug: avant-garde
+  - id: 01a271f5-da85-75dd-a0ec-82faada505be
+    slug: avant-garde
     name: Avant-garde
     definition: Experimental, conceptual design with deconstructed seams, asymmetry, sculptural or exaggerated shapes and unusual materials. Not for items that are merely bold in color or print while keeping conventional shapes.
-  - slug: dark-academia
+  - id: 01a271f5-da85-75dd-a0ec-82fbf2caf4bd
+    slug: dark-academia
     name: Dark academia
     definition: A scholarly, old-library look with tweed blazers, wool trousers, turtlenecks, plaid skirts, oxford shoes and leather satchels in brown, burgundy and forest green. Not for bright, crisp collegiate pieces (Preppy).
-  - slug: western
+  - id: 01a271f5-da85-75dd-a0ec-82fc5933e795
+    slug: western
     name: Western
     definition: American West style, such as cowboy boots and hats, fringe, suede, denim on denim, bolo ties, turquoise jewelry and embroidered yokes. Not for general boho fringe without Western cues (Boho).
-  - slug: 60s
+  - id: 01a271f5-da85-75dd-a0ec-82fda854d39d
+    slug: 60s
     name: 60s
     definition: The look of the 1960s, such as shift and A-line minidresses, bold geometric or psychedelic prints, go-go boots and Peter Pan collars. Use with Mod for the sharp British mod look; not for items with no clear 1960s reference.
-  - slug: 70s
+  - id: 01a271f5-da85-75dd-a0ec-82fe650cad5a
+    slug: 70s
     name: 70s
     definition: The look of the 1970s, such as flares, wide collars, suede, crochet, platform shoes and earth tones like rust, mustard and brown, or disco shine. Not for items with no clear 1970s reference.
-  - slug: 80s
+  - id: 01a271f5-da85-75dd-a0ec-82ff10b008ab
+    slug: 80s
     name: 80s
     definition: The look of the 1980s, such as power shoulders, neon and color blocking, acid-wash denim, sequins, leg warmers and big logos. Not for items with no clear 1980s reference.
-  - slug: 90s
+  - id: 01a271f5-da85-75dd-a0ec-8300ebe71f53
+    slug: 90s
     name: 90s
     definition: The look of the 1990s, such as slip dresses, baggy jeans, crop tops, chokers, chunky sneakers and pared-back basics. Use with Grunge for flannel and ripped denim; not for items with no clear 1990s reference.
-  - slug: 2000s
+  - id: 01a271f5-da85-75dd-a0ec-830189bb697c
+    slug: 2000s
     name: 2000s
     definition: Everyday looks of the 2000s, such as bootcut jeans, trucker hats, cargo skirts, layered tanks, emo and scene pieces, and logo bags. Not for the glossy, futuristic pop look (Y2K).
-  - slug: romantic
+  - id: 01a271f5-da85-75dd-a0ec-8302869a9eae
+    slug: romantic
     name: Romantic
     definition: Soft, feminine pieces with ruffles, lace, florals, sheer fabrics, puff sleeves and blush or pastel tones. Not for countryside prairie looks (Cottagecore) or bow-covered girlish pieces (Coquette).
-  - slug: coquette
+  - id: 01a271f5-da85-75dd-a0ec-8303e62b5ab7
+    slug: coquette
     name: Coquette
     definition: A girlish, flirty look with bows, ribbons, lace trim, satin, pearls, babydoll shapes and ballet flats in pink and cream. Not for softer, grown-up romantic pieces without bows and frills (Romantic).
-  - slug: clean-girl
+  - id: 01a271f5-da85-75dd-a0ec-8304efb4cefb
+    slug: clean-girl
     name: Clean girl
     definition: A polished, low-effort look with neutral basics, matching sets, gold hoops and claw clips; for beauty, dewy skin, brushed brows and sheer, natural makeup. Not for heavy makeup, busy prints or statement pieces.
-  - slug: sporty
+  - id: 01a271f5-da85-75dd-a0ec-830559ed5435
+    slug: sporty
     name: Sporty
     definition: Pieces that borrow from sports uniforms and sports heritage, such as jerseys, track jackets, side stripes, tennis skirts and retro trainers. Not for performance basics like leggings and joggers (Athleisure).
-  - slug: utility
+  - id: 01a271f5-da85-75dd-a0ec-8306f77eb100
+    slug: utility
     name: Utility
     definition: Practical, military-inspired pieces built around function, such as cargo pants, field and bomber jackets, boiler suits and many-pocketed vests in khaki and olive. Not for heavy trade clothing (Workwear) or black technical gear (Techwear).
-  - slug: maximalist
+  - id: 01a271f5-da85-75dd-a0ec-830787a6e25e
+    slug: maximalist
     name: Maximalist
     definition: More-is-more design with bold, clashing colors and prints, heavy embellishment and statement shapes; for home, layered patterns and collected objects. Not for one bold detail on an otherwise simple piece.
-  - slug: eclectic
+  - id: 01a271f5-da85-75dd-a0ec-8308b6f38b87
+    slug: eclectic
     name: Eclectic
     definition: Pieces that mix styles, eras or cultures in one design, often one-of-a-kind or handmade; for home, mismatched collected objects. Not for consistently bold pieces from a single style (Maximalist).
-  - slug: archive
+  - id: 01a271f5-da85-75dd-a0ec-8309258c5b45
+    slug: archive
     name: Archive
     definition: Past-season pieces from notable designers, sought after for their place in fashion history and usually sold secondhand with the season named. Not for current-season designer items (Designer) or old pieces without a designer pedigree (Vintage).
-  - slug: japanese
+  - id: 01a271f5-da85-75dd-a0ec-830a8661818f
+    slug: japanese
     name: Japanese
     definition: Japanese design sensibility, such as relaxed wide silhouettes, layering, natural fabrics like indigo and linen, and reworked Americana; for home, ceramics and wabi-sabi objects. Not for items that are only made in Japan without these design cues.
-  - slug: mod
+  - id: 01a271f5-da85-75dd-a0ec-830be17f3bc4
+    slug: mod
     name: Mod
     definition: The sharp British mod look, such as slim suits, fishtail parkas, polo shirts, Chelsea boots, target motifs and geometric color blocks. Not for 60s pieces without the mod tailoring and graphics (60s).
-  - slug: thrifted
+  - id: 01a271f5-da85-75dd-a0ec-830cb0795035
+    slug: thrifted
     name: Thrifted
     definition: Items the retailer sells as secondhand or pre-owned, whatever their age or brand. Not for new items made to look worn.
-  - slug: designer
+  - id: 01a271f5-da85-75dd-a0ec-830d870545a4
+    slug: designer
     name: Designer
     definition: Items from recognized luxury and designer fashion houses, sold as current collections. Not for mid-market brands or past-season collectible pieces (Archive).
-  - slug: sustainable
+  - id: 01a271f5-da85-75dd-a0ec-830e9d4defea
+    slug: sustainable
     name: Sustainable
     definition: Items whose retailer names a specific sustainable practice, such as organic, recycled or deadstock materials, certified fair trade, or repair and resale programs. Not for vague eco claims without specifics.
 categories:
-  - slug: tops
+  - id: 01a271f5-da85-75dd-a0ec-830fa9d20224
+    slug: tops
     name: Tops
     definition: Clothing worn on the upper body, such as t-shirts, shirts, blouses, sweaters, hoodies and tank tops. Not for jackets and coats (Outerwear); dresses, jumpsuits and swimwear take no category.
-  - slug: bottoms
+  - id: 01a271f5-da85-75dd-a0ec-831063282f04
+    slug: bottoms
     name: Bottoms
     definition: Clothing worn on the lower body, such as trousers, jeans, shorts, skirts and leggings. Not for footwear (Shoes); underwear and socks take no category.
-  - slug: shoes
+  - id: 01a271f5-da85-75dd-a0ec-83114e5bc4d3
+    slug: shoes
     name: Shoes
     definition: Footwear of any kind, such as sneakers, boots, sandals, heels, loafers and slippers. Not for socks or shoe-care products.
-  - slug: bags
+  - id: 01a271f5-da85-75dd-a0ec-83126f8fab29
+    slug: bags
     name: Bags
     definition: Bags and carried cases, such as handbags, totes, backpacks, crossbody bags, clutches, wallets and luggage. Not for jewelry or home storage baskets (Home).
-  - slug: jewelry
+  - id: 01a271f5-da85-75dd-a0ec-8313d6ed5558
+    slug: jewelry
     name: Jewelry
     definition: Pieces worn as adornment, such as necklaces, rings, earrings, bracelets, brooches and watches. Not for bags; hats, belts, scarves, sunglasses and hair accessories take no category.
-  - slug: outerwear
+  - id: 01a271f5-da85-75dd-a0ec-83144bbc4921
+    slug: outerwear
     name: Outerwear
     definition: Layers worn over other clothing, such as jackets, coats, blazers, parkas, puffers and outer vests. Not for sweaters and hoodies (Tops).
-  - slug: home
+  - id: 01a271f5-da85-75dd-a0ec-83153e68f79e
+    slug: home
     name: Home
     definition: Things for living spaces, such as furniture, decor, lighting, kitchenware, tableware, bedding, rugs and candles. Not for personal-care products (Beauty).
-  - slug: beauty
+  - id: 01a271f5-da85-75dd-a0ec-8316017b316d
+    slug: beauty
     name: Beauty
     definition: Personal-care products, such as makeup, skincare, haircare, fragrance, nail polish and beauty tools. Not for jewelry or home fragrance like candles (Home).

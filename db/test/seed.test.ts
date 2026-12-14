@@ -4,7 +4,15 @@ import { catalogTables, copyCatalog } from "../seed/catalog.js";
 import { fixtureUserIds, seed } from "../seed/seed.js";
 import { count, migratedDatabase, type ScratchDatabase } from "./databases.js";
 
-const userTables = ["profiles", "friendships", "friend_requests", "boards", "tags", "board_items", "taste_picks"];
+const userTables = [
+  "profiles",
+  "friendships",
+  "friend_requests",
+  "boards",
+  "tags",
+  "board_items",
+  "taste_picks",
+];
 
 async function fixture(name: string): Promise<string> {
   return readFile(new URL(`../seed/fixtures/${name}.sql`, import.meta.url), "utf8");
@@ -43,15 +51,20 @@ describe("copyCatalog", () => {
   });
 
   it("copies column values exactly, arrays and tsvectors included", async () => {
-    const query = "select id, department, label_ids, search::text, price_cents, first_seen_at from products order by id";
-    expect((await preview.client.query(query)).rows).toEqual((await production.client.query(query)).rows);
+    const query =
+      "select id, department, label_ids, search::text, price_cents, first_seen_at from products order by id";
+    expect((await preview.client.query(query)).rows).toEqual(
+      (await production.client.query(query)).rows,
+    );
   });
 
   it("keeps rows that are already there when run again", async () => {
     const report = await copyCatalog(production.client, preview.client);
 
     expect(Object.values(report).every((inserted) => inserted === 0)).toBe(true);
-    expect(await count(preview.client, "products")).toBe(await count(production.client, "products"));
+    expect(await count(preview.client, "products")).toBe(
+      await count(production.client, "products"),
+    );
   });
 });
 
@@ -128,7 +141,9 @@ describe("seed", () => {
   });
 
   it("creates exactly the fixture profiles", async () => {
-    const { rows } = await preview.client.query<{ user_id: string }>("select user_id from profiles order by user_id");
+    const { rows } = await preview.client.query<{ user_id: string }>(
+      "select user_id from profiles order by user_id",
+    );
     expect(rows.map((row) => row.user_id)).toEqual(fixtureUserIds);
   });
 });
@@ -138,7 +153,9 @@ describe("seed on a database with real profiles", () => {
 
   beforeAll(async () => {
     database = await migratedDatabase();
-    await database.client.query("insert into profiles (user_id, username, name) values (uuidv7(), 'real.person', 'Real')");
+    await database.client.query(
+      "insert into profiles (user_id, username, name) values (uuidv7(), 'real.person', 'Real')",
+    );
   });
 
   afterAll(async () => {
@@ -146,7 +163,9 @@ describe("seed on a database with real profiles", () => {
   });
 
   it("refuses and writes nothing", async () => {
-    await expect(seed(database.client)).rejects.toThrow("refusing to seed: the database has 1 profiles the seed did not create");
+    await expect(seed(database.client)).rejects.toThrow(
+      "refusing to seed: the database has 1 profiles the seed did not create",
+    );
     expect(await count(database.client, "products")).toBe(0);
     expect(await count(database.client, "profiles")).toBe(1);
   });

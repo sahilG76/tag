@@ -6,7 +6,12 @@ const preview = "ba8e5f05-2add-46a7-beb3-31a73b9d6976";
 
 describe("deploySeedDecision", () => {
   it("seeds an environment whose id differs from production's", () => {
-    expect(deploySeedDecision({ RAILWAY_ENVIRONMENT_ID: preview, PRODUCTION_ENVIRONMENT_ID: production })).toEqual({ seed: true });
+    expect(
+      deploySeedDecision({
+        RAILWAY_ENVIRONMENT_ID: preview,
+        PRODUCTION_ENVIRONMENT_ID: production,
+      }),
+    ).toEqual({ seed: true });
   });
 
   it("never seeds production, whatever it is named", () => {
@@ -19,8 +24,14 @@ describe("deploySeedDecision", () => {
   });
 
   it.each([undefined, ""])("refuses when PRODUCTION_ENVIRONMENT_ID is %j", (value) => {
-    const decision = deploySeedDecision({ RAILWAY_ENVIRONMENT_ID: preview, PRODUCTION_ENVIRONMENT_ID: value });
-    expect(decision).toEqual({ seed: false, reason: "refusing to seed: PRODUCTION_ENVIRONMENT_ID is not set" });
+    const decision = deploySeedDecision({
+      RAILWAY_ENVIRONMENT_ID: preview,
+      PRODUCTION_ENVIRONMENT_ID: value,
+    });
+    expect(decision).toEqual({
+      seed: false,
+      reason: "refusing to seed: PRODUCTION_ENVIRONMENT_ID is not set",
+    });
   });
 
   it("does not seed outside Railway", () => {

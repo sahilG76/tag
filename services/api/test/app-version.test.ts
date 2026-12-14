@@ -7,7 +7,9 @@ describe("X-App-Version middleware", () => {
   const db = testDb();
   const app = createApp({ db, minAppVersion: "1.2.0", devRoutes: false });
   const health = (version?: string) =>
-    app.request("/v1/health", { headers: version === undefined ? {} : { [APP_VERSION_HEADER]: version } });
+    app.request("/v1/health", {
+      headers: version === undefined ? {} : { [APP_VERSION_HEADER]: version },
+    });
 
   afterAll(async () => {
     await db.destroy();
@@ -44,6 +46,8 @@ describe("X-App-Version middleware", () => {
   );
 
   it("refuses to start with an invalid minimum", () => {
-    expect(() => createApp({ db, minAppVersion: "latest", devRoutes: false })).toThrow(/MIN_APP_VERSION/);
+    expect(() => createApp({ db, minAppVersion: "latest", devRoutes: false })).toThrow(
+      /MIN_APP_VERSION/,
+    );
   });
 });

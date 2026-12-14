@@ -39,6 +39,15 @@ Everything we run is hosted on Railway (api, web, pipeline-worker, pipeline-cron
 
 Filled in per area as M0 lands (SAH-12 to SAH-19). Until then each area's README says what's there.
 
+### Lint and format TypeScript
+
+Biome lints and formats every TypeScript area from the root `biome.json`. Run from the repo root:
+
+```sh
+pnpm lint     # check lint, formatting and import order; CI runs this per area
+pnpm format   # apply formatting and safe fixes
+```
+
 ### Verify an iOS change
 
 `scripts/verify-ios` builds the app from the current worktree, runs it in a simulator against an API, opens a screen by deep link and saves a screenshot to `.build/verify-ios/out/`:

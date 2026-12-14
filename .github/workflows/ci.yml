@@ -335,12 +335,20 @@ jobs:
         with:
           fetch-depth: 0
       - name: Install gitleaks
+        working-directory: ${{ runner.temp }}
         run: |
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | tar -xz -C "$RUNNER_TEMP" gitleaks
+          release="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          checksums="gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          curl -sSfLO "$release/$tarball" -O "$release/$checksums"
+          sha256sum -c --ignore-missing "$checksums"
+          tar -xzf "$tarball" gitleaks
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: No secrets in the repo history
         run: gitleaks git --redact --no-banner --exit-code 1 --log-opts="HEAD" .
+      - name: Test the secrets hook
+        working-directory: .claude/hooks
+        run: python3 -m unittest -v test_guard_secrets
 
   ci:
     name: CI

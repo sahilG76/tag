@@ -6,14 +6,15 @@ record (staged, unstaged and untracked files) with gitleaks using the repo's
 """
 
 import json
+import platform
 import re
 import shutil
 import subprocess
 import sys
 
-MISSING = (
-    "Blocked: gitleaks is not installed, so this commit can't be checked for secrets. Run `brew install gitleaks`."
-)
+GITLEAKS_VERSION = "8.30.1"
+RELEASES = f"https://github.com/gitleaks/gitleaks/releases/download/v{GITLEAKS_VERSION}"
+LINUX_ARCHES = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
 REASON = (
     "Blocked: gitleaks found a likely secret or key in this commit (findings above, redacted). "
     "Remove it; secrets live in Railway variables, never in the repo (CLAUDE.md, Conventions)."
@@ -32,6 +33,46 @@ def git(cwd: str, *args: str) -> str:
     """
     result = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True)
     return result.stdout.strip()
+
+
+def install_hint(system: str, machine: str) -> str:
+    """Explain how to install the pinned gitleaks on this platform.
+
+    Args:
+        system: Operating system name, as ``platform.system()`` returns it.
+        machine: CPU architecture, as ``platform.machine()`` returns it.
+
+    Returns:
+        The blocking message, with an install command for macOS or Linux.
+    """
+    reason = "Blocked: gitleaks is not installed, so this commit can't be checked for secrets."
+    if system == "Darwin":
+        return f"{reason} Install it with `brew install gitleaks`, then retry."
+    tarball = f"gitleaks_{GITLEAKS_VERSION}_linux_{LINUX_ARCHES.get(machine.lower(), 'x64')}.tar.gz"
+    checksums = f"gitleaks_{GITLEAKS_VERSION}_checksums.txt"
+    command = (
+        f'cd "$(mktemp -d)" && curl -sSfLO {RELEASES}/{tarball} -O {RELEASES}/{checksums}'
+        f" && sha256sum -c --ignore-missing {checksums}"
+        f" && tar -xzf {tarball} gitleaks && mkdir -p ~/.local/bin && install gitleaks ~/.local/bin/"
+    )
+    return f"{reason} Install the pinned release, checksum verified: `{command}`. Put ~/.local/bin on PATH, then retry."
+
+
+def untracked_files(root: str) -> list[str]:
+    """List untracked files that are not ignored, with names exactly as on disk.
+
+    Args:
+        root: Repository root.
+
+    Returns:
+        Repository-relative paths, unquoted even when they contain non-ASCII characters.
+    """
+    result = subprocess.run(
+        ["git", "-C", root, "ls-files", "-z", "--others", "--exclude-standard"],
+        capture_output=True,
+        text=True,
+    )
+    return [path for path in result.stdout.split("\0") if path]
 
 
 def gitleaks(root: str, *args: str) -> subprocess.CompletedProcess[str]:
@@ -62,11 +103,10 @@ def scans(root: str) -> list[list[str]]:
     Returns:
         gitleaks argument lists: staged changes, unstaged changes, then each untracked file.
     """
-    untracked = git(root, "ls-files", "--others", "--exclude-standard").splitlines()
     return [
         ["git", "--pre-commit", "--staged", "."],
         ["git", "--pre-commit", "."],
-        *(["dir", path] for path in untracked if path),
+        *(["dir", path] for path in untracked_files(root)),
     ]
 
 
@@ -84,7 +124,7 @@ def main() -> int:
     if not root:
         return 0
     if shutil.which("gitleaks") is None:
-        print(MISSING, file=sys.stderr)
+        print(install_hint(platform.system(), platform.machine()), file=sys.stderr)
         return 2
     for args in scans(root):
         result = gitleaks(root, *args)

@@ -40,6 +40,14 @@ Debug builds show seed products from `GET /v1/dev/products` on the Explore tab, 
 
 ## Crash and error reporting
 
-[Sentry](https://sahbuilds.sentry.io/projects/tag-ios/) (project `tag-ios`) reports crashes, errors, app hangs and traces, started in `Tag/App/Monitoring.swift`. The DSN comes from the `SENTRY_DSN` build setting through `Info.plist`. Debug builds report to the `debug` environment and keep every trace; release builds report to `production` and keep 10%. No personal details are sent.
+[Sentry](https://sahbuilds.sentry.io/projects/tag-ios/) (project `tag-ios`) reports crashes, errors, app hangs and traces, started in `Tag/App/Monitoring.swift`. The DSN comes from the `SENTRY_DSN` build setting through `Info.plist`. Release builds have it and report to `production`, keeping 10% of traces. No personal details are sent.
 
-The **Upload dSYMs to Sentry** build phase runs [`scripts/upload-dsyms-to-sentry`](scripts/upload-dsyms-to-sentry) for builds with dSYMs (Release by default). It needs the [Sentry CLI](https://cli.sentry.dev/getting-started/) and a `SENTRY_AUTH_TOKEN` environment variable; without either it skips with a build warning, and crashes from that build show unsymbolicated frames.
+Debug builds and test runs send nothing: `SENTRY_DSN` is empty in Debug ([`Config/Debug.xcconfig`](Config/Debug.xcconfig)), and the app never starts Sentry under XCTest. To try Sentry from a Debug build, create the git-ignored `Config/Local.xcconfig` with the DSN from the Release build settings, writing `//` as `/$()/` because xcconfig treats `//` as a comment:
+
+```
+SENTRY_DSN = https:/$()/<key>@o4512596558086144.ingest.us.sentry.io/4512596564967424
+```
+
+It then reports to the `debug` environment and keeps every trace. Delete the file when you're done.
+
+The **Upload dSYMs to Sentry** build phase runs [`scripts/upload-dsyms-to-sentry`](scripts/upload-dsyms-to-sentry) for builds with dSYMs (Release by default). It needs the [Sentry CLI](https://cli.sentry.dev/getting-started/) and either a `SENTRY_AUTH_TOKEN` environment variable (CI) or the CLI's own login (`sentry auth login`, enough for Xcode on your Mac). With neither it skips with a build warning, and crashes from that build show unsymbolicated frames.

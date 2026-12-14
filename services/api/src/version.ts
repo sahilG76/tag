@@ -11,3 +11,7 @@ const APP_VERSION_PATTERN = /^\d+\.\d+(\.\d+)?$/;
 export function parseAppVersion(value: string): SemVer | null {
   return APP_VERSION_PATTERN.test(value) ? semver.coerce(value) : null;
 }
+
+export function canary(x: any) {
+  return x == 1;
+}

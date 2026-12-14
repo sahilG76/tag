@@ -55,9 +55,16 @@ async function selectBatches(
   }
 }
 
-async function copyTable(source: pg.ClientBase, target: pg.ClientBase, table: CatalogTable, batchSize: number): Promise<number> {
+async function copyTable(
+  source: pg.ClientBase,
+  target: pg.ClientBase,
+  table: CatalogTable,
+  batchSize: number,
+): Promise<number> {
   const sourceColumns = new Set(await columnNames(source, columnsQuery, table));
-  const columns = (await columnNames(target, columnsQuery, table)).filter((name) => sourceColumns.has(name));
+  const columns = (await columnNames(target, columnsQuery, table)).filter((name) =>
+    sourceColumns.has(name),
+  );
   const keys = await columnNames(source, primaryKeyQuery, table);
   const deferred = (selfReferences[table] ?? []).filter((name) => columns.includes(name));
   const inserted = columns.filter((name) => !deferred.includes(name));
@@ -66,19 +73,26 @@ async function copyTable(source: pg.ClientBase, target: pg.ClientBase, table: Ca
   const order = `order by ${quote(keys)}`;
 
   let count = 0;
-  await selectBatches(source, `select ${quote(inserted)} from ${name} ${order}`, batchSize, async (rows) => {
-    const result = await target.query(
-      `insert into ${name} (${quote(inserted)})
+  await selectBatches(
+    source,
+    `select ${quote(inserted)} from ${name} ${order}`,
+    batchSize,
+    async (rows) => {
+      const result = await target.query(
+        `insert into ${name} (${quote(inserted)})
        select ${quote(inserted)} from json_populate_recordset(null::${name}, $1::json)
        on conflict do nothing`,
-      [JSON.stringify(rows)],
-    );
-    count += result.rowCount ?? 0;
-  });
+        [JSON.stringify(rows)],
+      );
+      count += result.rowCount ?? 0;
+    },
+  );
 
   for (const column of deferred) {
     const ref = target.escapeIdentifier(column);
-    const match = keys.map((key) => `t.${target.escapeIdentifier(key)} = s.${target.escapeIdentifier(key)}`).join(" and ");
+    const match = keys
+      .map((key) => `t.${target.escapeIdentifier(key)} = s.${target.escapeIdentifier(key)}`)
+      .join(" and ");
     await selectBatches(
       source,
       `select ${quote([...keys, column])} from ${name} where ${ref} is not null ${order}`,
@@ -106,11 +120,16 @@ async function copyTable(source: pg.ClientBase, target: pg.ClientBase, table: Ca
  * @param batchSize - Rows read and written per round trip.
  * @returns The number of rows inserted per table.
  */
-export async function copyCatalog(source: pg.ClientBase, target: pg.ClientBase, batchSize = 1000): Promise<CopyReport> {
+export async function copyCatalog(
+  source: pg.ClientBase,
+  target: pg.ClientBase,
+  batchSize = 1000,
+): Promise<CopyReport> {
   const report = Object.fromEntries(catalogTables.map((table) => [table, 0])) as CopyReport;
   await source.query("begin transaction isolation level repeatable read read only");
   try {
-    for (const table of catalogTables) report[table] = await copyTable(source, target, table, batchSize);
+    for (const table of catalogTables)
+      report[table] = await copyTable(source, target, table, batchSize);
   } finally {
     await source.query("rollback");
   }

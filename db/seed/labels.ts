@@ -3,7 +3,10 @@ import type pg from "pg";
 import { parse } from "yaml";
 
 /** The pipeline's label list, the one source for every label's slug, name, kind and definition. */
-export const labelsFile = new URL("../../services/pipeline/src/tag_pipeline/labels.yaml", import.meta.url);
+export const labelsFile = new URL(
+  "../../services/pipeline/src/tag_pipeline/labels.yaml",
+  import.meta.url,
+);
 
 interface LabelEntry {
   id: string;
@@ -45,8 +48,17 @@ export async function insertLabels(client: pg.ClientBase): Promise<LabelReport> 
   const rows = [
     ...file.styles.map((label) => ({ ...label, kind: "style" })),
     ...file.categories.map((label) => ({ ...label, kind: "category" })),
-  ].map((label, index) => ({ ...label, onboarding: label.onboarding ?? true, position: index + 1 }));
-  const conflicts = await client.query<{ db_id: string; db_slug: string; file_id: string; file_slug: string }>(
+  ].map((label, index) => ({
+    ...label,
+    onboarding: label.onboarding ?? true,
+    position: index + 1,
+  }));
+  const conflicts = await client.query<{
+    db_id: string;
+    db_slug: string;
+    file_id: string;
+    file_slug: string;
+  }>(
     `select l.id as db_id, l.slug as db_slug, r.id as file_id, r.slug as file_slug
      from jsonb_to_recordset($1::jsonb) as r (id uuid, slug text)
      join labels l on (l.id = r.id) <> (l.slug = r.slug)
@@ -55,7 +67,10 @@ export async function insertLabels(client: pg.ClientBase): Promise<LabelReport> 
   );
   if (conflicts.rows.length > 0) {
     const described = conflicts.rows
-      .map((row) => `labels.yaml has ${row.file_slug} as ${row.file_id}, the database has ${row.db_slug} as ${row.db_id}`)
+      .map(
+        (row) =>
+          `labels.yaml has ${row.file_slug} as ${row.file_id}, the database has ${row.db_slug} as ${row.db_id}`,
+      )
       .join("; ");
     throw new LabelIdConflictError(
       `refusing to seed: label ids and slugs disagree with labels.yaml (${described}). ` +

@@ -1,10 +1,12 @@
-import { createRoute, OpenAPIHono, z, type RouteConfig } from "@hono/zod-openapi";
+import { createRoute, OpenAPIHono, type RouteConfig, z } from "@hono/zod-openapi";
 
 /** Body of a `426 Upgrade Required` response. */
 export const UpgradeRequiredSchema = z
   .object({
     error: z.literal("upgrade_required"),
-    minVersion: z.string().openapi({ description: "Lowest app version the API accepts.", example: "1.2.0" }),
+    minVersion: z
+      .string()
+      .openapi({ description: "Lowest app version the API accepts.", example: "1.2.0" }),
   })
   .openapi("UpgradeRequired");
 
@@ -22,7 +24,9 @@ export const InvalidRequestSchema = z
     issues: z
       .array(
         z.object({
-          path: z.string().openapi({ description: "Dotted path to the invalid field.", example: "limit" }),
+          path: z
+            .string()
+            .openapi({ description: "Dotted path to the invalid field.", example: "limit" }),
           message: z.string(),
         }),
       )
@@ -57,7 +61,9 @@ const sharedStatuses = Object.keys(sharedResponses);
  * @throws Error when the route declares its own `400` or `426`.
  */
 export function defineRoute<const R extends RouteConfig>(config: R) {
-  const redefined = Object.keys(config.responses).filter((status) => sharedStatuses.includes(status));
+  const redefined = Object.keys(config.responses).filter((status) =>
+    sharedStatuses.includes(status),
+  );
   if (redefined.length > 0) {
     throw new Error(
       `${config.method.toUpperCase()} ${config.path} redefines shared response ${redefined.join(", ")}`,

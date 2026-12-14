@@ -5,7 +5,15 @@ import { insertLabels, LabelIdConflictError } from "../seed/labels.js";
 import { fixtureUserIds, seed } from "../seed/seed.js";
 import { count, migratedDatabase, type ScratchDatabase } from "./databases.js";
 
-const userTables = ["profiles", "friendships", "friend_requests", "boards", "tags", "board_items", "taste_picks"];
+const userTables = [
+  "profiles",
+  "friendships",
+  "friend_requests",
+  "boards",
+  "tags",
+  "board_items",
+  "taste_picks",
+];
 
 async function fixture(name: string): Promise<string> {
   return readFile(new URL(`../seed/fixtures/${name}.sql`, import.meta.url), "utf8");
@@ -45,15 +53,20 @@ describe("copyCatalog", () => {
   });
 
   it("copies column values exactly, arrays and tsvectors included", async () => {
-    const query = "select id, department, label_ids, search::text, price_cents, first_seen_at from products order by id";
-    expect((await preview.client.query(query)).rows).toEqual((await production.client.query(query)).rows);
+    const query =
+      "select id, department, label_ids, search::text, price_cents, first_seen_at from products order by id";
+    expect((await preview.client.query(query)).rows).toEqual(
+      (await production.client.query(query)).rows,
+    );
   });
 
   it("keeps rows that are already there when run again", async () => {
     const report = await copyCatalog(production.client, preview.client);
 
     expect(Object.values(report).every((inserted) => inserted === 0)).toBe(true);
-    expect(await count(preview.client, "products")).toBe(await count(production.client, "products"));
+    expect(await count(preview.client, "products")).toBe(
+      await count(production.client, "products"),
+    );
   });
 });
 
@@ -113,7 +126,9 @@ describe("seed", () => {
   });
 
   it("adds every label from labels.yaml as visible, with only the designed ones in onboarding, in order", async () => {
-    const kinds = await preview.client.query("select kind, status, count(*)::int from labels group by kind, status order by kind");
+    const kinds = await preview.client.query(
+      "select kind, status, count(*)::int from labels group by kind, status order by kind",
+    );
     expect(kinds.rows).toEqual([
       { kind: "category", status: "visible", count: 12 },
       { kind: "style", status: "visible", count: 43 },
@@ -123,8 +138,19 @@ describe("seed", () => {
     );
     expect(rows).toHaveLength(51);
     expect(rows.slice(0, 3).map((row) => row.name)).toEqual(["Minimal", "Streetwear", "Vintage"]);
-    expect(rows.slice(-8).map((row) => row.name)).toEqual(["Tops", "Bottoms", "Shoes", "Bags", "Jewelry", "Outerwear", "Home", "Beauty"]);
-    expect(rows.map((row) => row.position)).toEqual(Array.from({ length: 51 }, (_, index) => index + 1));
+    expect(rows.slice(-8).map((row) => row.name)).toEqual([
+      "Tops",
+      "Bottoms",
+      "Shoes",
+      "Bags",
+      "Jewelry",
+      "Outerwear",
+      "Home",
+      "Beauty",
+    ]);
+    expect(rows.map((row) => row.position)).toEqual(
+      Array.from({ length: 51 }, (_, index) => index + 1),
+    );
   });
 
   it("labels fixture products with labels from labels.yaml", async () => {
@@ -149,7 +175,9 @@ describe("seed", () => {
   });
 
   it("creates exactly the fixture profiles", async () => {
-    const { rows } = await preview.client.query<{ user_id: string }>("select user_id from profiles order by user_id");
+    const { rows } = await preview.client.query<{ user_id: string }>(
+      "select user_id from profiles order by user_id",
+    );
     expect(rows.map((row) => row.user_id)).toEqual(fixtureUserIds);
   });
 });
@@ -199,7 +227,9 @@ describe("seed after the pipeline synced labels", () => {
     expect(report.copied?.labels).toBe(0);
     expect(report.copied?.product_labels).toBe(await count(production.client, "product_labels"));
     const query = "select id, slug from labels order by id";
-    expect((await preview.client.query(query)).rows).toEqual((await production.client.query(query)).rows);
+    expect((await preview.client.query(query)).rows).toEqual(
+      (await production.client.query(query)).rows,
+    );
     expect(report.counts.labels).toBe(55);
   });
 });
@@ -222,7 +252,9 @@ describe("seed on a database seeded before labels had fixed ids", () => {
     const error = seed(database.client);
 
     await expect(error).rejects.toBeInstanceOf(LabelIdConflictError);
-    await expect(error).rejects.toThrow(/has minimal as 01a271f5-da85-75dd-a0ec-82e487872b5a, the database has minimal as 01900000-0000-7000-8000-00000000d001.*reset it/);
+    await expect(error).rejects.toThrow(
+      /has minimal as 01a271f5-da85-75dd-a0ec-82e487872b5a, the database has minimal as 01900000-0000-7000-8000-00000000d001.*reset it/,
+    );
     expect(await count(database.client, "labels")).toBe(1);
     expect(await count(database.client, "products")).toBe(0);
   });
@@ -233,7 +265,9 @@ describe("seed on a database with real profiles", () => {
 
   beforeAll(async () => {
     database = await migratedDatabase();
-    await database.client.query("insert into profiles (user_id, username, name) values (uuidv7(), 'real.person', 'Real')");
+    await database.client.query(
+      "insert into profiles (user_id, username, name) values (uuidv7(), 'real.person', 'Real')",
+    );
   });
 
   afterAll(async () => {
@@ -241,7 +275,9 @@ describe("seed on a database with real profiles", () => {
   });
 
   it("refuses and writes nothing", async () => {
-    await expect(seed(database.client)).rejects.toThrow("refusing to seed: the database has 1 profiles the seed did not create");
+    await expect(seed(database.client)).rejects.toThrow(
+      "refusing to seed: the database has 1 profiles the seed did not create",
+    );
     expect(await count(database.client, "products")).toBe(0);
     expect(await count(database.client, "profiles")).toBe(1);
   });

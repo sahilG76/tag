@@ -13,6 +13,10 @@
 			</array>
 		</dict>
 	</array>
+	<key>PostHogProjectToken</key>
+	<string>$(POSTHOG_PROJECT_TOKEN)</string>
+	<key>SentryDSN</key>
+	<string>$(SENTRY_DSN)</string>
 	<key>TagImageBaseURL</key>
 	<string>$(TAG_IMAGE_BASE_URL)</string>
 </dict>

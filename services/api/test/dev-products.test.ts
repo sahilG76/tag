@@ -14,7 +14,12 @@ describe("GET /v1/dev/products", () => {
   beforeAll(async () => {
     await db
       .insertInto("sources")
-      .values({ id: sourceId, kind: "shopify", name: "Dev Route Test", domain: "dev-route.example" })
+      .values({
+        id: sourceId,
+        kind: "shopify",
+        name: "Dev Route Test",
+        domain: "dev-route.example",
+      })
       .execute();
     await db
       .insertInto("products")
@@ -72,7 +77,9 @@ describe("GET /v1/dev/products", () => {
 
     expect(res.status).toBe(200);
     const { products } = (await res.json()) as { products: { id: string }[] };
-    const ours = products.filter((product) => product.id.startsWith("01900000-0000-7000-8000-0000000fb"));
+    const ours = products.filter((product) =>
+      product.id.startsWith("01900000-0000-7000-8000-0000000fb"),
+    );
     expect(ours).toEqual(
       expect.arrayContaining([
         {
@@ -82,7 +89,12 @@ describe("GET /v1/dev/products", () => {
           store: "Fieldnote Supply",
           priceCents: 18800,
           currency: "USD",
-          image: { key: "products/abc/540.webp", width: 1080, height: 1350, blurhash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj" },
+          image: {
+            key: "products/abc/540.webp",
+            width: 1080,
+            height: 1350,
+            blurhash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+          },
           tagged: false,
           available: true,
         },

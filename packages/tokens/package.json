@@ -7,7 +7,9 @@
   "exports": {
     "./tokens.css": "./generated/tokens.css"
   },
-  "files": ["generated"],
+  "files": [
+    "generated"
+  ],
   "scripts": {
     "build": "node build.mjs",
     "check": "node build.mjs && git diff --exit-code -- generated"

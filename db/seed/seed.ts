@@ -24,7 +24,19 @@ export const fixtureUserIds = [
   "01900000-0000-7000-8000-00000000a004",
 ];
 
-const reportedTables = ["sources", "labels", "onboarding_labels", "products", "product_labels", "profiles", "friendships", "friend_requests", "boards", "tags", "board_items"];
+const reportedTables = [
+  "sources",
+  "labels",
+  "onboarding_labels",
+  "products",
+  "product_labels",
+  "profiles",
+  "friendships",
+  "friend_requests",
+  "boards",
+  "tags",
+  "board_items",
+];
 
 async function fixture(name: string): Promise<string> {
   return readFile(new URL(`fixtures/${name}.sql`, import.meta.url), "utf8");
@@ -36,11 +48,14 @@ async function refuseRealProfiles(client: pg.ClientBase): Promise<void> {
     [fixtureUserIds],
   );
   const count = result.rows[0]?.count ?? 0;
-  if (count > 0) throw new Error(`refusing to seed: the database has ${count} profiles the seed did not create`);
+  if (count > 0)
+    throw new Error(`refusing to seed: the database has ${count} profiles the seed did not create`);
 }
 
 async function productCount(client: pg.ClientBase): Promise<number> {
-  const result = await client.query<{ count: number }>("select count(*)::int as count from products");
+  const result = await client.query<{ count: number }>(
+    "select count(*)::int as count from products",
+  );
   return result.rows[0]?.count ?? 0;
 }
 
@@ -55,7 +70,10 @@ async function productCount(client: pg.ClientBase): Promise<number> {
  * @returns What was seeded.
  * @throws Error when the database has profiles other than the fixture ones; nothing is written then.
  */
-export async function seed(target: pg.ClientBase, catalogSource?: pg.ClientBase): Promise<SeedReport> {
+export async function seed(
+  target: pg.ClientBase,
+  catalogSource?: pg.ClientBase,
+): Promise<SeedReport> {
   await target.query("begin");
   try {
     await refuseRealProfiles(target);
@@ -69,7 +87,9 @@ export async function seed(target: pg.ClientBase, catalogSource?: pg.ClientBase)
     await target.query(await fixture("users"));
     const counts: Record<string, number> = {};
     for (const table of reportedTables) {
-      const result = await target.query<{ count: number }>(`select count(*)::int as count from ${target.escapeIdentifier(table)}`);
+      const result = await target.query<{ count: number }>(
+        `select count(*)::int as count from ${target.escapeIdentifier(table)}`,
+      );
       counts[table] = result.rows[0]?.count ?? 0;
     }
     await target.query("commit");

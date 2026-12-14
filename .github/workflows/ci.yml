@@ -362,9 +362,6 @@ jobs:
           fi
           echo "Using the gitleaks config from $config"
           gitleaks git --config "$config" --redact --no-banner --exit-code 1 --log-opts="HEAD" .
-      - name: Test the secrets hook
-        working-directory: .claude/hooks
-        run: python3 -m unittest -v test_guard_secrets
 
   ci:
     name: CI

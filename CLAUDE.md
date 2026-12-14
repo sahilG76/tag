@@ -64,7 +64,7 @@ Screens are the tabs from `docs/feature-map.md` (`Friends`, `Explore`, `Profile`
 - **Table ownership:** the pipeline writes only catalog and label tables; the API writes only user tables. Each reads the other's. `jobs` is the one shared table (the API enqueues, the pipeline runs).
 - **API changes are additive.** Never remove or rename a field; old iOS versions stay installed. `openapi.yaml` is generated from the API, never edited by hand, and CI fails if it's out of date.
 - **One schema.** Change the database only through a dbmate migration in `db/migrations/`. TypeScript and Python types come from the schema.
-- **Secrets** live in Railway variables. No secrets, keys, personal data or data dumps in the repo; the gitleaks hook and CI block them. The hook needs gitleaks: `brew install gitleaks` on macOS; on Linux, its block message gives the pinned release install with checksum check.
+- **Secrets** live in Railway variables. No secrets, keys, personal data or data dumps in the repo; the CI gitleaks job and GitHub push protection block them.
 - **Analytics** identifies users by user id only. Never send names, emails or phone numbers to PostHog or Sentry.
 - **Explore never labels taste** on cards. The only style label in the UI is on Tag detail, once saved.
 - **No gender gating.** Department is product metadata and an optional search filter only.

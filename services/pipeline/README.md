@@ -8,8 +8,9 @@ Python (uv): catalog import, images, LLM labeling, label growth, admin app (Stre
 |---|---|---|
 | `pipeline-worker` | `tag-pipeline-worker` | Always on. Claims `jobs` rows with `FOR UPDATE SKIP LOCKED` and runs their handler. Serves `GET /health` on `PORT` (private network): 200 while the run loop is making progress, 503 once it has not for 2 minutes. A watchdog exits the process at that point, so Railway restarts it |
 | `pipeline-cron` | `tag-pipeline-cron` | Railway cron (07:00 UTC). Enqueues each job kind due today, unless one is already queued or running, then exits |
+| `admin` | `tag-pipeline-admin` | The admin app (Streamlit) on the public Railway domain, behind Google sign-in and an email allowlist. Health check `GET /_stcore/health` |
 
-Both build from [`Dockerfile`](Dockerfile) with the repo root as the build context.
+All three build from [`Dockerfile`](Dockerfile) with the repo root as the build context.
 
 ## Jobs
 
@@ -40,6 +41,22 @@ The `sync_labels` job writes it to the database in one transaction:
 
 Run it by hand with `insert into jobs (kind) values ('sync_labels')`. The seed (`db/seed`) reads the same file.
 
+## Admin app
+
+[`src/tag_pipeline/admin/`](src/tag_pipeline/admin/), pages named as in [`docs/feature-map.md`](../../docs/feature-map.md). Today it has **Sources**: add a Shopify or affiliate source, pause or resume it, keep its permission note, and **Import now**, which enqueues an `import_source` job with `{"source_id": …}` unless one is already queued or running for that source. A paused source can't be imported. The app writes only `sources` and enqueues `jobs`.
+
+**Sign-in:** Streamlit's OIDC login with Google. `tag-pipeline-admin` writes Streamlit's `[auth]` secrets to a private temporary file at start, from the environment, then runs Streamlit. Only a verified Google email on `ADMIN_ALLOWED_EMAILS` gets in; everyone else is refused, and so is everyone while the Google client isn't set. The cookie secret is generated on each start, so a restart signs everyone out.
+
+**Google redirect URIs:** the OAuth client must list `https://<RAILWAY_PUBLIC_DOMAIN>/oauth2callback` for every environment that should allow sign-in (Google takes no wildcards), and `http://localhost:8501/oauth2callback` for local runs.
+
+**Local development without Google:** set `ADMIN_DEV_EMAIL` to an allowlisted email to be signed in as it. It is refused at start whenever `RAILWAY_ENVIRONMENT_ID` is set, which Railway sets in every environment, so it can't run there.
+
+```sh
+DATABASE_URL=postgres://localhost:5432/tag?sslmode=disable \
+ADMIN_ALLOWED_EMAILS=you@example.com ADMIN_DEV_EMAIL=you@example.com \
+uv run tag-pipeline-admin   # http://localhost:8501
+```
+
 ## Local setup (macOS)
 
 ```sh
@@ -60,6 +77,7 @@ Run from `services/pipeline`:
 | `uv run pytest` | Tests against `DATABASE_URL` (default `postgres://localhost:5432/tag_test?sslmode=disable`) |
 | `uv run tag-pipeline-worker` | Run the worker |
 | `uv run tag-pipeline-cron` | Enqueue today's jobs once |
+| `uv run tag-pipeline-admin` | Run the admin app |
 
 `src/tag_pipeline/schema.py` is generated from the migrated schema; regenerate it with `pnpm --filter @tag/db types`.
 
@@ -68,4 +86,8 @@ Run from `services/pipeline`:
 | Variable | Default | Meaning |
 |---|---|---|
 | `DATABASE_URL` | required | Postgres connection URL |
-| `PORT` | `8080` | Worker's internal HTTP port |
+| `PORT` | `8080` (worker), `8501` (admin) | Worker's internal HTTP port; the admin app's port |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | none | Admin: the Google OAuth client. Without both, nobody can sign in |
+| `ADMIN_ALLOWED_EMAILS` | none | Admin: comma-separated emails allowed in |
+| `RAILWAY_PUBLIC_DOMAIN` | set by Railway | Admin: builds the redirect URI; localhost when unset |
+| `ADMIN_DEV_EMAIL` | none | Admin, local only: sign in as this email without Google. Refused on Railway |

@@ -82,12 +82,19 @@ export default defineRailway(() => {
 
   const admin = service("admin", {
     source: repo,
-    build: placeholderBuild(pipelineFiles),
-    healthcheck: "/health",
+    build: pipelineBuild,
+    start: "tag-pipeline-admin",
+    healthcheck: "/_stcore/health",
     healthcheckTimeout: 60,
     deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 5 },
     replicas: { iad: 1 },
-    env: { DATABASE_URL: db.env.DATABASE_URL },
+    env: {
+      DATABASE_URL: db.env.DATABASE_URL,
+      PORT: "8080",
+      GOOGLE_CLIENT_ID: preserve(),
+      GOOGLE_CLIENT_SECRET: preserve(),
+      ADMIN_ALLOWED_EMAILS: preserve(),
+    },
   });
 
   return project("tag", {

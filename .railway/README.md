@@ -8,7 +8,7 @@ Everything Tag runs on Railway is declared in [`railway.ts`](railway.ts) (Railwa
 | `web` | Placeholder until SAH-64 | `placeholder.Dockerfile` |
 | `pipeline-worker` | Jobs worker, health check `GET /health` on the private network | `services/pipeline/Dockerfile` |
 | `pipeline-cron` | Cron at 07:00 UTC that enqueues scheduled jobs | `services/pipeline/Dockerfile` |
-| `admin` | Placeholder until SAH-22 | `placeholder.Dockerfile` |
+| `admin` | Admin app (Streamlit), health check `GET /_stcore/health`. Google sign-in and allowlist from `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_ALLOWED_EMAILS` | `services/pipeline/Dockerfile` |
 | `postgres` | Postgres, private networking only | — |
 | `images` | Object Storage bucket | — |
 

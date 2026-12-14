@@ -10,6 +10,13 @@
 !.env.example
 *.p8
 *.pem
+*.key
+
+# Data dumps
+*.dump
+*.sql.gz
+*.csv
+!**/fixtures/**/*.csv
 
 # Node / TypeScript
 node_modules/

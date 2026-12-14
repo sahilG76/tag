@@ -32,7 +32,10 @@ const defaultTimeouts: DbTimeouts = { connectMs: 3000, queryMs: 5000 };
  * @param timeouts - Connection and query limits.
  * @returns The pool.
  */
-export function createPool(connectionString: string, timeouts: DbTimeouts = defaultTimeouts): pg.Pool {
+export function createPool(
+  connectionString: string,
+  timeouts: DbTimeouts = defaultTimeouts,
+): pg.Pool {
   const pool = new pg.Pool({
     connectionString,
     connectionTimeoutMillis: timeouts.connectMs,

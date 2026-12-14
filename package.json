@@ -8,6 +8,11 @@
   },
   "scripts": {
     "openapi:generate": "pnpm --filter @tag/api openapi:generate",
-    "openapi:check": "pnpm --filter @tag/api openapi:check"
+    "openapi:check": "pnpm --filter @tag/api openapi:check",
+    "lint": "biome check",
+    "format": "biome check --write"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11"
   }
 }

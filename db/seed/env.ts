@@ -25,8 +25,13 @@ export type DeploySeedDecision = { seed: true } | { seed: false; reason: string 
 export function deploySeedDecision(env: NodeJS.ProcessEnv): DeploySeedDecision {
   const current = env.RAILWAY_ENVIRONMENT_ID;
   const production = env.PRODUCTION_ENVIRONMENT_ID;
-  if (!current) return { seed: false, reason: "RAILWAY_ENVIRONMENT_ID is not set, so this is not a Railway deploy" };
-  if (!production) return { seed: false, reason: "refusing to seed: PRODUCTION_ENVIRONMENT_ID is not set" };
+  if (!current)
+    return {
+      seed: false,
+      reason: "RAILWAY_ENVIRONMENT_ID is not set, so this is not a Railway deploy",
+    };
+  if (!production)
+    return { seed: false, reason: "refusing to seed: PRODUCTION_ENVIRONMENT_ID is not set" };
   if (current === production) return { seed: false, reason: "this is the production environment" };
   return { seed: true };
 }

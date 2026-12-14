@@ -13,7 +13,10 @@ describe("profiles.username", () => {
   });
 
   const insert = (username: string) =>
-    database.client.query("insert into profiles (user_id, username, name) values (uuidv7(), $1, 'Test')", [username]);
+    database.client.query(
+      "insert into profiles (user_id, username, name) values (uuidv7(), $1, 'Test')",
+      [username],
+    );
 
   it("accepts lowercase letters, digits, dots and underscores", async () => {
     await expect(insert("ava.k_2")).resolves.toBeDefined();

@@ -30,7 +30,10 @@ describe("GET /v1/health", () => {
 
     expect(res.status).toBe(503);
     expect(await res.json()).toEqual({ status: "degraded", db: "error" });
-    expect(log).toHaveBeenCalledWith("health check database error", expect.objectContaining({ code: "ECONNREFUSED" }));
+    expect(log).toHaveBeenCalledWith(
+      "health check database error",
+      expect.objectContaining({ code: "ECONNREFUSED" }),
+    );
     expect(JSON.stringify(log.mock.calls)).not.toContain("postgres://");
     log.mockRestore();
   });

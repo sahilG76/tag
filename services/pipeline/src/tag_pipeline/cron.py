@@ -10,7 +10,7 @@ import psycopg
 from psycopg import Connection
 
 from tag_pipeline.config import Settings
-from tag_pipeline.jobs import enqueue
+from tag_pipeline.jobs import enqueue_unless_pending
 
 log = logging.getLogger(__name__)
 
@@ -59,16 +59,10 @@ def enqueue_due(conn: Connection, today: date, schedules: Iterable[Schedule] = S
     """
     enqueued: list[UUID] = []
     for schedule in due(schedules, today):
-        with conn.transaction():
-            conn.execute("select pg_advisory_xact_lock(hashtext(%s))", (f"cron:{schedule.kind}",))
-            pending = conn.execute(
-                "select exists (select 1 from jobs where kind = %s and status in ('queued', 'running'))",
-                (schedule.kind,),
-            ).fetchone()
-            if pending and pending[0]:
-                log.info("%s already pending; skipped", schedule.kind)
-                continue
-            job_id = enqueue(conn, schedule.kind)
+        job_id = enqueue_unless_pending(conn, schedule.kind)
+        if job_id is None:
+            log.info("%s already pending; skipped", schedule.kind)
+            continue
         log.info("enqueued %s job %s", schedule.kind, job_id)
         enqueued.append(job_id)
     return enqueued

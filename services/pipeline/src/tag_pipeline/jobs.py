@@ -47,6 +47,29 @@ def enqueue(
     return job_id
 
 
+def enqueue_unless_pending(conn: Connection, kind: str) -> UUID | None:
+    """Enqueue a job of `kind` unless one is already queued or running.
+
+    An advisory lock on the kind makes concurrent callers enqueue at most one job.
+
+    Args:
+        conn: Database connection in autocommit mode.
+        kind: Job kind, a key of the worker's handlers.
+
+    Returns:
+        The new job's id, or None when one was already pending.
+    """
+    with conn.transaction():
+        conn.execute("select pg_advisory_xact_lock(hashtext(%s))", (f"enqueue:{kind}",))
+        pending = conn.execute(
+            "select exists (select 1 from jobs where kind = %s and status in ('queued', 'running'))",
+            (kind,),
+        ).fetchone()
+        if pending and pending[0]:
+            return None
+        return enqueue(conn, kind)
+
+
 def claim(conn: Connection) -> Jobs | None:
     """Claim the next runnable job and mark it running.
 

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { catalogTables, copyCatalog } from "../seed/catalog.js";
+import { insertLabels } from "../seed/labels.js";
 import { fixtureUserIds, seed } from "../seed/seed.js";
 import { count, migratedDatabase, type ScratchDatabase } from "./databases.js";
 
@@ -16,6 +17,7 @@ describe("copyCatalog", () => {
 
   beforeAll(async () => {
     [production, preview] = await Promise.all([migratedDatabase(), migratedDatabase()]);
+    await insertLabels(production.client);
     await production.client.query(await fixture("catalog"));
     await production.client.query("begin");
     await production.client.query(await fixture("users"));
@@ -110,6 +112,25 @@ describe("seed", () => {
     }
   });
 
+  it("adds every label from labels.yaml as visible, with the onboarding list in the designed order", async () => {
+    const kinds = await preview.client.query("select kind, status, count(*)::int from labels group by kind, status order by kind");
+    expect(kinds.rows).toEqual([
+      { kind: "category", status: "visible", count: 8 },
+      { kind: "style", status: "visible", count: 43 },
+    ]);
+    const { rows } = await preview.client.query<{ position: number; name: string }>(
+      "select o.position, l.name from onboarding_labels o join labels l on l.id = o.label_id order by o.position",
+    );
+    expect(rows).toHaveLength(51);
+    expect(rows.slice(0, 3).map((row) => row.name)).toEqual(["Minimal", "Streetwear", "Vintage"]);
+    expect(rows.slice(-8).map((row) => row.name)).toEqual(["Tops", "Bottoms", "Shoes", "Bags", "Jewelry", "Outerwear", "Home", "Beauty"]);
+    expect(rows.map((row) => row.position)).toEqual(Array.from({ length: 51 }, (_, index) => index + 1));
+  });
+
+  it("labels fixture products with labels from labels.yaml", async () => {
+    expect(await count(preview.client, "product_labels")).toBe(18);
+  });
+
   it("puts every fixture Tag on a listed product and every board item on its owner's Tag", async () => {
     const { rows } = await preview.client.query<{ unlisted: number; foreign: number }>(`
       select
@@ -130,6 +151,29 @@ describe("seed", () => {
   it("creates exactly the fixture profiles", async () => {
     const { rows } = await preview.client.query<{ user_id: string }>("select user_id from profiles order by user_id");
     expect(rows.map((row) => row.user_id)).toEqual(fixtureUserIds);
+  });
+});
+
+describe("seed with a copied onboarding list", () => {
+  let production: ScratchDatabase;
+  let preview: ScratchDatabase;
+
+  beforeAll(async () => {
+    [production, preview] = await Promise.all([migratedDatabase(), migratedDatabase()]);
+    await insertLabels(production.client);
+    await production.client.query("delete from onboarding_labels where position > 2");
+  });
+
+  afterAll(async () => {
+    await Promise.all([production?.drop(), preview?.drop()]);
+  });
+
+  it("keeps the copied list and adds no labels twice", async () => {
+    const report = await seed(preview.client, production.client);
+
+    expect(report.copied?.labels).toBe(51);
+    expect(report.counts.labels).toBe(51);
+    expect(report.counts.onboarding_labels).toBe(2);
   });
 });
 

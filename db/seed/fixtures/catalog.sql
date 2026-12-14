@@ -3,24 +3,6 @@ insert into sources (id, kind, name, domain, feed_url, status, permission_note) 
   ('01900000-0000-7000-8000-00000000c002', 'shopify', 'Low Tide Studio', 'lowtide.example', 'https://lowtide.example/products.json', 'active', 'Fixture source')
 on conflict do nothing;
 
-insert into labels (id, slug, name, kind, definition, status) values
-  ('01900000-0000-7000-8000-00000000d001', 'minimal', 'Minimal', 'style', 'Clean lines, muted colors, few details', 'visible'),
-  ('01900000-0000-7000-8000-00000000d002', 'workwear', 'Workwear', 'style', 'Sturdy fabrics and utility details', 'visible'),
-  ('01900000-0000-7000-8000-00000000d003', 'coastal', 'Coastal', 'style', 'Relaxed linen, stripes and sun-faded tones', 'visible'),
-  ('01900000-0000-7000-8000-00000000d004', 'outerwear', 'Outerwear', 'category', 'Jackets and coats', 'visible'),
-  ('01900000-0000-7000-8000-00000000d005', 'shoes', 'Shoes', 'category', 'Footwear of any kind', 'visible'),
-  ('01900000-0000-7000-8000-00000000d006', 'home', 'Home', 'category', 'Objects for the home', 'visible')
-on conflict do nothing;
-
-insert into onboarding_labels (position, label_id) values
-  (1, '01900000-0000-7000-8000-00000000d001'),
-  (2, '01900000-0000-7000-8000-00000000d002'),
-  (3, '01900000-0000-7000-8000-00000000d003'),
-  (4, '01900000-0000-7000-8000-00000000d004'),
-  (5, '01900000-0000-7000-8000-00000000d005'),
-  (6, '01900000-0000-7000-8000-00000000d006')
-on conflict do nothing;
-
 insert into products (id, source_id, external_id, handle, title, brand, store_name, url, price_cents, currency, department, availability, listed) values
   ('01900000-0000-7000-8000-00000000e001', '01900000-0000-7000-8000-00000000c001', 'fn-1001', 'chore-coat', 'Canvas Chore Coat', 'Fieldnote', 'Fieldnote Supply', 'https://fieldnote.example/products/chore-coat', 18800, 'USD', '{men,women}', 'available', true),
   ('01900000-0000-7000-8000-00000000e002', '01900000-0000-7000-8000-00000000c001', 'fn-1002', 'work-boot', 'Moc Toe Work Boot', 'Fieldnote', 'Fieldnote Supply', 'https://fieldnote.example/products/work-boot', 26500, 'USD', '{men}', 'available', true),
@@ -36,25 +18,29 @@ insert into products (id, source_id, external_id, handle, title, brand, store_na
   ('01900000-0000-7000-8000-00000000e012', '01900000-0000-7000-8000-00000000c002', 'lt-2006', 'woven-tote', 'Woven Market Tote', 'Low Tide', 'Low Tide Studio', 'https://lowtide.example/products/woven-tote', 7400, 'USD', '{women}', 'available', true)
 on conflict do nothing;
 
-insert into product_labels (product_id, label_id, weight, label_version) values
-  ('01900000-0000-7000-8000-00000000e001', '01900000-0000-7000-8000-00000000d002', 0.9, 1),
-  ('01900000-0000-7000-8000-00000000e001', '01900000-0000-7000-8000-00000000d004', 1.0, 1),
-  ('01900000-0000-7000-8000-00000000e002', '01900000-0000-7000-8000-00000000d002', 0.8, 1),
-  ('01900000-0000-7000-8000-00000000e002', '01900000-0000-7000-8000-00000000d005', 1.0, 1),
-  ('01900000-0000-7000-8000-00000000e003', '01900000-0000-7000-8000-00000000d002', 0.6, 1),
-  ('01900000-0000-7000-8000-00000000e003', '01900000-0000-7000-8000-00000000d004', 0.9, 1),
-  ('01900000-0000-7000-8000-00000000e004', '01900000-0000-7000-8000-00000000d006', 1.0, 1),
-  ('01900000-0000-7000-8000-00000000e005', '01900000-0000-7000-8000-00000000d001', 0.7, 1),
-  ('01900000-0000-7000-8000-00000000e005', '01900000-0000-7000-8000-00000000d005', 1.0, 1),
-  ('01900000-0000-7000-8000-00000000e007', '01900000-0000-7000-8000-00000000d003', 0.9, 1),
-  ('01900000-0000-7000-8000-00000000e008', '01900000-0000-7000-8000-00000000d003', 0.8, 1),
-  ('01900000-0000-7000-8000-00000000e009', '01900000-0000-7000-8000-00000000d001', 0.6, 1),
-  ('01900000-0000-7000-8000-00000000e009', '01900000-0000-7000-8000-00000000d005', 1.0, 1),
-  ('01900000-0000-7000-8000-00000000e010', '01900000-0000-7000-8000-00000000d001', 0.7, 1),
-  ('01900000-0000-7000-8000-00000000e010', '01900000-0000-7000-8000-00000000d004', 1.0, 1),
-  ('01900000-0000-7000-8000-00000000e011', '01900000-0000-7000-8000-00000000d001', 0.8, 1),
-  ('01900000-0000-7000-8000-00000000e011', '01900000-0000-7000-8000-00000000d006', 1.0, 1),
-  ('01900000-0000-7000-8000-00000000e012', '01900000-0000-7000-8000-00000000d003', 0.6, 1)
+insert into product_labels (product_id, label_id, weight, label_version)
+select f.product_id, l.id, f.weight, 1
+from (values
+  ('01900000-0000-7000-8000-00000000e001'::uuid, 'workwear', 0.9::real),
+  ('01900000-0000-7000-8000-00000000e001'::uuid, 'outerwear', 1.0::real),
+  ('01900000-0000-7000-8000-00000000e002'::uuid, 'workwear', 0.8::real),
+  ('01900000-0000-7000-8000-00000000e002'::uuid, 'shoes', 1.0::real),
+  ('01900000-0000-7000-8000-00000000e003'::uuid, 'workwear', 0.6::real),
+  ('01900000-0000-7000-8000-00000000e003'::uuid, 'outerwear', 0.9::real),
+  ('01900000-0000-7000-8000-00000000e004'::uuid, 'home', 1.0::real),
+  ('01900000-0000-7000-8000-00000000e005'::uuid, 'minimal', 0.7::real),
+  ('01900000-0000-7000-8000-00000000e005'::uuid, 'shoes', 1.0::real),
+  ('01900000-0000-7000-8000-00000000e007'::uuid, 'coastal', 0.9::real),
+  ('01900000-0000-7000-8000-00000000e008'::uuid, 'coastal', 0.8::real),
+  ('01900000-0000-7000-8000-00000000e009'::uuid, 'minimal', 0.6::real),
+  ('01900000-0000-7000-8000-00000000e009'::uuid, 'shoes', 1.0::real),
+  ('01900000-0000-7000-8000-00000000e010'::uuid, 'minimal', 0.7::real),
+  ('01900000-0000-7000-8000-00000000e010'::uuid, 'outerwear', 1.0::real),
+  ('01900000-0000-7000-8000-00000000e011'::uuid, 'minimal', 0.8::real),
+  ('01900000-0000-7000-8000-00000000e011'::uuid, 'home', 1.0::real),
+  ('01900000-0000-7000-8000-00000000e012'::uuid, 'coastal', 0.6::real)
+) as f (product_id, slug, weight)
+join labels l on l.slug = f.slug
 on conflict do nothing;
 
 update products p

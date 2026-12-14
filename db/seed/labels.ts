@@ -18,9 +18,12 @@ interface LabelFile {
   categories: LabelEntry[];
 }
 
+/** A label in the database pairs its id or slug differently from `labels.yaml`. */
+export class LabelIdConflictError extends Error {}
+
 /** What {@link insertLabels} wrote. */
 export interface LabelReport {
-  /** Labels inserted; labels whose id or slug already exists are kept as they are. */
+  /** Labels inserted; labels whose id already exists are kept as they are. */
   labels: number;
   /** Rows inserted into `onboarding_labels`: the whole list when it was empty, otherwise 0. */
   onboarding: number;
@@ -34,6 +37,8 @@ export interface LabelReport {
  *
  * @param client - A connection to the database to fill.
  * @returns What was inserted.
+ * @throws LabelIdConflictError when a label's id or slug in the database pairs differently from `labels.yaml`,
+ *   as in databases seeded before labels had fixed ids. Nothing is inserted then; reset that database.
  */
 export async function insertLabels(client: pg.ClientBase): Promise<LabelReport> {
   const file = parse(await readFile(labelsFile, "utf8")) as LabelFile;
@@ -41,11 +46,27 @@ export async function insertLabels(client: pg.ClientBase): Promise<LabelReport> 
     ...file.styles.map((label) => ({ ...label, kind: "style" })),
     ...file.categories.map((label) => ({ ...label, kind: "category" })),
   ].map((label, index) => ({ ...label, onboarding: label.onboarding ?? true, position: index + 1 }));
+  const conflicts = await client.query<{ db_id: string; db_slug: string; file_id: string; file_slug: string }>(
+    `select l.id as db_id, l.slug as db_slug, r.id as file_id, r.slug as file_slug
+     from jsonb_to_recordset($1::jsonb) as r (id uuid, slug text)
+     join labels l on (l.id = r.id) <> (l.slug = r.slug)
+     order by r.slug`,
+    [JSON.stringify(rows)],
+  );
+  if (conflicts.rows.length > 0) {
+    const described = conflicts.rows
+      .map((row) => `labels.yaml has ${row.file_slug} as ${row.file_id}, the database has ${row.db_slug} as ${row.db_id}`)
+      .join("; ");
+    throw new LabelIdConflictError(
+      `refusing to seed: label ids and slugs disagree with labels.yaml (${described}). ` +
+        "The database was seeded before labels had fixed ids: reset it (drop it, migrate, then seed; see db/seed/README.md).",
+    );
+  }
   const labels = await client.query(
     `insert into labels (id, slug, name, kind, definition, status)
      select id, slug, name, kind, definition, 'visible'
      from jsonb_to_recordset($1::jsonb) as r (id uuid, slug text, name text, kind text, definition text)
-     on conflict do nothing`,
+     on conflict (id) do nothing`,
     [JSON.stringify(rows)],
   );
   const onboarding = await client.query(

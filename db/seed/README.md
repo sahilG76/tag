@@ -25,3 +25,15 @@ On Railway, `pnpm --filter @tag/db release` migrates, then seeds only when it is
 - The seed itself refuses any database that has profiles other than the fixture ones, and writes nothing in that case.
 
 `CATALOG_SOURCE_URL` is declared on the `api` service but not set yet: production Postgres is private to its environment, so PR environments cannot reach it. Until it is set, PR environments load the fixture catalog.
+
+## Reset your local database
+
+Labels have fixed ids from `labels.yaml`. A database seeded before that has the old fixture labels under other ids, so the seed (and the pipeline's `sync_labels`) refuses it and names the label. Production was never seeded, so only local and PR-environment databases can have this. Reset yours, then seed again:
+
+```sh
+psql postgres://postgres:postgres@localhost:5432/postgres -c "drop database tag with (force)" -c "create database tag"
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/tag?sslmode=disable pnpm migrate
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/tag?sslmode=disable pnpm seed
+```
+
+For a PR environment, delete its Postgres volume in Railway (or close and reopen the PR) so it starts empty.

@@ -91,6 +91,10 @@ def test_load_rejects_missing_or_non_v7_ids_unknown_keys_and_bad_slugs() -> None
 def _committed_versions() -> list[tuple[str, str]]:
     path = Path(str(labels.LABELS_FILE))
     repo = path.parent
+    shallow = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    assert shallow == "false", "labels.yaml history is shallow: check out with full history (fetch-depth: 0)"
     relative = subprocess.run(
         ["git", "ls-files", "--full-name", path.name], cwd=repo, capture_output=True, text=True, check=True
     ).stdout.strip()

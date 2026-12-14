@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { catalogTables, copyCatalog } from "../seed/catalog.js";
-import { insertLabels } from "../seed/labels.js";
+import { insertLabels, LabelIdConflictError } from "../seed/labels.js";
 import { fixtureUserIds, seed } from "../seed/seed.js";
 import { count, migratedDatabase, type ScratchDatabase } from "./databases.js";
 
@@ -201,6 +201,30 @@ describe("seed after the pipeline synced labels", () => {
     const query = "select id, slug from labels order by id";
     expect((await preview.client.query(query)).rows).toEqual((await production.client.query(query)).rows);
     expect(report.counts.labels).toBe(55);
+  });
+});
+
+describe("seed on a database seeded before labels had fixed ids", () => {
+  let database: ScratchDatabase;
+
+  beforeAll(async () => {
+    database = await migratedDatabase();
+    await database.client.query(
+      `insert into labels (id, slug, name, kind, status) values ('01900000-0000-7000-8000-00000000d001', 'minimal', 'Minimal', 'style', 'visible')`,
+    );
+  });
+
+  afterAll(async () => {
+    await database?.drop();
+  });
+
+  it("refuses, names the label, says to reset the database, and writes nothing", async () => {
+    const error = seed(database.client);
+
+    await expect(error).rejects.toBeInstanceOf(LabelIdConflictError);
+    await expect(error).rejects.toThrow(/has minimal as 01a271f5-da85-75dd-a0ec-82e487872b5a, the database has minimal as 01900000-0000-7000-8000-00000000d001.*reset it/);
+    expect(await count(database.client, "labels")).toBe(1);
+    expect(await count(database.client, "products")).toBe(0);
   });
 });
 

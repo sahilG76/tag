@@ -5,6 +5,7 @@ import pytest
 from psycopg import Connection
 from streamlit.testing.v1 import AppTest
 
+from tag_pipeline import jobs
 from tag_pipeline.admin import sources
 from tag_pipeline.admin.main import APP_SCRIPT
 from tag_pipeline.admin.sources import NewSource
@@ -171,3 +172,34 @@ def test_actions_on_a_source_removed_elsewhere_explain_instead_of_failing(db: Co
     assert not app.exception
     assert [t.value for t in app.toast] == ["That source no longer exists. The list is now up to date."]
     assert "No sources yet" in _texts(app)
+
+
+def _render_import_health() -> None:
+    from tag_pipeline.admin import import_health_page
+
+    import_health_page.render()
+
+
+def test_import_health_shows_each_sources_last_run_and_errors(db: Connection) -> None:
+    imported = sources.add_source(db, NewSource(kind="shopify", name="Imported Brand", domain="a.example.com"))
+    sources.add_source(db, NewSource(kind="shopify", name="New Brand", domain="b.example.com"))
+    db.execute(
+        """
+        insert into import_runs (source_id, started_at, seen, dropped, inserted, changed, invalid, unavailable)
+        values (%s, now() - interval '1 minute', 199, 1, 12, 3, 9, 2)
+        """,
+        (imported.id,),
+    )
+    job_id = jobs.enqueue(db, "import_source", {"source_id": str(imported.id)})
+    db.execute("update jobs set status = 'failed', error = %s where id = %s", ("Trace\nPermanentJobError: 404", job_id))
+
+    app = AppTest.from_function(_render_import_health, default_timeout=10).run()
+
+    assert not app.exception
+    assert app.title[0].value == "Import health"
+    metrics = {m.label: m.value for m in app.metric}
+    assert metrics["In feed"] == "200"
+    assert [m.value for m in app.metric if m.label == "Failed validation"] == ["5.0%", "10 · 5.0%"]
+    assert "New Brand" in _texts(app)
+    assert "no import run yet" in _texts(app)
+    assert "PermanentJobError: 404" in _texts(app)

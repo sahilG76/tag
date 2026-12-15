@@ -1,13 +1,14 @@
 """The `import_source` job: fetch one source's feed and write it to the catalog."""
 
 import logging
+from datetime import UTC, datetime
 from uuid import UUID
 
 import httpx
 from psycopg import Connection
 from psycopg.rows import class_row
 
-from tag_pipeline import catalog, shopify
+from tag_pipeline import catalog, import_health, shopify
 from tag_pipeline.catalog import ImportReport
 from tag_pipeline.jobs import PermanentJobError
 from tag_pipeline.schema import Sources
@@ -18,7 +19,7 @@ log = logging.getLogger(__name__)
 def import_source(
     conn: Connection, source_id: UUID, transport: httpx.BaseTransport | None = None
 ) -> ImportReport | None:
-    """Import one source, unless it is paused.
+    """Import one source, unless it is paused, and record the run's counts in `import_runs`.
 
     The source's status is checked before fetching and again when the feed is written, so a source
     paused while its job was queued or running is not imported.
@@ -46,6 +47,7 @@ def import_source(
     if source.kind != "shopify":
         raise PermanentJobError(f"source {source.id} is {source.kind}; only shopify sources can be imported")
 
+    started_at = datetime.now(UTC)
     throttle = shopify.Throttle(shopify.MIN_REQUEST_INTERVAL)
     try:
         with shopify.client(transport) as http:
@@ -69,12 +71,14 @@ def import_source(
     if report is None:
         log.info("source %s (%s) was paused during its import; nothing written", source.id, source.name)
         return None
+    dropped = len(raw_products) - len(products)
+    import_health.record_run(conn, source.id, started_at, report, dropped)
     log.info(
         "imported %s (%s): %d in feed, %d dropped for having no id, %d new, %d changed, %d invalid, %d now unavailable",
         source.name,
         source.id,
         report.seen,
-        len(raw_products) - len(products),
+        dropped,
         report.inserted,
         report.changed,
         report.invalid,

@@ -54,6 +54,19 @@ export interface Friendships {
   created_at: Generated<Timestamp>;
 }
 
+export interface ImportRuns {
+  id: Generated<string>;
+  source_id: string;
+  started_at: Timestamp;
+  finished_at: Generated<Timestamp>;
+  seen: number;
+  dropped: number;
+  inserted: number;
+  changed: number;
+  invalid: number;
+  unavailable: number;
+}
+
 export interface Impressions {
   user_id: string;
   product_id: string;
@@ -229,6 +242,7 @@ export interface Database {
   feed_snapshots: FeedSnapshots;
   friend_requests: FriendRequests;
   friendships: Friendships;
+  import_runs: ImportRuns;
   impressions: Impressions;
   jobs: Jobs;
   label_candidates: LabelCandidates;

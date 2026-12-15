@@ -4,7 +4,7 @@ Everything Tag runs on Railway is declared in [`railway.ts`](railway.ts) (Railwa
 
 | Resource | What | Source |
 |---|---|---|
-| `api` | Hono API, health check `GET /v1/health`. Pre-deploy runs migrations, and the seed outside production (`PRODUCTION_ENVIRONMENT_ID`) | `services/api`, `db` |
+| `api` | Hono API, health check `GET /v1/health`. Pre-deploy runs migrations, and the seed outside production (`PRODUCTION_ENVIRONMENT_ID`). Sign-in variables (`BETTER_AUTH_*`, `APPLE_*`, `GOOGLE_*`, `WEB_ORIGINS`) are listed in [`services/api/README.md`](../services/api/README.md#environment) | `services/api`, `db` |
 | `web` | Placeholder until SAH-64 | `placeholder.Dockerfile` |
 | `pipeline-worker` | Jobs worker, health check `GET /health` on the private network | `services/pipeline/Dockerfile` |
 | `img` | Read-only image proxy in front of the `images` bucket (buckets can't be public), health check `GET /health`. Cloudflare's free CDN fronts it on `img.<domain>`. Uses the bucket's read-only credentials | `services/pipeline/Dockerfile` |

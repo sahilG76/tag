@@ -1,0 +1,32 @@
+import type { MiddlewareHandler } from "hono";
+import type { Auth } from "../auth/auth.js";
+
+type SessionResult = NonNullable<Awaited<ReturnType<Auth["api"]["getSession"]>>>;
+
+/** The signed-in user, as Better Auth stores it. */
+export type SessionUser = SessionResult["user"];
+
+/** Hono environment for routes behind {@link requireSession}. */
+export interface SessionEnv {
+  Variables: {
+    user: SessionUser;
+    session: SessionResult["session"];
+  };
+}
+
+/**
+ * Requires a session from a bearer token (iOS) or the session cookie (web), and gives handlers the
+ * user as `c.get("user")` and the session as `c.get("session")`.
+ *
+ * @param auth - The Better Auth instance that issued the session.
+ * @returns Middleware answering `401` with `{ error: "unauthorized" }` when there is no valid session.
+ */
+export function requireSession(auth: Auth): MiddlewareHandler<SessionEnv> {
+  return async (c, next) => {
+    const result = await auth.api.getSession({ headers: c.req.raw.headers });
+    if (!result) return c.json({ error: "unauthorized" as const }, 401);
+    c.set("user", result.user);
+    c.set("session", result.session);
+    return next();
+  };
+}

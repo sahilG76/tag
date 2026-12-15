@@ -11,6 +11,24 @@ from uuid import UUID
 from pydantic import BaseModel, JsonValue
 
 
+class Account(BaseModel):
+    """A row of `account`."""
+
+    id: UUID
+    accountId: str
+    providerId: str
+    userId: UUID
+    accessToken: str | None
+    refreshToken: str | None
+    idToken: str | None
+    accessTokenExpiresAt: datetime | None
+    refreshTokenExpiresAt: datetime | None
+    scope: str | None
+    password: str | None
+    createdAt: datetime
+    updatedAt: datetime
+
+
 class BoardItems(BaseModel):
     """A row of `board_items`."""
 
@@ -221,6 +239,19 @@ class PushTokens(BaseModel):
     updated_at: datetime
 
 
+class Session(BaseModel):
+    """A row of `session`."""
+
+    id: UUID
+    expiresAt: datetime
+    token: str
+    createdAt: datetime
+    updatedAt: datetime
+    ipAddress: str | None
+    userAgent: str | None
+    userId: UUID
+
+
 class Sources(BaseModel):
     """A row of `sources`."""
 
@@ -262,6 +293,18 @@ class TastePicks(BaseModel):
     created_at: datetime
 
 
+class User(BaseModel):
+    """A row of `user`."""
+
+    id: UUID
+    name: str
+    email: str
+    emailVerified: bool
+    image: str | None
+    createdAt: datetime
+    updatedAt: datetime
+
+
 class UserTaste(BaseModel):
     """A row of `user_taste`."""
 
@@ -270,3 +313,14 @@ class UserTaste(BaseModel):
     dim_id: str
     score: float
     updated_at: datetime
+
+
+class Verification(BaseModel):
+    """A row of `verification`."""
+
+    id: UUID
+    identifier: str
+    value: str
+    expiresAt: datetime
+    createdAt: datetime
+    updatedAt: datetime

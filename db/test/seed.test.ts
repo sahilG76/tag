@@ -266,7 +266,10 @@ describe("seed on a database with real profiles", () => {
   beforeAll(async () => {
     database = await migratedDatabase();
     await database.client.query(
-      "insert into profiles (user_id, username, name) values (uuidv7(), 'real.person', 'Real')",
+      `with real as (
+         insert into "user" ("name", "email", "emailVerified") values ('Real', 'real@example.com', true) returning "id"
+       )
+       insert into profiles (user_id, username, name) select "id", 'real.person', 'Real' from real`,
     );
   });
 

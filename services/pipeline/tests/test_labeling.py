@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid7
 
 import httpx2
 import pytest
@@ -35,15 +35,22 @@ class FakeBatches:
         self.create_errors: list[int] = []
         self.listed: list[dict[str, Any]] = []
         self.on_retrieve: Callable[[], None] | None = None
+        self.on_create: Callable[[], None] | None = None
+        self.results_by_id: dict[str, list[dict[str, Any]]] = {}
 
     def batch(
-        self, batch_id: str = BATCH_ID, created_at: str = "2026-12-15T07:00:00Z", processing: int = 0
+        self,
+        batch_id: str = BATCH_ID,
+        created_at: str = "2026-12-15T07:00:00Z",
+        processing: int = 0,
+        status: str | None = None,
     ) -> dict[str, Any]:
-        ended = self.status == "ended"
+        status = status or self.status
+        ended = status == "ended"
         return {
             "id": batch_id,
             "type": "message_batch",
-            "processing_status": self.status,
+            "processing_status": status,
             "request_counts": {"processing": processing, "succeeded": 0, "errored": 0, "canceled": 0, "expired": 0},
             "created_at": created_at,
             "expires_at": "2026-12-16T07:00:00Z",
@@ -58,6 +65,8 @@ class FakeBatches:
         if request.method == "POST" and path == "/v1/messages/batches":
             self.events.append("create")
             self.created.append(json.loads(request.content))
+            if self.on_create is not None:
+                self.on_create()
             if self.create_errors:
                 status = self.create_errors.pop(0)
                 return httpx2.Response(status, json={"type": "error", "error": {"type": "api_error", "message": "x"}})
@@ -76,12 +85,16 @@ class FakeBatches:
             batch_id = path.split("/")[-2]
             self.canceled.append(batch_id)
             return httpx2.Response(200, json=self.batch(batch_id))
-        if request.method == "GET" and path == f"/v1/messages/batches/{BATCH_ID}":
+        if request.method == "GET" and path.endswith("/results"):
+            batch_id = path.split("/")[-2]
+            rows = self.results_by_id.get(batch_id, self.results)
+            return httpx2.Response(200, content="\n".join(json.dumps(row) for row in rows).encode())
+        if request.method == "GET" and path.startswith("/v1/messages/batches/"):
+            batch_id = path.split("/")[-1]
             if self.on_retrieve is not None:
                 self.on_retrieve()
-            return httpx2.Response(200, json=self.batch())
-        if request.method == "GET" and path == f"/v1/messages/batches/{BATCH_ID}/results":
-            return httpx2.Response(200, content="\n".join(json.dumps(row) for row in self.results).encode())
+            listed = next((batch for batch in self.listed if batch["id"] == batch_id), None)
+            return httpx2.Response(200, json=listed or self.batch(batch_id))
         return httpx2.Response(404, json={"type": "error", "error": {"type": "not_found_error", "message": path}})
 
     def client(self) -> Anthropic:
@@ -162,10 +175,17 @@ def label_id(db: Connection, slug: str) -> UUID:
     return found
 
 
-def results_for(products: dict[str, UUID]) -> list[dict[str, Any]]:
+def request_ids(db: Connection, label_batch_id: UUID) -> dict[UUID, str]:
+    row = db.execute("select items from label_batches where id = %s", (label_batch_id,)).fetchone()
+    assert row is not None
+    return {UUID(item["product_id"]): f"{label_batch_id.hex}_{index}" for index, item in enumerate(row[0])}
+
+
+def results_for(db: Connection, label_batch_id: UUID, products: dict[str, UUID]) -> list[dict[str, Any]]:
+    ids = request_ids(db, label_batch_id)
     text = RESULTS_FIXTURE.read_text()
     for name, product_id in products.items():
-        text = text.replace(f"{{{name}}}", str(product_id))
+        text = text.replace(f"{{{name}}}", ids.get(product_id, f"unsent_{name}"))
     return [json.loads(line) for line in text.splitlines() if line]
 
 
@@ -223,9 +243,11 @@ def test_submit_sends_one_batch_and_queues_its_poll(db: Connection, source_id: U
 
     assert label_batch_id is not None
     [body] = api.created
+    ids = request_ids(db, label_batch_id)
     requests = {request["custom_id"]: request["params"] for request in body["requests"]}
-    assert set(requests) == {str(dress), str(shirt)}
-    params = requests[str(dress)]
+    assert set(requests) == {ids[dress], ids[shirt]}
+    assert all(custom_id.startswith(f"{label_batch_id.hex}_") for custom_id in requests)
+    params = requests[ids[dress]]
     assert params["model"] == "claude-haiku-5-5"
     assert params["thinking"] == {"type": "disabled"}
     assert params["system"][0]["cache_control"] == {"type": "ephemeral"}
@@ -239,7 +261,7 @@ def test_submit_sends_one_batch_and_queues_its_poll(db: Connection, source_id: U
     assert "Store tags: summer, linen" in text["text"]
     assert "Description: A product & its story." in text["text"]
     assert "Department: unknown" in text["text"]
-    assert "Department: known" in requests[str(shirt)]["messages"][0]["content"][1]["text"]
+    assert "Department: known" in requests[ids[shirt]]["messages"][0]["content"][1]["text"]
 
     row = db.execute(
         "select provider_batch_id, label_version, product_count, status, items from label_batches where id = %s",
@@ -369,7 +391,10 @@ def test_a_batch_whose_id_cannot_be_recorded_is_adopted_later(
     assert db.execute("select status, provider_batch_id from label_batches").fetchone() == ("pending", None)
 
     db.execute("update label_batches set created_at = now() - interval '20 minutes'")
-    api.listed = [listed_batch(api, BATCH_ID, 19, 1)]
+    row = db.execute("select id from label_batches").fetchone()
+    assert row is not None
+    api.listed = [listed_batch(api, BATCH_ID, 19, 1, "ended")]
+    api.results_by_id[BATCH_ID] = ours(row[0])
     labeling.submit_batch(db, api.client())
 
     assert len(api.created) == 1
@@ -403,7 +428,7 @@ def test_an_ended_batch_writes_labels(db: Connection, source_id: UUID, api: Fake
     assert label_batch_id is not None
     db.execute("delete from jobs")
     api.status = "ended"
-    api.results = results_for(products)
+    api.results = results_for(db, label_batch_id, products)
 
     report = labeling.collect_batch(db, api.client(), label_batch_id)
 
@@ -456,7 +481,7 @@ def test_collecting_twice_writes_once(db: Connection, source_id: UUID, api: Fake
     label_batch_id = labeling.submit_batch(db, api.client())
     assert label_batch_id is not None
     api.status = "ended"
-    api.results = results_for(products)[:1]
+    api.results = results_for(db, label_batch_id, products)[:1]
     labeling.collect_batch(db, api.client(), label_batch_id)
 
     assert labeling.collect_batch(db, api.client(), label_batch_id) is None
@@ -472,7 +497,7 @@ def test_relabeling_replaces_old_labels(db: Connection, source_id: UUID, api: Fa
     label_batch_id = labeling.submit_batch(db, api.client())
     assert label_batch_id is not None
     api.status = "ended"
-    api.results = results_for({"overshirt": overshirt})[:1]
+    api.results = results_for(db, label_batch_id, {"overshirt": overshirt})[:1]
 
     labeling.collect_batch(db, api.client(), label_batch_id)
 
@@ -488,7 +513,7 @@ def test_a_product_changed_while_in_flight_is_labeled_again(db: Connection, sour
     assert label_batch_id is not None
     db.execute("update products set content_hash = 'hash-new' where id = %s", (overshirt,))
     api.status = "ended"
-    api.results = results_for({"overshirt": overshirt})[:1]
+    api.results = results_for(db, label_batch_id, {"overshirt": overshirt})[:1]
 
     labeling.collect_batch(db, api.client(), label_batch_id)
 
@@ -541,9 +566,11 @@ def add_pending_batch(db: Connection, products: list[UUID], age: str) -> UUID:
     return label_batch_id
 
 
-def listed_batch(api: FakeBatches, batch_id: str, minutes_ago: int, processing: int) -> dict[str, Any]:
+def listed_batch(
+    api: FakeBatches, batch_id: str, minutes_ago: int, processing: int, status: str = "in_progress"
+) -> dict[str, Any]:
     created = db_now() - timedelta(minutes=minutes_ago)
-    return api.batch(batch_id, created.isoformat().replace("+00:00", "Z"), processing)
+    return api.batch(batch_id, created.isoformat().replace("+00:00", "Z"), processing, status)
 
 
 def db_now() -> datetime:
@@ -577,15 +604,22 @@ def test_a_create_rejected_outright_drops_the_pending_row(db: Connection, source
     assert db.execute("select count(*) from label_batches").fetchone() == (0,)
 
 
-def test_reconcile_adopts_the_batch_a_pending_row_created(db: Connection, source_id: UUID, api: FakeBatches) -> None:
+def ours(label_batch_id: UUID) -> list[dict[str, Any]]:
+    return [{"custom_id": f"{label_batch_id.hex}_0", "result": {"type": "expired"}}]
+
+
+def test_reconcile_adopts_an_ended_batch_carrying_the_rows_prefix(
+    db: Connection, source_id: UUID, api: FakeBatches
+) -> None:
     shirt = add_product(db, source_id, "shirt")
     dress = add_product(db, source_id, "dress")
     pending = add_pending_batch(db, [shirt, dress], "20 minutes")
     api.listed = [
-        listed_batch(api, "msgbatch_unrelated", 18, 7),
-        listed_batch(api, BATCH_ID, 19, 2),
-        listed_batch(api, "msgbatch_older", 60, 2),
+        listed_batch(api, "msgbatch_unrelated", 18, 7, "ended"),
+        listed_batch(api, BATCH_ID, 19, 2, "ended"),
+        listed_batch(api, "msgbatch_older", 60, 2, "ended"),
     ]
+    api.results_by_id[BATCH_ID] = ours(pending)
 
     assert labeling.submit_batch(db, api.client()) is None
 
@@ -600,15 +634,54 @@ def test_reconcile_adopts_the_batch_a_pending_row_created(db: Connection, source
     )
 
 
-def test_reconcile_cancels_duplicate_batches(db: Connection, source_id: UUID, api: FakeBatches) -> None:
+def test_reconcile_never_adopts_or_cancels_another_environments_batch(
+    db: Connection, source_id: UUID, api: FakeBatches
+) -> None:
     shirt = add_product(db, source_id, "shirt")
     pending = add_pending_batch(db, [shirt], "20 minutes")
-    api.listed = [listed_batch(api, "msgbatch_retry", 18, 1), listed_batch(api, BATCH_ID, 19, 1)]
+    other_row = uuid7()
+    api.listed = [listed_batch(api, "msgbatch_other_env", 19, 1, "ended")]
+    api.results_by_id["msgbatch_other_env"] = ours(other_row)
 
     labeling.submit_batch(db, api.client())
 
-    assert db.execute("select provider_batch_id from label_batches where id = %s", (pending,)).fetchone() == (BATCH_ID,)
-    assert api.canceled == ["msgbatch_retry"]
+    assert api.canceled == []
+    assert db.execute("select count(*) from label_batches where id = %s", (pending,)).fetchone() == (0,)
+    assert db.execute(
+        "select count(*) from label_batches where provider_batch_id = 'msgbatch_other_env'"
+    ).fetchone() == (0,)
+
+
+def test_reconcile_waits_while_a_matching_batch_cannot_be_verified(
+    db: Connection, source_id: UUID, api: FakeBatches
+) -> None:
+    shirt = add_product(db, source_id, "shirt")
+    pending = add_pending_batch(db, [shirt], "20 minutes")
+    api.listed = [listed_batch(api, "msgbatch_maybe", 19, 1, "in_progress")]
+
+    assert labeling.submit_batch(db, api.client()) is None
+
+    assert api.canceled == []
+    assert api.created == []
+    assert db.execute("select status, provider_batch_id from label_batches where id = %s", (pending,)).fetchone() == (
+        "pending",
+        None,
+    )
+
+
+def test_reconcile_skips_rows_another_job_is_settling(
+    db: Connection, lock_conn: Connection, source_id: UUID, api: FakeBatches
+) -> None:
+    shirt = add_product(db, source_id, "shirt")
+    pending = add_pending_batch(db, [shirt], "20 minutes")
+    db.execute("set lock_timeout = '1s'")
+    with lock_conn.transaction():
+        lock_conn.execute("select 1 from label_batches where id = %s for update", (pending,))
+
+        assert labeling.submit_batch(db, api.client()) is None
+
+    assert db.execute("select status from label_batches where id = %s", (pending,)).fetchone() == ("pending",)
+    assert api.created == []
 
 
 def test_reconcile_drops_a_pending_row_whose_batch_never_landed(
@@ -621,7 +694,8 @@ def test_reconcile_drops_a_pending_row_whose_batch_never_landed(
 
     assert db.execute("select count(*) from label_batches where id = %s", (pending,)).fetchone() == (0,)
     [body] = api.created
-    assert [request["custom_id"] for request in body["requests"]] == [str(shirt)]
+    assert len(body["requests"]) == 1
+    assert body["requests"][0]["custom_id"] != str(shirt)
 
 
 def test_reconcile_leaves_a_young_pending_row(db: Connection, source_id: UUID, api: FakeBatches) -> None:
@@ -679,7 +753,8 @@ def test_collecting_records_failures_and_clears_them_on_success(
     label_batch_id = labeling.submit_batch(db, api.client())
     assert label_batch_id is not None
     api.status = "ended"
-    api.results = [row for row in results_for(products) if row["custom_id"] in {str(p) for p in products.values()}]
+    sent = set(request_ids(db, label_batch_id).values())
+    api.results = [row for row in results_for(db, label_batch_id, products) if row["custom_id"] in sent]
 
     labeling.collect_batch(db, api.client(), label_batch_id)
 
@@ -694,7 +769,7 @@ def test_a_batch_collected_meanwhile_is_not_written_twice(
     label_batch_id = labeling.submit_batch(db, api.client())
     assert label_batch_id is not None
     api.status = "ended"
-    api.results = results_for(products)[:1]
+    api.results = results_for(db, label_batch_id, products)[:1]
 
     def other_job_collects() -> None:
         lock_conn.execute("update label_batches set status = 'ended' where id = %s", (label_batch_id,))
@@ -722,3 +797,47 @@ def test_labeling_waits_while_imports_are_pending(db: Connection, source_id: UUI
     deferred = db.execute("select run_after - now() from jobs where kind = 'label_products'").fetchone()
     assert deferred is not None
     assert deferred[0] > timedelta(minutes=5)
+
+
+def test_an_ambiguous_send_queues_labeling_after_the_grace_period(
+    db: Connection, source_id: UUID, api: FakeBatches
+) -> None:
+    add_product(db, source_id, "shirt")
+    api.create_errors = [503]
+
+    with pytest.raises(APIStatusError):
+        labeling.submit_batch(db, api.client())
+
+    queued = db.execute("select run_after - now() from jobs where kind = 'label_products'").fetchone()
+    assert queued is not None
+    assert labeling.PENDING_GRACE < queued[0] <= labeling.PENDING_GRACE + timedelta(minutes=2)
+
+
+@pytest.mark.parametrize("status", [408, 429])
+def test_rate_limits_and_request_timeouts_are_retried(
+    db: Connection, source_id: UUID, api: FakeBatches, status: int
+) -> None:
+    add_product(db, source_id, "shirt")
+    api.create_errors = [status]
+
+    with pytest.raises(APIStatusError) as raised:
+        labeling.submit_batch(db, api.client())
+
+    assert not isinstance(raised.value, PermanentJobError)
+    assert db.execute("select count(*) from label_batches").fetchone() == (0,)
+
+
+def test_a_batch_whose_row_was_settled_meanwhile_is_canceled(
+    db: Connection, lock_conn: Connection, source_id: UUID, api: FakeBatches
+) -> None:
+    add_product(db, source_id, "shirt")
+
+    def settled_by_another_job() -> None:
+        lock_conn.execute("delete from label_batches")
+
+    api.on_create = settled_by_another_job
+
+    assert labeling.submit_batch(db, api.client()) is None
+
+    assert api.canceled == [BATCH_ID]
+    assert db.execute("select count(*) from jobs where kind = 'poll_label_batch'").fetchone() == (0,)

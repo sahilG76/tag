@@ -16,6 +16,10 @@ CONTENT_TYPE = "image/webp"
 _MISSING_CODES = frozenset({"404", "NoSuchKey", "NotFound"})
 
 
+class StorageError(RuntimeError):
+    """The bucket reported a failure for some keys of a request."""
+
+
 class ImageStore(Protocol):
     """Where sized images are kept, by key."""
 
@@ -103,6 +107,8 @@ class S3Store:
                 read_timeout=30,
                 retries={"max_attempts": 3, "mode": "standard"},
                 s3={"addressing_style": "virtual"},
+                request_checksum_calculation="when_required",
+                response_checksum_validation="when_required",
             ),
         )
 
@@ -156,8 +162,16 @@ class S3Store:
 
         Args:
             keys: Object keys, at most 1,000.
+
+        Raises:
+            StorageError: The bucket reported an error for any key; S3 does this in a 200 response.
         """
-        if keys:
-            self._client.delete_objects(
-                Bucket=self._bucket, Delete={"Objects": [{"Key": key} for key in keys], "Quiet": True}
-            )
+        if not keys:
+            return
+        response = self._client.delete_objects(
+            Bucket=self._bucket, Delete={"Objects": [{"Key": key} for key in keys], "Quiet": True}
+        )
+        errors = response.get("Errors", [])
+        if errors:
+            failed = ", ".join(f"{error.get('Key')} ({error.get('Code')})" for error in errors)
+            raise StorageError(f"bucket failed to delete {failed}")

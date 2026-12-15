@@ -2,7 +2,7 @@ import pytest
 from botocore.stub import Stubber
 
 from tag_pipeline.config import MissingSettingError
-from tag_pipeline.storage import BucketSettings, S3Store
+from tag_pipeline.storage import BucketSettings, S3Store, StorageError
 
 ENV = {
     "IMAGES_BUCKET": "images-abc123",
@@ -67,3 +67,30 @@ def test_puts_webp_with_an_immutable_cache_lifetime(store: S3Store) -> None:
         )
 
         store.put("p/x/360.webp", b"webp")
+
+
+def test_a_delete_with_per_key_errors_raises(store: S3Store) -> None:
+    with Stubber(store._client) as stub:
+        stub.add_response(
+            "delete_objects",
+            {"Errors": [{"Key": "p/x/360.webp", "Code": "InternalError", "Message": "try again"}]},
+        )
+
+        with pytest.raises(StorageError, match=r"p/x/360\.webp"):
+            store.delete(["p/x/360.webp", "p/x/540.webp"])
+
+
+def test_a_clean_delete_returns(store: S3Store) -> None:
+    with Stubber(store._client) as stub:
+        stub.add_response("delete_objects", {"Deleted": [{"Key": "p/x/360.webp"}]})
+
+        store.delete(["p/x/360.webp"])
+
+
+def test_checksums_are_only_sent_and_checked_when_required(store: S3Store) -> None:
+    config = vars(store._client.meta.config)
+
+    assert (config["request_checksum_calculation"], config["response_checksum_validation"]) == (
+        "when_required",
+        "when_required",
+    )

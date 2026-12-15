@@ -56,9 +56,13 @@ def key_of(body: bytes) -> str:
     return f"p/{hashlib.sha256(body).hexdigest()}"
 
 
+class Redirect(str):
+    pass
+
+
 class Shop:
     def __init__(self) -> None:
-        self.files: dict[str, bytes | int] = {}
+        self.files: dict[str, bytes | int | Redirect | Exception] = {}
         self.requests: list[str] = []
 
     def transport(self) -> httpx.MockTransport:
@@ -66,11 +70,29 @@ class Shop:
             url = str(request.url)
             self.requests.append(url)
             found = self.files.get(url, 404)
+            if isinstance(found, Exception):
+                raise found
+            if isinstance(found, Redirect):
+                return httpx.Response(302, headers={"Location": found})
             if isinstance(found, int):
                 return httpx.Response(found)
             return httpx.Response(200, content=found, headers={"Content-Type": "image/jpeg"})
 
         return httpx.MockTransport(handle)
+
+
+ADDRESSES = {
+    "private.example.com": ["10.0.0.5"],
+    "loopback.example.com": ["127.0.0.1"],
+    "metadata.example.com": ["169.254.169.254"],
+    "mixed.example.com": ["93.184.216.34", "fd12::1"],
+    "mapped.example.com": ["::ffff:10.0.0.5"],
+}
+
+
+@pytest.fixture(autouse=True)
+def dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(images, "_resolve", lambda host, port: ADDRESSES.get(host, ["93.184.216.34"]))
 
 
 @pytest.fixture
@@ -412,3 +434,102 @@ def test_key_pattern_accepts_only_sized_image_keys() -> None:
     assert images.KEY_PATTERN.fullmatch(f"p/{digest}/1440.webp")
     for bad in [f"p/{digest}/1441.webp", f"p/{digest}", f"p/{'A' * 64}/360.webp", f"p/../{digest}/360.webp", ""]:
         assert not images.KEY_PATTERN.fullmatch(bad)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx.DecodingError("bad gzip"),
+        httpx.TooManyRedirects("loop"),
+        httpx.UnsupportedProtocol("nope"),
+        httpx.RemoteProtocolError("garbled"),
+    ],
+)
+def test_a_download_error_retrying_wont_fix_skips_the_product_and_the_batch_continues(
+    db: Connection, source_id: UUID, shop: Shop, copy: Copy, error: Exception
+) -> None:
+    shop.files = {"https://cdn.example.com/0.jpg": error, "https://cdn.example.com/1.jpg": photo(400, 500)}
+    write_feed(db, source_id, [product(str(n), [f"https://cdn.example.com/{n}.jpg"]) for n in range(2)])
+
+    report = copy()
+
+    assert (report.failed, report.copied) == (1, 1)
+    assert stored(db, "0")["images_source"] is not None
+
+
+def test_an_invalid_url_skips_the_product(db: Connection, source_id: UUID, shop: Shop, copy: Copy) -> None:
+    shop.files = {"https://cdn.example.com/1.jpg": photo(400, 500)}
+    write_feed(
+        db,
+        source_id,
+        [product("0", ["https://[::1/0.jpg"]), product("1", ["https://cdn.example.com/1.jpg"])],
+    )
+
+    report = copy()
+
+    assert (report.failed, report.copied) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "http://pipeline-worker.railway.internal:8080/health",
+        "https://pipeline-worker.railway.internal/health",
+        "https://postgres.railway.internal./",
+        "http://cdn.example.com/a.jpg",
+        "https://private.example.com/a.jpg",
+        "https://loopback.example.com/a.jpg",
+        "https://metadata.example.com/latest/meta-data/",
+        "https://mixed.example.com/a.jpg",
+        "https://mapped.example.com/a.jpg",
+        "https://10.0.0.5/a.jpg",
+        "https://[::1]/a.jpg",
+        "https://localhost/a.jpg",
+    ],
+)
+def test_redirects_to_internal_or_insecure_urls_are_never_requested(
+    db: Connection, source_id: UUID, shop: Shop, copy: Copy, target: str
+) -> None:
+    shop.files = {"https://cdn.example.com/a.jpg": Redirect(target), target: photo(400, 500)}
+    write_feed(db, source_id, [product("1", ["https://cdn.example.com/a.jpg"])])
+
+    report = copy()
+
+    assert report.failed == 1
+    assert shop.requests == ["https://cdn.example.com/a.jpg"]
+
+
+def test_a_main_url_on_a_private_address_is_never_requested(
+    db: Connection, source_id: UUID, shop: Shop, copy: Copy
+) -> None:
+    write_feed(db, source_id, [product("1", ["https://private.example.com/a.jpg"])])
+
+    report = copy()
+
+    assert (report.failed, shop.requests) == (1, [])
+
+
+def test_follows_a_few_public_https_redirects(db: Connection, source_id: UUID, shop: Shop, copy: Copy) -> None:
+    body = photo(400, 500)
+    shop.files = {
+        "https://cdn.example.com/a.jpg": Redirect("https://cdn2.example.com/a.jpg"),
+        "https://cdn2.example.com/a.jpg": Redirect("/final.jpg"),
+        "https://cdn2.example.com/final.jpg": body,
+    }
+    write_feed(db, source_id, [product("1", ["https://cdn.example.com/a.jpg"])])
+
+    copy()
+
+    assert stored(db, "1")["image_key"] == key_of(body)
+
+
+def test_too_many_redirects_fail_the_product(db: Connection, source_id: UUID, shop: Shop, copy: Copy) -> None:
+    shop.files = {
+        f"https://cdn.example.com/{n}.jpg": Redirect(f"https://cdn.example.com/{n + 1}.jpg") for n in range(10)
+    }
+    write_feed(db, source_id, [product("1", ["https://cdn.example.com/0.jpg"])])
+
+    report = copy()
+
+    assert report.failed == 1
+    assert len(shop.requests) == images.MAX_REDIRECTS + 1

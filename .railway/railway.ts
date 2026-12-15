@@ -54,7 +54,7 @@ export default defineRailway(() => {
       MIN_APP_VERSION: preserve(),
       CATALOG_SOURCE_URL: preserve(),
       PRODUCTION_ENVIRONMENT_ID: productionEnvironmentId,
-      BETTER_AUTH_SECRET: preserve(),
+      BETTER_AUTH_SECRET: { value: "${{secret(48)}}", preserveExisting: true },
       BETTER_AUTH_URL: preserve(),
       WEB_ORIGINS: preserve(),
       APPLE_BUNDLE_ID: preserve(),

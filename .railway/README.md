@@ -29,7 +29,7 @@ railway config apply
 
 `plan` is read-only. Review it in the PR, then run `apply` after merge. Applies that delete anything need `--confirm-destructive`.
 
-Variables are managed by this file. Values come from Railway references (such as `db.env.DATABASE_URL`) or `preserve()`; secret values are never written here. Set secrets in Railway → service → Variables, and declare them as `preserve()` so `apply` keeps them.
+Variables are managed by this file. Values come from Railway references (such as `db.env.DATABASE_URL`), `preserve()`, or a Railway generator such as `api.BETTER_AUTH_SECRET`'s `${{secret(48)}}` with `preserveExisting` (generated on the first apply, then kept); secret values are never written here. Set secrets in Railway → service → Variables, and declare them as `preserve()` so `apply` keeps them.
 
 ## Set outside this file
 

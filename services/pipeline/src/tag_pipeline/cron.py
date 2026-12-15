@@ -9,6 +9,7 @@ from uuid import UUID
 import psycopg
 from psycopg import Connection
 
+from tag_pipeline.admin import sources
 from tag_pipeline.config import Settings
 from tag_pipeline.jobs import enqueue_unless_pending
 
@@ -68,10 +69,35 @@ def enqueue_due(conn: Connection, today: date, schedules: Iterable[Schedule] = S
     return enqueued
 
 
+def enqueue_imports(conn: Connection) -> list[UUID]:
+    """Enqueue an import of every active Shopify source that has none queued or running.
+
+    Args:
+        conn: Database connection in autocommit mode.
+
+    Returns:
+        Ids of the jobs enqueued.
+    """
+    enqueued: list[UUID] = []
+    rows = conn.execute("select id, name from sources where status = 'active' and kind = 'shopify' order by id")
+    for source_id, name in rows.fetchall():
+        try:
+            job_id = sources.import_now(conn, source_id)
+        except sources.SourceNotFoundError, sources.SourcePausedError:
+            log.info("source %s (%s) was removed or paused; import skipped", source_id, name)
+            continue
+        if job_id is None:
+            log.info("import of %s (%s) already pending; skipped", source_id, name)
+            continue
+        log.info("enqueued import of %s (%s): job %s", source_id, name, job_id)
+        enqueued.append(job_id)
+    return enqueued
+
+
 def main() -> None:
     """Entry point for `pipeline-cron`: enqueue today's jobs and exit."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = Settings.from_env()
     with psycopg.connect(settings.database_url, autocommit=True) as conn:
-        enqueued = enqueue_due(conn, datetime.now(UTC).date())
+        enqueued = enqueue_due(conn, datetime.now(UTC).date()) + enqueue_imports(conn)
     log.info("cron enqueued %d job(s)", len(enqueued))

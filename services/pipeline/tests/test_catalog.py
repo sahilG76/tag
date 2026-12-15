@@ -1,0 +1,224 @@
+from collections.abc import Iterator
+from typing import Any
+from uuid import UUID
+
+import pytest
+from psycopg import Connection
+from psycopg.rows import dict_row
+
+from tag_pipeline.catalog import EmptyFeedError, FeedImage, FeedProduct, SourceGoneError, write_feed
+
+
+@pytest.fixture
+def db(conn: Connection) -> Iterator[Connection]:
+    conn.execute("truncate sources cascade")
+    yield conn
+
+
+@pytest.fixture
+def source_id(db: Connection) -> UUID:
+    row = db.execute(
+        "insert into sources (kind, name, domain) values ('shopify', 'Example Goods', 'shop.example.com') returning id"
+    ).fetchone()
+    assert row is not None
+    source: UUID = row[0]
+    return source
+
+
+def product(external_id: str = "1", **changes: Any) -> FeedProduct:
+    fields: dict[str, Any] = {
+        "external_id": external_id,
+        "handle": f"product-{external_id}",
+        "title": f"Product {external_id}",
+        "brand": "Example Goods",
+        "url": f"https://shop.example.com/products/product-{external_id}",
+        "price_cents": 5000,
+        "currency": "USD",
+        "department": [],
+        "available": True,
+        "images": [FeedImage(url=f"https://cdn.example.com/{external_id}.jpg", width=800, height=1000)],
+        "description": "<p>Nice.</p>",
+        "product_type": "Shirts",
+    }
+    return FeedProduct(**{**fields, **changes})
+
+
+def rows(db: Connection) -> dict[str, dict[str, Any]]:
+    with db.cursor(row_factory=dict_row) as cur:
+        found = cur.execute("select * from products order by external_id").fetchall()
+    return {row["external_id"]: row for row in found}
+
+
+def without_last_seen(products: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {key: {k: v for k, v in row.items() if k != "last_seen_at"} for key, row in products.items()}
+
+
+def test_inserts_new_products(db: Connection, source_id: UUID) -> None:
+    report = write_feed(db, source_id, [product("1"), product("2", department=["women"])])
+
+    assert report is not None
+    assert (report.seen, report.inserted, report.changed, report.invalid, report.unavailable) == (2, 2, 0, 0, 0)
+    stored = rows(db)
+    assert stored["1"]["store_name"] == "Example Goods"
+    assert stored["1"]["listed"] is True
+    assert stored["1"]["availability"] == "available"
+    assert stored["1"]["source_images"] == [{"url": "https://cdn.example.com/1.jpg", "width": 800, "height": 1000}]
+    assert stored["1"]["content_hash"] == product("1").content_hash()
+    assert stored["2"]["department"] == ["women"]
+    last_import = db.execute("select last_import_at from sources").fetchone()
+    assert last_import == (report.started_at,)
+
+
+def test_a_rerun_changes_nothing(db: Connection, source_id: UUID) -> None:
+    feed = [product("1"), product("2")]
+    write_feed(db, source_id, feed)
+    before = rows(db)
+
+    report = write_feed(db, source_id, feed)
+
+    assert report is not None
+    assert (report.inserted, report.changed, report.invalid, report.unavailable) == (0, 0, 0, 0)
+    after = rows(db)
+    assert without_last_seen(after) == without_last_seen(before)
+    assert all(after[key]["last_seen_at"] > before[key]["last_seen_at"] for key in after)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"title": "Renamed"},
+        {"description": "<p>New copy.</p>"},
+        {"product_type": "Jackets"},
+        {"images": [FeedImage(url="https://cdn.example.com/1.jpg?v=2", width=800, height=1000)]},
+    ],
+)
+def test_a_content_change_counts_as_changed(db: Connection, source_id: UUID, change: dict[str, Any]) -> None:
+    write_feed(db, source_id, [product("1")])
+
+    report = write_feed(db, source_id, [product("1", **change)])
+
+    assert report is not None
+    assert (report.inserted, report.changed) == (0, 1)
+    assert rows(db)["1"]["content_hash"] == product("1", **change).content_hash()
+
+
+def test_price_and_availability_update_without_counting_as_changed(db: Connection, source_id: UUID) -> None:
+    write_feed(db, source_id, [product("1")])
+
+    report = write_feed(db, source_id, [product("1", price_cents=3900, available=False)])
+
+    assert report is not None
+    assert report.changed == 0
+    stored = rows(db)["1"]
+    assert (stored["price_cents"], stored["availability"]) == (3900, "unavailable")
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"images": []},
+        {"images": [FeedImage(url="http://cdn.example.com/1.jpg")]},
+        {"title": ""},
+        {"price_cents": None},
+        {"price_cents": 0},
+        {"url": "shop.example.com/products/1"},
+    ],
+)
+def test_invalid_products_are_stored_unlisted_and_counted(
+    db: Connection, source_id: UUID, broken: dict[str, Any]
+) -> None:
+    report = write_feed(db, source_id, [product("1"), product("2", **broken)])
+
+    assert report is not None
+    assert report.invalid == 1
+    assert rows(db)["2"]["listed"] is False
+    assert rows(db)["1"]["listed"] is True
+
+
+def test_a_fixed_product_is_listed_again(db: Connection, source_id: UUID) -> None:
+    write_feed(db, source_id, [product("1", price_cents=None)])
+
+    write_feed(db, source_id, [product("1")])
+
+    assert rows(db)["1"]["listed"] is True
+
+
+def test_a_product_missing_for_two_runs_becomes_unavailable(db: Connection, source_id: UUID) -> None:
+    write_feed(db, source_id, [product("1"), product("2")])
+
+    first_miss = write_feed(db, source_id, [product("1")])
+    assert first_miss is not None
+    assert first_miss.unavailable == 0
+    assert rows(db)["2"]["availability"] == "available"
+
+    second_miss = write_feed(db, source_id, [product("1")])
+    assert second_miss is not None
+    assert second_miss.unavailable == 1
+    assert rows(db)["2"]["availability"] == "unavailable"
+    assert rows(db)["1"]["availability"] == "available"
+
+
+def test_a_product_back_in_the_feed_is_available_again(db: Connection, source_id: UUID) -> None:
+    write_feed(db, source_id, [product("1"), product("2")])
+    write_feed(db, source_id, [product("1")])
+    write_feed(db, source_id, [product("1")])
+
+    write_feed(db, source_id, [product("1"), product("2")])
+
+    assert rows(db)["2"]["availability"] == "available"
+
+
+def test_missing_products_of_other_sources_are_untouched(db: Connection, source_id: UUID) -> None:
+    other = db.execute(
+        "insert into sources (kind, name, domain) values ('shopify', 'Other', 'other.example.com') returning id"
+    ).fetchone()
+    assert other is not None
+    write_feed(db, other[0], [product("9")])
+
+    for _ in range(3):
+        write_feed(db, source_id, [product("1")])
+
+    assert rows(db)["9"]["availability"] == "available"
+
+
+def test_a_department_the_feed_omits_keeps_its_stored_value(db: Connection, source_id: UUID) -> None:
+    write_feed(db, source_id, [product("1")])
+    db.execute("update products set department = '{women}'")
+
+    write_feed(db, source_id, [product("1")])
+    assert rows(db)["1"]["department"] == ["women"]
+
+    write_feed(db, source_id, [product("1", department=["men"])])
+    assert rows(db)["1"]["department"] == ["men"]
+
+
+def test_a_repeated_external_id_keeps_the_first(db: Connection, source_id: UUID) -> None:
+    report = write_feed(db, source_id, [product("1"), product("1", title="Duplicate")])
+
+    assert report is not None
+    assert report.seen == 1
+    assert rows(db)["1"]["title"] == "Product 1"
+
+
+def test_a_paused_source_is_not_written(db: Connection, source_id: UUID) -> None:
+    db.execute("update sources set status = 'paused'")
+
+    assert write_feed(db, source_id, [product("1")]) is None
+    assert rows(db) == {}
+    assert db.execute("select last_import_at from sources").fetchone() == (None,)
+
+
+def test_an_empty_feed_is_refused(db: Connection, source_id: UUID) -> None:
+    write_feed(db, source_id, [product("1")])
+
+    with pytest.raises(EmptyFeedError):
+        write_feed(db, source_id, [])
+    with pytest.raises(EmptyFeedError):
+        write_feed(db, source_id, [])
+
+    assert rows(db)["1"]["availability"] == "available"
+
+
+def test_a_deleted_source_raises(db: Connection) -> None:
+    with pytest.raises(SourceGoneError):
+        write_feed(db, UUID(int=1), [product("1")])

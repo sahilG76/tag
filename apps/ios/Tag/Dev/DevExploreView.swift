@@ -1,7 +1,6 @@
 #if DEBUG
 import APIClient
 import DesignTokens
-import NukeUI
 import SwiftUI
 
 /// The developer-only Explore screen: seed products from the current API environment, without signing in.
@@ -9,11 +8,7 @@ struct DevExploreView: View {
     @Environment(APIStore.self) private var api
     @State private var model = DevExploreModel()
     @State private var showsEnvironment = false
-
-    private let columns = [
-        GridItem(.flexible(), spacing: Theme.Spacing.space3, alignment: .top),
-        GridItem(.flexible(), spacing: Theme.Spacing.space3, alignment: .top),
-    ]
+    @AppStorage("layout.explore") private var layout: GridLayout = .default
 
     var body: some View {
         content
@@ -22,6 +17,7 @@ struct DevExploreView: View {
                     Button("API environment", systemImage: "server.rack") { showsEnvironment = true }
                 }
             }
+            .navigationDestination(for: ProductCard.self) { TagDetailView(product: $0) }
             .sheet(isPresented: $showsEnvironment) {
                 DevEnvironmentView()
             }
@@ -44,13 +40,25 @@ struct DevExploreView: View {
             }
         case .loaded(let products):
             ScrollView {
-                LazyVGrid(columns: columns, spacing: Theme.Spacing.space4) {
-                    ForEach(products) { DevProductCardView(product: $0) }
+                HStack {
+                    Spacer()
+                    LayoutPicker(selection: $layout)
                 }
-                .padding(.horizontal, Theme.Spacing.space4)
+                .padding(.bottom, Theme.Spacing.space3)
+                MasonryGrid(items: products, layout: layout, aspectRatio: Self.aspectRatio) { product in
+                    NavigationLink(value: product) {
+                        ProductCardView(product: product, layout: layout)
+                    }
+                    .buttonStyle(.plain)
+                }
                 .padding(.bottom, Theme.Spacing.space8)
             }
+            .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
         }
+    }
+
+    private static func aspectRatio(_ product: ProductCard) -> CGFloat {
+        product.image?.aspectRatio ?? ProductPhoto.fallbackAspectRatio
     }
 
     private func load() async {
@@ -58,57 +66,6 @@ struct DevExploreView: View {
         await model.load(from: api.environment) {
             try await client.listDevProducts().ok.body.json.products.map(ProductCard.init)
         }
-    }
-}
-
-private struct DevProductCardView: View {
-    let product: ProductCard
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.space2) {
-            photo
-                .overlay(alignment: .topLeading) {
-                    if let price = product.price {
-                        Text(price)
-                            .font(Theme.Typography.overline.font)
-                            .foregroundStyle(Theme.colors.text)
-                            .padding(.horizontal, 9)
-                            .frame(height: 24)
-                            .background(Theme.colors.photoChip, in: .capsule)
-                            .padding(10)
-                    }
-                }
-                .clipShape(.rect(cornerRadius: Theme.Radius.lg))
-            VStack(alignment: .leading, spacing: 0) {
-                Text(product.store)
-                    .font(Theme.Typography.caption.font)
-                    .foregroundStyle(Theme.colors.muted)
-                Text(product.title)
-                    .font(Theme.Typography.label.font)
-                    .foregroundStyle(Theme.colors.text)
-                if !product.available {
-                    Text("No longer available")
-                        .font(Theme.Typography.caption.font)
-                        .foregroundStyle(Theme.colors.redText)
-                }
-            }
-            .lineLimit(1)
-            .padding(.horizontal, Theme.Spacing.space1)
-        }
-    }
-
-    private var photo: some View {
-        Theme.colors.surfaceRaised
-            .aspectRatio(product.image?.aspectRatio ?? 4.0 / 5.0, contentMode: .fit)
-            .overlay {
-                if let url = product.image?.url() {
-                    LazyImage(url: url) { state in
-                        if let image = state.image {
-                            image.resizable().scaledToFill()
-                        }
-                    }
-                }
-            }
     }
 }
 

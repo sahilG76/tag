@@ -1,0 +1,54 @@
+import SwiftUI
+
+/// Splits items into masonry columns, each item going to the column that is shortest so far.
+enum MasonryColumns {
+    /// Assigns items to columns in order, by their predicted heights.
+    ///
+    /// - Parameters:
+    ///   - heights: Each item's height, including the gap below it, in the order the items are shown.
+    ///   - columns: How many columns to fill. At least 1.
+    /// - Returns: For each column, the indices of its items, top to bottom.
+    static func distribute(heights: [CGFloat], columns: Int) -> [[Int]] {
+        let count = max(columns, 1)
+        var result = Array(repeating: [Int](), count: count)
+        var filled = Array(repeating: CGFloat.zero, count: count)
+        for (index, height) in heights.enumerated() {
+            let shortest = filled.indices.min { filled[$0] < filled[$1] } ?? 0
+            result[shortest].append(index)
+            filled[shortest] += height
+        }
+        return result
+    }
+}
+
+/// A masonry grid: items flow into the shortest of 3, 2 or 1 columns, each a lazy stack so long lists stay smooth.
+///
+/// Columns are balanced from each item's photo aspect ratio before anything loads, so cards never jump between columns.
+struct MasonryGrid<Item: Identifiable, Card: View>: View {
+    let items: [Item]
+    let layout: GridLayout
+    let aspectRatio: (Item) -> CGFloat
+    @ViewBuilder let card: (Item) -> Card
+
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        HStack(alignment: .top, spacing: layout.columnSpacing) {
+            ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
+                LazyVStack(spacing: layout.rowSpacing) {
+                    ForEach(column) { card($0) }
+                }
+                .frame(maxWidth: .infinity, alignment: .top)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+    }
+
+    private var columns: [[Item]] {
+        let count = layout.columns
+        let columnWidth = max((width - layout.columnSpacing * CGFloat(count - 1)) / CGFloat(count), 1)
+        let fixedHeight = layout.estimatedDetailsHeight + layout.rowSpacing
+        let heights = items.map { columnWidth / max(aspectRatio($0), 0.01) + fixedHeight }
+        return MasonryColumns.distribute(heights: heights, columns: count).map { $0.map { items[$0] } }
+    }
+}

@@ -41,53 +41,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/products/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a product for Tag detail
+         * @description Unlisted products stay readable, so existing Tags keep working. Served only outside production, without a session, until sign-in exists.
+         */
+        get: operations["getProduct"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         BadRequest: components["schemas"]["InvalidAppVersion"] | components["schemas"]["InvalidRequest"];
-        DevProductCard: {
-            /** @description False once the store stops listing it. */
-            available: boolean;
-            brand: string | null;
-            /**
-             * @description ISO 4217 code.
-             * @example USD
-             */
-            currency: string;
-            /** Format: uuid */
-            id: string;
-            image: components["schemas"]["DevProductImage"];
-            /**
-             * @description Price in the currency's minor unit.
-             * @example 18800
-             */
-            priceCents: number | null;
-            /** @description The store's display name. */
-            store: string;
-            /** @description Whether the viewer has tagged it. Always false: this route has no viewer. */
-            tagged: boolean;
-            title: string;
-        };
-        /** @description The main photo, or null before images are copied. */
-        DevProductImage: {
-            /** @description Placeholder shown while the image loads. */
-            blurhash: string | null;
-            /**
-             * @description Height in pixels.
-             * @example 1350
-             */
-            height: number;
-            /** @description The image's key on the CDN. */
-            key: string;
-            /**
-             * @description Width in pixels.
-             * @example 1080
-             */
-            width: number;
-        } | null;
         DevProducts: {
-            products: components["schemas"]["DevProductCard"][];
+            products: components["schemas"]["ProductCard"][];
         };
         Health: {
             /**
@@ -124,6 +104,91 @@ export interface components {
                 path: string;
             }[];
         };
+        NotFound: {
+            /** @enum {string} */
+            error: "not_found";
+        };
+        ProductCard: {
+            /** @description False once the store stops listing it. */
+            available: boolean;
+            brand: string | null;
+            /**
+             * @description ISO 4217 code.
+             * @example USD
+             */
+            currency: string;
+            /** Format: uuid */
+            id: string;
+            image: components["schemas"]["ProductImage"];
+            /**
+             * @description Price in the currency's minor unit.
+             * @example 18800
+             */
+            priceCents: number | null;
+            /** @description The store's display name. */
+            store: string;
+            /** @description Whether the viewer has tagged it. Always false until Tags exist. */
+            tagged: boolean;
+            title: string;
+        };
+        ProductDetail: components["schemas"]["ProductCard"] & {
+            /**
+             * @description Departments the product is sold in.
+             * @example [
+             *       "men",
+             *       "women"
+             *     ]
+             */
+            department: string[];
+            /** @description Photos after the main one, in the store's order. */
+            extraImages: components["schemas"]["ProductExtraImage"][];
+            /** @description A short note on fit, at most 60 characters. */
+            fitNote: string | null;
+            /**
+             * @description Path of the View at [store] link, relative to the API origin.
+             * @example /v1/out/01900000-0000-7000-8000-00000000e001
+             */
+            outPath: string;
+            styleLabel: components["schemas"]["StyleLabel"];
+        };
+        ProductExtraImage: {
+            /**
+             * @description Height in pixels.
+             * @example 1350
+             */
+            height: number;
+            /** @description The image's key on the CDN. */
+            key: string;
+            /**
+             * @description Width in pixels.
+             * @example 1080
+             */
+            width: number;
+        };
+        /** @description The main photo, or null before images are copied. */
+        ProductImage: {
+            /** @description Placeholder shown while the image loads. */
+            blurhash: string | null;
+            /**
+             * @description Height in pixels.
+             * @example 1350
+             */
+            height: number;
+            /** @description The image's key on the CDN. */
+            key: string;
+            /**
+             * @description Width in pixels.
+             * @example 1080
+             */
+            width: number;
+        } | null;
+        /** @description The product's highest-weight visible style label. Null unless the viewer has tagged it. */
+        StyleLabel: {
+            /** Format: uuid */
+            id: string;
+            /** @example Minimal */
+            name: string;
+        } | null;
         UpgradeRequired: {
             /** @enum {string} */
             error: "upgrade_required";
@@ -223,6 +288,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    getProduct: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The product. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductDetail"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No product has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
                 };
             };
         };

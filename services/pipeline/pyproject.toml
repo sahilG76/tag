@@ -5,7 +5,10 @@ description = "Tag's catalog pipeline: jobs worker, cron, imports and labeling."
 requires-python = ">=3.14"
 dependencies = [
     "anthropic>=2.21",
+    "blurhash>=1.1.5",
+    "boto3>=1.45.0",
     "httpx>=0.28",
+    "pillow>=13.0.0",
     "psycopg[binary]>=3.2",
     "pydantic>=2.12",
     "pyyaml>=6.0",
@@ -16,9 +19,11 @@ dependencies = [
 tag-pipeline-worker = "tag_pipeline.worker:main"
 tag-pipeline-cron = "tag_pipeline.cron:main"
 tag-pipeline-admin = "tag_pipeline.admin.main:main"
+tag-pipeline-img = "tag_pipeline.img_proxy:main"
 
 [dependency-groups]
 dev = [
+    "boto3-stubs[s3]>=1.44.23",
     "mypy>=1.18",
     "pytest>=8.4",
     "ruff>=0.14",

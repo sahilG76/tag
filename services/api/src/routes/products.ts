@@ -1,0 +1,131 @@
+import { z } from "@hono/zod-openapi";
+import type { Db } from "../db.js";
+import { createRouter, defineRoute } from "./define-route.js";
+import { ProductCardSchema, productCardColumns, toProductCard } from "./product-card.js";
+
+const ProductExtraImageSchema = z
+  .object({
+    key: z.string().openapi({ description: "The image's key on the CDN." }),
+    width: z.number().int().openapi({ description: "Width in pixels.", example: 1080 }),
+    height: z.number().int().openapi({ description: "Height in pixels.", example: 1350 }),
+  })
+  .openapi("ProductExtraImage");
+
+const StyleLabelSchema = z
+  .object({
+    id: z.uuid(),
+    name: z.string().openapi({ example: "Minimal" }),
+  })
+  .openapi("StyleLabel");
+
+const ProductDetailSchema = ProductCardSchema.extend({
+  extraImages: z
+    .array(ProductExtraImageSchema)
+    .openapi({ description: "Photos after the main one, in the store's order." }),
+  department: z
+    .array(z.string())
+    .openapi({ description: "Departments the product is sold in.", example: ["men", "women"] }),
+  fitNote: z
+    .string()
+    .nullable()
+    .openapi({ description: "A short note on fit, at most 60 characters." }),
+  outPath: z.string().openapi({
+    description: "Path of the View at [store] link, relative to the API origin.",
+    example: "/v1/out/01900000-0000-7000-8000-00000000e001",
+  }),
+  styleLabel: StyleLabelSchema.nullable().openapi({
+    description:
+      "The product's highest-weight visible style label. Null unless the viewer has tagged it.",
+  }),
+}).openapi("ProductDetail");
+
+const NotFoundSchema = z.object({ error: z.literal("not_found") }).openapi("NotFound");
+
+const getProductRoute = defineRoute({
+  method: "get",
+  path: "/products/{id}",
+  operationId: "getProduct",
+  tags: ["products"],
+  summary: "Get a product for Tag detail",
+  description:
+    "Unlisted products stay readable, so existing Tags keep working. Served only outside production, without a session, until sign-in exists.",
+  request: {
+    params: z.object({
+      id: z.uuid().openapi({ param: { name: "id", in: "path" } }),
+    }),
+  },
+  responses: {
+    200: {
+      description: "The product.",
+      content: { "application/json": { schema: ProductDetailSchema } },
+    },
+    404: {
+      description: "No product has this id.",
+      content: { "application/json": { schema: NotFoundSchema } },
+    },
+  },
+});
+
+/**
+ * Finds a product's highest-weight label that is a visible style.
+ *
+ * @param db - The database to read labels from.
+ * @param productId - The product's id.
+ * @returns The label, or `null` when the product has no visible style label.
+ */
+export async function topVisibleStyleLabel(db: Db, productId: string) {
+  const label = await db
+    .selectFrom("product_labels")
+    .innerJoin("labels", "labels.id", "product_labels.label_id")
+    .select(["labels.id", "labels.name"])
+    .where("product_labels.product_id", "=", productId)
+    .where("labels.kind", "=", "style")
+    .where("labels.status", "=", "visible")
+    .orderBy("product_labels.weight", "desc")
+    .orderBy("labels.name")
+    .limit(1)
+    .executeTakeFirst();
+  return label ?? null;
+}
+
+/**
+ * Routes for `GET /v1/products/{id}`. Mount only outside production until sessions exist; see {@link devRoutesEnabled}.
+ *
+ * @param db - The database to read products from.
+ * @returns A router to mount under `/v1`.
+ */
+export function productRoutes(db: Db) {
+  return createRouter().openapi(getProductRoute, async (c) => {
+    const { id } = c.req.valid("param");
+    const row = await db
+      .selectFrom("products")
+      .select([...productCardColumns, "department", "fit_note"])
+      .where("id", "=", id)
+      .executeTakeFirst();
+    if (!row) return c.json({ error: "not_found" as const }, 404);
+
+    const extraImages = await db
+      .selectFrom("product_images")
+      .select(["key", "w", "h"])
+      .where("product_id", "=", id)
+      .orderBy("position")
+      .execute();
+
+    const card = toProductCard(row);
+    return c.json(
+      {
+        ...card,
+        extraImages: extraImages.map((image) => ({
+          key: image.key,
+          width: image.w,
+          height: image.h,
+        })),
+        department: row.department,
+        fitNote: row.fit_note,
+        outPath: `/v1/out/${row.id}`,
+        styleLabel: card.tagged ? await topVisibleStyleLabel(db, row.id) : null,
+      },
+      200,
+    );
+  });
+}

@@ -39,7 +39,7 @@ extension ProductCard {
     /// Builds a card from the API's developer-only product.
     ///
     /// - Parameter product: One product from `GET /v1/dev/products`.
-    init(_ product: Components.Schemas.DevProductCard) {
+    init(_ product: Components.Schemas.ProductCard) {
         self.init(
             id: product.id,
             title: product.title,

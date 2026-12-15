@@ -7,10 +7,11 @@ Everything Tag runs on Railway is declared in [`railway.ts`](railway.ts) (Railwa
 | `api` | Hono API, health check `GET /v1/health`. Pre-deploy runs migrations, and the seed outside production (`PRODUCTION_ENVIRONMENT_ID`) | `services/api`, `db` |
 | `web` | Placeholder until SAH-64 | `placeholder.Dockerfile` |
 | `pipeline-worker` | Jobs worker, health check `GET /health` on the private network | `services/pipeline/Dockerfile` |
+| `img` | Read-only image proxy in front of the `images` bucket (buckets can't be public), health check `GET /health`. Cloudflare's free CDN fronts it on `img.<domain>`. Uses the bucket's read-only credentials | `services/pipeline/Dockerfile` |
 | `pipeline-cron` | Cron at 07:00 UTC that enqueues scheduled jobs | `services/pipeline/Dockerfile` |
 | `admin` | Admin app (Streamlit), health check `GET /_stcore/health`. Google sign-in and allowlist from `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_ALLOWED_EMAILS` | `services/pipeline/Dockerfile` |
 | `postgres` | Postgres, private networking only | — |
-| `images` | Object Storage bucket | — |
+| `images` | Object Storage bucket for product photos. `pipeline-worker` writes it with the bucket's credentials | — |
 
 Every service deploys from `main` to `production`. Each PR gets its own environment, cloned from `production`. Watch patterns decide which services a change redeploys.
 
@@ -32,6 +33,6 @@ Variables are managed by this file. Values come from Railway references (such as
 
 ## Set outside this file
 
-- Railway-generated domains for `api`, `web` and `admin` (`railway domain --service <name>`). Custom domains wait for a root domain.
+- Railway-generated domains for `api`, `web`, `admin` and `img` (`railway domain --service <name>`). Custom domains wait for a root domain.
 - Project settings: PR environments and Focused PR environments.
 - Spending limits and alerts, set by Sahil only.

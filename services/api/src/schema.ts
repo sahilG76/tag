@@ -76,6 +76,23 @@ export interface Jobs {
   created_at: Generated<Timestamp>;
 }
 
+export interface LabelBatches {
+  id: Generated<string>;
+  provider_batch_id: string | null;
+  label_version: number;
+  items: Json;
+  product_count: number;
+  estimated_cost_usd: string;
+  status: Generated<"pending" | "submitted" | "ended">;
+  labeled: number | null;
+  failed: number | null;
+  input_tokens: string | null;
+  output_tokens: string | null;
+  cost_usd: string | null;
+  created_at: Generated<Timestamp>;
+  ended_at: Timestamp | null;
+}
+
 export interface LabelCandidates {
   id: Generated<string>;
   name: string;
@@ -160,6 +177,13 @@ export interface Products {
   search: string | null;
   source_images: Generated<Json>;
   images_source: Json | null;
+  description: Generated<string>;
+  product_type: Generated<string>;
+  retailer_tags: Generated<string[]>;
+  labeled_content_hash: string | null;
+  label_failures: Generated<number>;
+  label_failed_at: Timestamp | null;
+  text_imported_at: Timestamp | null;
 }
 
 export interface Profiles {
@@ -231,6 +255,7 @@ export interface Database {
   friendships: Friendships;
   impressions: Impressions;
   jobs: Jobs;
+  label_batches: LabelBatches;
   label_candidates: LabelCandidates;
   label_suggestions: LabelSuggestions;
   labels: Labels;

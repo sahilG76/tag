@@ -13,6 +13,7 @@ from tag_pipeline.admin import sources
 from tag_pipeline.config import Settings
 from tag_pipeline.images import COPY_JOB_KIND, PRUNE_JOB_KIND
 from tag_pipeline.jobs import enqueue_unless_pending
+from tag_pipeline.labeling import LABEL_JOB_KIND
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +34,7 @@ class Schedule:
 
 
 SCHEDULES: tuple[Schedule, ...] = (Schedule("heartbeat"), Schedule(PRUNE_JOB_KIND))
-AFTER_IMPORTS: tuple[Schedule, ...] = (Schedule(COPY_JOB_KIND),)
+AFTER_IMPORTS: tuple[Schedule, ...] = (Schedule(COPY_JOB_KIND), Schedule(LABEL_JOB_KIND))
 
 
 def due(schedules: Iterable[Schedule], today: date) -> list[Schedule]:

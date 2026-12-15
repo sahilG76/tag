@@ -6,7 +6,7 @@ from uuid import UUID
 
 from psycopg import Connection
 
-from tag_pipeline import images, importer, labels
+from tag_pipeline import images, importer, labeling, labels
 from tag_pipeline.admin.sources import IMPORT_JOB_KIND
 from tag_pipeline.jobs import PermanentJobError, enqueue
 from tag_pipeline.schema import Jobs
@@ -61,6 +61,44 @@ def import_source(conn: Connection, job: Jobs) -> None:
     importer.import_source(conn, source_id)
 
 
+def label_products(conn: Connection, job: Jobs) -> None:
+    """Send the products that need labels as one batch, within the daily cap.
+
+    Skipped, with a warning, while `ANTHROPIC_API_KEY` is not set.
+
+    Args:
+        conn: Database connection.
+        job: The claimed job.
+    """
+    client = labeling.client_from_env()
+    if client is None:
+        log.warning("ANTHROPIC_API_KEY is not set; labeling skipped")
+        return
+    labeling.submit_batch(conn, client)
+
+
+def poll_label_batch(conn: Connection, job: Jobs) -> None:
+    """Collect the label batch named by the payload's `label_batch_id`, or poll it again later.
+
+    Args:
+        conn: Database connection.
+        job: The claimed job.
+
+    Raises:
+        PermanentJobError: The payload has no valid `label_batch_id`.
+        RuntimeError: `ANTHROPIC_API_KEY` is not set, so the batch can't be read; the job retries.
+    """
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    try:
+        label_batch_id = UUID(str(payload["label_batch_id"]))
+    except (KeyError, ValueError) as error:
+        raise PermanentJobError(f"payload has no valid label_batch_id: {job.payload!r}") from error
+    client = labeling.client_from_env()
+    if client is None:
+        raise RuntimeError("ANTHROPIC_API_KEY is not set; can't read label batch results")
+    labeling.collect_batch(conn, client, label_batch_id)
+
+
 def copy_images(conn: Connection, job: Jobs) -> None:
     """Copy the images of one batch of products that need it, then enqueue the next batch if there may be more.
 
@@ -102,6 +140,8 @@ HANDLERS: Mapping[str, Handler] = {
     "heartbeat": heartbeat,
     "sync_labels": sync_labels,
     IMPORT_JOB_KIND: import_source,
+    labeling.LABEL_JOB_KIND: label_products,
+    labeling.POLL_JOB_KIND: poll_label_batch,
     images.COPY_JOB_KIND: copy_images,
     images.PRUNE_JOB_KIND: prune_images,
 }

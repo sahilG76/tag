@@ -5,6 +5,7 @@ Do not edit; run `pnpm --filter @tag/db types`.
 """
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
@@ -94,6 +95,25 @@ class Jobs(BaseModel):
     locked_at: datetime | None
     error: str | None
     created_at: datetime
+
+
+class LabelBatches(BaseModel):
+    """A row of `label_batches`."""
+
+    id: UUID
+    provider_batch_id: str | None
+    label_version: int
+    items: JsonValue
+    product_count: int
+    estimated_cost_usd: Decimal
+    status: Literal["pending", "submitted", "ended"]
+    labeled: int | None
+    failed: int | None
+    input_tokens: int | None
+    output_tokens: int | None
+    cost_usd: Decimal | None
+    created_at: datetime
+    ended_at: datetime | None
 
 
 class LabelCandidates(BaseModel):
@@ -196,6 +216,13 @@ class Products(BaseModel):
     search: str | None
     source_images: JsonValue
     images_source: JsonValue | None
+    description: str
+    product_type: str
+    retailer_tags: list[str]
+    labeled_content_hash: str | None
+    label_failures: int
+    label_failed_at: datetime | None
+    text_imported_at: datetime | None
 
 
 class Profiles(BaseModel):

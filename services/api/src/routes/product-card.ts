@@ -1,0 +1,82 @@
+import { z } from "@hono/zod-openapi";
+import type { Selectable } from "kysely";
+import type { Products } from "../schema.js";
+
+/** A product's main photo on the CDN, with its size and placeholder. */
+export const ProductImageSchema = z
+  .object({
+    key: z.string().openapi({ description: "The image's key on the CDN." }),
+    width: z.number().int().openapi({ description: "Width in pixels.", example: 1080 }),
+    height: z.number().int().openapi({ description: "Height in pixels.", example: 1350 }),
+    blurhash: z
+      .string()
+      .nullable()
+      .openapi({ description: "Placeholder shown while the image loads." }),
+  })
+  .openapi("ProductImage");
+
+/** The product card every product list renders, per Tech Spec §5.1. */
+export const ProductCardSchema = z
+  .object({
+    id: z.uuid(),
+    title: z.string(),
+    brand: z.string().nullable(),
+    store: z.string().openapi({ description: "The store's display name." }),
+    priceCents: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({ description: "Price in the currency's minor unit.", example: 18800 }),
+    currency: z.string().openapi({ description: "ISO 4217 code.", example: "USD" }),
+    image: ProductImageSchema.nullable().openapi({
+      description: "The main photo, or null before images are copied.",
+    }),
+    tagged: z.boolean().openapi({
+      description: "Whether the viewer has tagged it. Always false until Tags exist.",
+    }),
+    available: z.boolean().openapi({ description: "False once the store stops listing it." }),
+  })
+  .openapi("ProductCard");
+
+/** A product card as clients receive it. */
+export type ProductCard = z.infer<typeof ProductCardSchema>;
+
+/** The `products` columns a card is built from. */
+export const productCardColumns = [
+  "id",
+  "title",
+  "brand",
+  "store_name",
+  "price_cents",
+  "currency",
+  "availability",
+  "image_key",
+  "image_w",
+  "image_h",
+  "blurhash",
+] as const;
+
+type ProductCardRow = Pick<Selectable<Products>, (typeof productCardColumns)[number]>;
+
+/**
+ * Builds a product card from a `products` row.
+ *
+ * @param row - The row, with at least {@link productCardColumns}.
+ * @returns The card, with `tagged` false.
+ */
+export function toProductCard(row: ProductCardRow): ProductCard {
+  return {
+    id: row.id,
+    title: row.title,
+    brand: row.brand,
+    store: row.store_name,
+    priceCents: row.price_cents,
+    currency: row.currency,
+    image:
+      row.image_key && row.image_w && row.image_h
+        ? { key: row.image_key, width: row.image_w, height: row.image_h, blurhash: row.blurhash }
+        : null,
+    tagged: false,
+    available: row.availability === "available",
+  };
+}

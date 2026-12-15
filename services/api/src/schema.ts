@@ -78,12 +78,12 @@ export interface Jobs {
 
 export interface LabelBatches {
   id: Generated<string>;
-  provider_batch_id: string;
+  provider_batch_id: string | null;
   label_version: number;
   items: Json;
   product_count: number;
   estimated_cost_usd: string;
-  status: Generated<"submitted" | "ended">;
+  status: Generated<"pending" | "submitted" | "ended">;
   labeled: number | null;
   failed: number | null;
   input_tokens: string | null;
@@ -180,6 +180,9 @@ export interface Products {
   product_type: Generated<string>;
   retailer_tags: Generated<string[]>;
   labeled_content_hash: string | null;
+  label_failures: Generated<number>;
+  label_failed_at: Timestamp | null;
+  text_imported_at: Timestamp | null;
 }
 
 export interface Profiles {

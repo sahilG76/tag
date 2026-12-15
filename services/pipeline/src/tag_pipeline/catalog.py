@@ -126,12 +126,13 @@ class ImportReport:
 _UPSERT = """
 insert into products (
   source_id, external_id, handle, title, brand, store_name, url, price_cents, currency, department,
-  availability, listed, content_hash, source_images, description, product_type, retailer_tags, last_seen_at
+  availability, listed, content_hash, source_images, description, product_type, retailer_tags, text_imported_at,
+  last_seen_at
 )
 values (
   %(source_id)s, %(external_id)s, %(handle)s, %(title)s, %(brand)s, %(store_name)s, %(url)s, %(price_cents)s,
   %(currency)s, %(department)s, %(availability)s, %(listed)s, %(content_hash)s, %(source_images)s,
-  %(description)s, %(product_type)s, %(retailer_tags)s, now()
+  %(description)s, %(product_type)s, %(retailer_tags)s, now(), now()
 )
 on conflict (source_id, external_id) do update set
   handle = excluded.handle,
@@ -149,6 +150,7 @@ on conflict (source_id, external_id) do update set
   description = excluded.description,
   product_type = excluded.product_type,
   retailer_tags = excluded.retailer_tags,
+  text_imported_at = coalesce(products.text_imported_at, excluded.text_imported_at),
   last_seen_at = excluded.last_seen_at
 returning old.id is null, old.content_hash is distinct from new.content_hash
 """

@@ -66,6 +66,7 @@ def test_inserts_new_products(db: Connection, source_id: UUID) -> None:
     assert stored["1"]["content_hash"] == product("1").content_hash()
     assert (stored["1"]["description"], stored["1"]["product_type"]) == ("<p>Nice.</p>", "Shirts")
     assert stored["1"]["retailer_tags"] == ["Linen", "Summer"]
+    assert stored["1"]["text_imported_at"] is not None
     assert stored["2"]["department"] == ["women"]
     last_import = db.execute("select last_import_at from sources").fetchone()
     assert last_import == (report.started_at,)

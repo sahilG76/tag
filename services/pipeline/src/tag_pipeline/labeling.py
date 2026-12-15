@@ -2,8 +2,9 @@
 
 Per Tech Spec §4.3. Products are found from state, never queued by the import: a listed product needs labels when
 it has none, was labeled under an older `LABEL_VERSION`, or its `content_hash` changed since it was labeled.
-At most `DAILY_PRODUCT_CAP` products are sent per UTC day, and every batch's cost is estimated and logged
-before it is sent.
+At most `DAILY_PRODUCT_CAP` products are sent per UTC day, and every batch's cost is estimated, cut to fit
+`MAX_BATCH_COST_USD` and logged before it is sent. A batch is recorded before it is sent and sent once, so a
+failed send can be matched to the provider's batches instead of billing twice.
 """
 
 import html
@@ -19,14 +20,15 @@ from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
-from anthropic import Anthropic
+from anthropic import Anthropic, APIStatusError
 from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
-from anthropic.types.messages import MessageBatchIndividualResponse
+from anthropic.types.messages import MessageBatch, MessageBatchIndividualResponse
 from anthropic.types.messages.batch_create_params import Request
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from tag_pipeline.admin.sources import IMPORT_JOB_KIND
 from tag_pipeline.jobs import PermanentJobError, enqueue, enqueue_unless_pending
 
 log = logging.getLogger(__name__)
@@ -45,6 +47,11 @@ DESCRIPTION_CHARS = 2000
 FIT_NOTE_MAX_CHARS = 60
 SUGGESTION_MAX_CHARS = 60
 POLL_INTERVAL = timedelta(minutes=10)
+PENDING_GRACE = timedelta(minutes=15)
+CLOCK_SKEW = timedelta(minutes=2)
+IMPORT_WAIT = timedelta(minutes=15)
+MAX_FAILURES = 3
+FAILURE_BACKOFF = timedelta(days=7)
 LABEL_JOB_KIND = "label_products"
 POLL_JOB_KIND = "poll_label_batch"
 DEPARTMENTS = ("men", "women", "unisex")
@@ -243,17 +250,19 @@ def sent_today(conn: Connection) -> int:
 
 
 def pending_products(conn: Connection, limit: int) -> list[PendingProduct]:
-    """Listed products that need labels and aren't in a batch still being processed, oldest first.
+    """Listed products that need labels and aren't in a batch being sent or processed, oldest first.
 
     A product needs labels when it has none, its `label_version` is below `LABEL_VERSION`, or its
-    `content_hash` differs from the one it was labeled with.
+    `content_hash` differs from the one it was labeled with. Only products imported since the import began
+    storing the text labeling reads (`text_imported_at` set) qualify. A product that failed `MAX_FAILURES`
+    times in a row waits `FAILURE_BACKOFF` after its last failure, and products with fewer failures go first.
 
     Args:
         conn: Database connection.
         limit: The most products to return.
 
     Returns:
-        Up to `limit` products, never-labeled ones first.
+        Up to `limit` products: fewest failures first, then never-labeled ones, then oldest.
     """
     rows = conn.execute(
         """
@@ -263,16 +272,18 @@ def pending_products(conn: Connection, limit: int) -> list[PendingProduct]:
         from products p
         where p.listed
           and jsonb_array_length(p.source_images) > 0
+          and p.text_imported_at is not null
           and (p.label_version is null or p.label_version < %(version)s
                or p.labeled_content_hash is distinct from p.content_hash)
+          and (p.label_failures < %(max_failures)s or p.label_failed_at < now() - %(backoff)s)
           and not exists (
             select 1 from label_batches b, jsonb_array_elements(b.items) item
-            where b.status = 'submitted' and (item ->> 'product_id')::uuid = p.id
+            where b.status in ('pending', 'submitted') and (item ->> 'product_id')::uuid = p.id
           )
-        order by p.label_version nulls first, p.first_seen_at, p.id
+        order by p.label_failures, p.label_version nulls first, p.first_seen_at, p.id
         limit %(limit)s
         """,
-        {"version": LABEL_VERSION, "limit": limit},
+        {"version": LABEL_VERSION, "limit": limit, "max_failures": MAX_FAILURES, "backoff": FAILURE_BACKOFF},
     ).fetchall()
     return [PendingProduct(*row) for row in rows]
 
@@ -462,36 +473,115 @@ def cost_usd(input_tokens: int, output_tokens: int) -> Decimal:
     return total.quantize(Decimal("0.0001"))
 
 
-def submit_batch(conn: Connection, client: Anthropic) -> UUID | None:
-    """Send the products that need labels as one batch, within the daily cap, and queue its first poll.
+@dataclass(frozen=True)
+class Reservation:
+    """A batch recorded as `pending` before it is sent.
 
-    Only one batch is in flight at a time. Its products are picked, estimated, logged and sent while
-    `label_batches` is locked, so two jobs can't both send.
+    Attributes:
+        label_batch_id: The `label_batches` row.
+        requests: The requests to send, one per product.
+    """
+
+    label_batch_id: UUID
+    requests: list[Request]
+
+
+def submit_batch(conn: Connection, client: Anthropic) -> UUID | None:
+    """Send the products that need labels as one batch, within the daily and cost caps, and queue its first poll.
+
+    First settles batches left `pending` by an earlier run (see `reconcile_pending`). Then, unless imports are
+    still queued or running, or a batch is in flight, the batch is recorded as a committed `pending` row, sent
+    once without retries, and marked `submitted` with the provider's id. A send that may have reached the
+    provider (a timeout or a server error) leaves the row pending for `reconcile_pending`.
 
     Args:
         conn: Database connection in autocommit mode.
         client: Anthropic client.
 
     Returns:
-        The new `label_batches` id, or None when nothing was sent: a batch is still in flight, the day's cap
-        is reached, or no product needs labels.
+        The new `label_batches` id, or None when nothing was sent.
 
     Raises:
-        PermanentJobError: The cost estimate is over `MAX_BATCH_COST_USD`, or there are no labels to choose from.
+        PermanentJobError: One product alone is estimated over `MAX_BATCH_COST_USD`, there are no labels to
+            choose from, or the provider rejected the batch outright.
+        anthropic.APIError: The send failed in a way that may have created the batch; the row stays pending.
+    """
+    reconcile_pending(conn, client)
+    if imports_pending(conn):
+        log.info("imports are queued or running; labeling again in %s", IMPORT_WAIT)
+        run_after = conn.execute("select now() + %s", (IMPORT_WAIT,)).fetchone()
+        assert run_after is not None
+        enqueue(conn, LABEL_JOB_KIND, run_after=run_after[0])
+        return None
+    reservation = reserve_batch(conn)
+    if reservation is None:
+        return None
+    try:
+        batch = client.with_options(max_retries=0).messages.batches.create(requests=reservation.requests)
+    except APIStatusError as error:
+        if error.status_code < 500:
+            conn.execute("delete from label_batches where id = %s", (reservation.label_batch_id,))
+            raise PermanentJobError(f"label batch rejected ({error.status_code}): {error.message}") from error
+        raise
+    with conn.transaction():
+        conn.execute(
+            "update label_batches set provider_batch_id = %s, status = 'submitted' where id = %s",
+            (batch.id, reservation.label_batch_id),
+        )
+        enqueue_poll(conn, reservation.label_batch_id)
+    log.info(
+        "sent label batch %s (%s) with %d products", reservation.label_batch_id, batch.id, len(reservation.requests)
+    )
+    return reservation.label_batch_id
+
+
+def imports_pending(conn: Connection) -> bool:
+    """Whether any import is queued or running, so labeling should wait for its products.
+
+    Args:
+        conn: Database connection.
+
+    Returns:
+        True while an `import_source` job is queued or running.
+    """
+    row = conn.execute(
+        "select exists (select 1 from jobs where kind = %s and status in ('queued', 'running'))", (IMPORT_JOB_KIND,)
+    ).fetchone()
+    return bool(row and row[0])
+
+
+def reserve_batch(conn: Connection) -> Reservation | None:
+    """Pick, estimate and log the next batch, and commit it as a `pending` row before anything is sent.
+
+    Runs while `label_batches` is locked, so two jobs can't both reserve. Products are taken in order while the
+    running estimate stays within `MAX_BATCH_COST_USD`.
+
+    Args:
+        conn: Database connection in autocommit mode.
+
+    Returns:
+        The reservation, or None when a batch is in flight, the day's cap is reached, or nothing needs labels.
+
+    Raises:
+        PermanentJobError: The first product alone is estimated over `MAX_BATCH_COST_USD`, or there are no
+            labels to choose from.
     """
     with conn.transaction():
         conn.execute("lock table label_batches in share row exclusive mode")
-        in_flight = conn.execute("select id from label_batches where status = 'submitted' limit 1").fetchone()
+        in_flight = conn.execute(
+            "select id, status from label_batches where status in ('pending', 'submitted') limit 1"
+        ).fetchone()
         if in_flight is not None:
-            log.info("label batch %s is still in flight; nothing sent", in_flight[0])
-            ensure_poll(conn, in_flight[0])
+            log.info("label batch %s is still %s; nothing sent", in_flight[0], in_flight[1])
+            if in_flight[1] == "submitted":
+                ensure_poll(conn, in_flight[0])
             return None
         remaining = DAILY_PRODUCT_CAP - sent_today(conn)
         if remaining <= 0:
             log.info("daily labeling cap of %d products reached; nothing sent", DAILY_PRODUCT_CAP)
             return None
-        products = pending_products(conn, remaining)
-        if not products:
+        candidates = pending_products(conn, remaining)
+        if not candidates:
             log.info("no products need labels")
             return None
         menu = load_menu(conn)
@@ -499,7 +589,7 @@ def submit_batch(conn: Connection, client: Anthropic) -> UUID | None:
             raise PermanentJobError("no visible or hidden labels to choose from; run sync_labels first")
         system = system_prompt(menu)
         schema = output_schema(menu)
-        estimate = estimate_cost(products, system, schema)
+        products, estimate = fit_cost_cap(candidates, system, schema)
         log.info(
             "label batch estimate: %d products, ~%d input and at most %d output tokens, at most $%s (cap $%s)",
             len(products),
@@ -507,14 +597,6 @@ def submit_batch(conn: Connection, client: Anthropic) -> UUID | None:
             estimate.output_tokens,
             estimate.usd,
             MAX_BATCH_COST_USD,
-        )
-        if estimate.usd > MAX_BATCH_COST_USD:
-            raise PermanentJobError(
-                f"label batch of {len(products)} products is estimated at ${estimate.usd}, "
-                f"over the ${MAX_BATCH_COST_USD} cap; nothing sent"
-            )
-        batch = client.messages.batches.create(
-            requests=[build_request(product, system, schema) for product in products]
         )
         items = [
             {
@@ -524,25 +606,111 @@ def submit_batch(conn: Connection, client: Anthropic) -> UUID | None:
             }
             for product in products
         ]
-        try:
-            with conn.transaction():
-                row = conn.execute(
-                    """
-                    insert into label_batches (provider_batch_id, label_version, items, product_count,
-                      estimated_cost_usd)
-                    values (%s, %s, %s, %s, %s) returning id
-                    """,
-                    (batch.id, LABEL_VERSION, Jsonb(items), len(products), estimate.usd),
-                ).fetchone()
-                assert row is not None
-                label_batch_id: UUID = row[0]
-                enqueue_poll(conn, label_batch_id)
-        except Exception:
-            log.exception("could not record label batch %s; canceling it", batch.id)
-            client.messages.batches.cancel(batch.id)
-            raise
-    log.info("sent label batch %s (%s) with %d products", label_batch_id, batch.id, len(products))
-    return label_batch_id
+        row = conn.execute(
+            """
+            insert into label_batches (label_version, items, product_count, estimated_cost_usd, status)
+            values (%s, %s, %s, %s, 'pending') returning id
+            """,
+            (LABEL_VERSION, Jsonb(items), len(products), estimate.usd),
+        ).fetchone()
+        assert row is not None
+    return Reservation(row[0], [build_request(product, system, schema) for product in products])
+
+
+def fit_cost_cap(
+    products: list[PendingProduct], system: str, schema: dict[str, Any]
+) -> tuple[list[PendingProduct], CostEstimate]:
+    """The longest leading run of products whose estimate stays within `MAX_BATCH_COST_USD`.
+
+    Args:
+        products: Candidates in send order.
+        system: The batch's system prompt.
+        schema: The batch's output schema.
+
+    Returns:
+        The products that fit and their combined estimate.
+
+    Raises:
+        PermanentJobError: The first product alone is estimated over the cap.
+    """
+    kept: list[PendingProduct] = []
+    input_tokens = output_tokens = 0
+    for product in products:
+        one = estimate_cost([product], system, schema)
+        if cost_usd(input_tokens + one.input_tokens, output_tokens + one.output_tokens) > MAX_BATCH_COST_USD:
+            break
+        kept.append(product)
+        input_tokens += one.input_tokens
+        output_tokens += one.output_tokens
+    if not kept:
+        raise PermanentJobError(
+            f"product {products[0].id} alone is estimated over the ${MAX_BATCH_COST_USD} batch cap; nothing sent"
+        )
+    if len(kept) < len(products):
+        log.info("cost cap of $%s fits %d of %d products", MAX_BATCH_COST_USD, len(kept), len(products))
+    return kept, CostEstimate(input_tokens, output_tokens, cost_usd(input_tokens, output_tokens))
+
+
+def reconcile_pending(conn: Connection, client: Anthropic) -> None:
+    """Settle `pending` rows older than `PENDING_GRACE`, whose send may or may not have reached the provider.
+
+    The provider's batches created since the row (allowing `CLOCK_SKEW`), not yet recorded, with as many
+    requests as the row has products, are taken as the row's. The earliest is adopted (the row becomes
+    `submitted` and is polled); any others are canceled. With none, the send never landed and the row is
+    deleted, so its products are picked again.
+
+    Args:
+        conn: Database connection in autocommit mode.
+        client: Anthropic client.
+    """
+    stale = conn.execute(
+        """
+        select id, product_count, created_at from label_batches
+        where status = 'pending' and created_at < now() - %s order by created_at
+        """,
+        (PENDING_GRACE,),
+    ).fetchall()
+    if not stale:
+        return
+    known = {
+        row[0]
+        for row in conn.execute("select provider_batch_id from label_batches where provider_batch_id is not null")
+    }
+    since = min(row[2] for row in stale) - CLOCK_SKEW
+    recent = []
+    for batch in client.messages.batches.list(limit=100):
+        if batch.created_at < since:
+            break
+        if batch.id not in known:
+            recent.append(batch)
+    recent.sort(key=lambda batch: batch.created_at)
+    for label_batch_id, product_count, created_at in stale:
+        matches = [
+            batch
+            for batch in recent
+            if batch.created_at >= created_at - CLOCK_SKEW and _request_total(batch) == product_count
+        ]
+        if not matches:
+            log.warning("label batch %s never reached the provider; its products will be picked again", label_batch_id)
+            conn.execute("delete from label_batches where id = %s and status = 'pending'", (label_batch_id,))
+            continue
+        adopted, *duplicates = matches
+        with conn.transaction():
+            conn.execute(
+                "update label_batches set provider_batch_id = %s, status = 'submitted' where id = %s",
+                (adopted.id, label_batch_id),
+            )
+            enqueue_poll(conn, label_batch_id)
+        log.warning("adopted provider batch %s for pending label batch %s", adopted.id, label_batch_id)
+        for duplicate in duplicates:
+            log.warning("canceling duplicate provider batch %s of label batch %s", duplicate.id, label_batch_id)
+            client.messages.batches.cancel(duplicate.id)
+        recent = [batch for batch in recent if batch not in matches]
+
+
+def _request_total(batch: MessageBatch) -> int:
+    counts = batch.request_counts
+    return counts.processing + counts.succeeded + counts.errored + counts.canceled + counts.expired
 
 
 def enqueue_poll(conn: Connection, label_batch_id: UUID) -> UUID:
@@ -653,6 +821,8 @@ def write_labels(
           label_ids = %(label_ids)s,
           label_version = %(version)s,
           labeled_content_hash = %(hash)s,
+          label_failures = 0,
+          label_failed_at = null,
           fit_note = %(fit_note)s,
           department = case when department = '{}' and %(department)s::text is not null
                             then array[%(department)s::text] else department end
@@ -686,8 +856,10 @@ def write_labels(
 def collect_batch(conn: Connection, client: Anthropic, label_batch_id: UUID) -> BatchReport | None:
     """Write an ended batch's results, or poll again later when it is still processing.
 
-    Products that failed keep their old labels and state, so a later batch picks them up again. Once
-    written, another `label_products` job is queued to send the next batch within the day's cap.
+    The results are written while the batch's row is locked and still `submitted`, so a batch is collected
+    once even when two polls run at the same time. Products that failed keep their old labels, and their
+    `label_failures` count goes up (see `pending_products`). Once written, another `label_products` job is
+    queued to send the next batch within the day's cap.
 
     Args:
         conn: Database connection in autocommit mode.
@@ -698,18 +870,19 @@ def collect_batch(conn: Connection, client: Anthropic, label_batch_id: UUID) -> 
         What was written, or None when the batch is still processing or was already collected.
 
     Raises:
-        PermanentJobError: No such `label_batches` row.
+        PermanentJobError: No such `label_batches` row, or it was never sent.
     """
     row = conn.execute(
-        "select provider_batch_id, label_version, items, status from label_batches where id = %s",
-        (label_batch_id,),
+        "select provider_batch_id, status from label_batches where id = %s", (label_batch_id,)
     ).fetchone()
     if row is None:
         raise PermanentJobError(f"label batch {label_batch_id} does not exist")
-    provider_batch_id, label_version, items, status = row
+    provider_batch_id, status = row
     if status == "ended":
         log.info("label batch %s was already collected", label_batch_id)
         return None
+    if provider_batch_id is None:
+        raise PermanentJobError(f"label batch {label_batch_id} is {status} and was never sent")
     batch = client.messages.batches.retrieve(provider_batch_id)
     if batch.processing_status != "ended":
         log.info(
@@ -718,10 +891,18 @@ def collect_batch(conn: Connection, client: Anthropic, label_batch_id: UUID) -> 
         enqueue_poll(conn, label_batch_id)
         return None
 
-    sent = {item["product_id"]: item for item in items}
     menu = load_menu(conn)
     labeled = input_tokens = output_tokens = 0
     with conn.transaction():
+        locked = conn.execute(
+            "select label_version, items, status from label_batches where id = %s for update", (label_batch_id,)
+        ).fetchone()
+        if locked is None or locked[2] != "submitted":
+            log.info("label batch %s was collected by another job", label_batch_id)
+            return None
+        label_version, items, _ = locked
+        sent = {item["product_id"]: item for item in items}
+        failed_ids: list[UUID] = []
         for response in client.messages.batches.results(provider_batch_id):
             item = sent.pop(response.custom_id, None)
             if item is None:
@@ -729,10 +910,19 @@ def collect_batch(conn: Connection, client: Anthropic, label_batch_id: UUID) -> 
             labels, used_in, used_out = parse_labels(response, menu, item["needs_department"])
             input_tokens += used_in
             output_tokens += used_out
-            if labels is not None and write_labels(
-                conn, UUID(response.custom_id), item["content_hash"], labels, label_version
-            ):
+            product_id = UUID(response.custom_id)
+            if labels is not None and write_labels(conn, product_id, item["content_hash"], labels, label_version):
                 labeled += 1
+            else:
+                failed_ids.append(product_id)
+        failed_ids.extend(UUID(product_id) for product_id in sent)
+        conn.execute(
+            """
+            update products set label_failures = label_failures + 1, label_failed_at = now()
+            where id = any(%s)
+            """,
+            (failed_ids,),
+        )
         failed = len(items) - labeled
         cost = cost_usd(input_tokens, output_tokens)
         conn.execute(

@@ -32,7 +32,7 @@ class Schedule:
     weekdays: frozenset[int] = EVERY_DAY
 
 
-SCHEDULES: tuple[Schedule, ...] = (Schedule("heartbeat"), Schedule(LABEL_JOB_KIND))
+SCHEDULES: tuple[Schedule, ...] = (Schedule("heartbeat"),)
 
 
 def due(schedules: Iterable[Schedule], today: date) -> list[Schedule]:
@@ -95,10 +95,40 @@ def enqueue_imports(conn: Connection) -> list[UUID]:
     return enqueued
 
 
+def enqueue_labeling(conn: Connection) -> list[UUID]:
+    """Enqueue `label_products` unless one is pending. Called after the imports, so it runs after them.
+
+    Args:
+        conn: Database connection in autocommit mode.
+
+    Returns:
+        The id of the job enqueued, or nothing when one was pending.
+    """
+    job_id = enqueue_unless_pending(conn, LABEL_JOB_KIND)
+    if job_id is None:
+        log.info("%s already pending or being enqueued; skipped", LABEL_JOB_KIND)
+        return []
+    log.info("enqueued %s job %s", LABEL_JOB_KIND, job_id)
+    return [job_id]
+
+
+def enqueue_all(conn: Connection, today: date) -> list[UUID]:
+    """Enqueue today's scheduled jobs, then every import, then labeling, so labeling is claimed last.
+
+    Args:
+        conn: Database connection in autocommit mode.
+        today: The day of the run, in UTC.
+
+    Returns:
+        Ids of the jobs enqueued, in order.
+    """
+    return enqueue_due(conn, today) + enqueue_imports(conn) + enqueue_labeling(conn)
+
+
 def main() -> None:
     """Entry point for `pipeline-cron`: enqueue today's jobs and exit."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = Settings.from_env()
     with psycopg.connect(settings.database_url, autocommit=True) as conn:
-        enqueued = enqueue_due(conn, datetime.now(UTC).date()) + enqueue_imports(conn)
+        enqueued = enqueue_all(conn, datetime.now(UTC).date())
     log.info("cron enqueued %d job(s)", len(enqueued))

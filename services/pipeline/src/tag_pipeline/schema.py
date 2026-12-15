@@ -101,12 +101,12 @@ class LabelBatches(BaseModel):
     """A row of `label_batches`."""
 
     id: UUID
-    provider_batch_id: str
+    provider_batch_id: str | None
     label_version: int
     items: JsonValue
     product_count: int
     estimated_cost_usd: Decimal
-    status: Literal["submitted", "ended"]
+    status: Literal["pending", "submitted", "ended"]
     labeled: int | None
     failed: int | None
     input_tokens: int | None
@@ -219,6 +219,9 @@ class Products(BaseModel):
     product_type: str
     retailer_tags: list[str]
     labeled_content_hash: str | None
+    label_failures: int
+    label_failed_at: datetime | None
+    text_imported_at: datetime | None
 
 
 class Profiles(BaseModel):

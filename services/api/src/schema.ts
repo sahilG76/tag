@@ -159,6 +159,7 @@ export interface Products {
   refreshed_at: Timestamp | null;
   search: string | null;
   source_images: Generated<Json>;
+  images_source: Json | null;
 }
 
 export interface Profiles {
@@ -189,6 +190,12 @@ export interface Sources {
   status: Generated<"active" | "paused">;
   permission_note: string | null;
   last_import_at: Timestamp | null;
+}
+
+export interface StoredImages {
+  key: string;
+  created_at: Generated<Timestamp>;
+  last_used_at: Generated<Timestamp>;
 }
 
 export interface Tags {
@@ -235,6 +242,7 @@ export interface Database {
   profiles: Profiles;
   push_tokens: PushTokens;
   sources: Sources;
+  stored_images: StoredImages;
   tags: Tags;
   taste_picks: TastePicks;
   user_taste: UserTaste;

@@ -8,9 +8,10 @@ Python (uv): catalog import, images, LLM labeling, label growth, admin app (Stre
 |---|---|---|
 | `pipeline-worker` | `tag-pipeline-worker` | Always on. Claims `jobs` rows with `FOR UPDATE SKIP LOCKED` and runs their handler. Serves `GET /health` on `PORT` (private network): 200 while the run loop is making progress, 503 once it has not for 2 minutes. A watchdog exits the process at that point, so Railway restarts it |
 | `pipeline-cron` | `tag-pipeline-cron` | Railway cron (07:00 UTC). Enqueues each job kind due today and an `import_source` job per active Shopify source, unless one is already queued or running, then exits |
+| `img` | `tag-pipeline-img` | Always on. The read-only image proxy Cloudflare fronts on `img.<domain>` (see [Images](#images)). Health check `GET /health` |
 | `admin` | `tag-pipeline-admin` | The admin app (Streamlit) on the public Railway domain, behind Google sign-in and an email allowlist. Health check `GET /_stcore/health` |
 
-All three build from [`Dockerfile`](Dockerfile) with the repo root as the build context.
+All four build from [`Dockerfile`](Dockerfile) with the repo root as the build context.
 
 ## Jobs
 
@@ -23,7 +24,7 @@ All three build from [`Dockerfile`](Dockerfile) with the repo root as the build 
 - **Other errors** in the loop (schema missing, a row that does not validate) are logged, and the worker reconnects after 5 s instead of exiting.
 - **Hangs:** connections time out after 10 s, use TCP keepalives (a dead peer is noticed in about a minute), and cancel any statement after 5 minutes. If the loop still makes no progress for 2 minutes (no poll, lock renewal or error backoff), the watchdog exits the process with code 1 and Railway's ON_FAILURE policy restarts it.
 - **Shutdown:** on SIGTERM the worker finishes its current job. A result that could not be recorded because a connection broke is written once on a fresh connection, or logged at error level if that fails (the job is then reclaimed once stale).
-- **Schedules** live in `cron.SCHEDULES`. Today the only one is `heartbeat`, daily. Imports are scheduled per source by `cron.enqueue_imports`.
+- **Schedules** live in `cron.SCHEDULES`: `heartbeat` and `prune_images`, daily. Imports are scheduled per source by `cron.enqueue_imports`, then `cron.AFTER_IMPORTS` (`copy_images`) is enqueued after them, so the worker runs it once the imports are done.
 - **On every deploy** the worker enqueues `worker.STARTUP_JOBS` (today `sync_labels`) as it starts, unless one is already pending, before it starts the watchdog. A database that is unreachable or not migrated yet is logged and skipped.
 - **Enqueue once:** `jobs.enqueue_unless_pending` (used by the cron and the startup jobs) only tries its per-kind advisory lock. A caller that finds it held skips, since the holder is enqueuing the same kind.
 
@@ -39,6 +40,19 @@ The `import_source` job (`{"source_id": …}`), queued nightly by the cron for e
 - **Missing products:** each run stamps `last_seen_at` on every product it sees and then sets `sources.last_import_at` to the run's time. An available product with `last_seen_at` before the previous run's `last_import_at` has missed two runs in a row and becomes `unavailable`. It turns available again when it's back in the feed. An empty feed fails the job instead of counting as a run.
 
 Run one by hand with `insert into jobs (kind, payload) values ('import_source', '{"source_id": "<id>"}')`.
+
+## Images
+
+Per [Tech Spec §4.2](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de) and [Costs & Guardrails](https://linear.app/sahbuilds/document/costs-and-guardrails-3c8543fb08e6) (C1): fixed sizes only, in the Railway `images` bucket, served through Cloudflare's free CDN.
+
+- **Finding work:** the import only writes `products.source_images`. A listed product needs copying when `images_source` (the `source_images` last copied) differs from `source_images`, which covers new products and changed photos.
+- **`copy_images` job** (`images.copy_batch`): up to 100 products in id order, then it enqueues the next batch with `{"after": <last id>}` until a batch comes back short. Each product's main photo becomes WebP at 360, 540, 1080 and 1440 px wide, and its next 3 photos at 540 and 1440 (`product_images`, positions 1–3, never the main photo). No cropping, padding or enlarging: a narrower photo is stored at its own width under each key. `image_w`, `image_h` and the `product_images` sizes are the source's, after EXIF orientation. The main photo also gets a blurhash.
+- **Keys:** `p/<sha256 of the source bytes>` in `image_key` and `product_images.key`; each width is `<key>/<width>.webp`. A photo already in the bucket isn't encoded again, and a changed photo gets a new key while the old objects stay.
+- **Failures:** a photo that can't be fetched or decoded in a way retrying won't fix (a 4xx other than 429, not an image, over 25 MB or 60 megapixels, not https) is skipped: the product keeps its previous main image and is not retried until the feed changes its photos. A 429, 5xx or network error leaves the product for the next run. A bucket error fails the job, which retries.
+- **Retention (`prune_images`, daily):** every key in use is marked used; images unused for 90 days are deleted. `stored_images` records every key before its upload.
+- **Serving (`img` service, `img_proxy.py`):** Railway buckets can't be public, so a small proxy reads them with read-only credentials. `GET`/`HEAD` of `/p/<sha256>/<width>.webp` only, query strings ignored, `Cache-Control: public, max-age=31536000, immutable`. Any other path, or a missing image, is a 404 cached for 60 s; a bucket error is an uncached 502. Nothing lists the bucket. Clients load `https://img.<domain>/<key>/<width>.webp`.
+
+Run by hand with `insert into jobs (kind) values ('copy_images')`.
 
 ## Labels
 
@@ -91,6 +105,7 @@ Run from `services/pipeline`:
 | `uv run tag-pipeline-worker` | Run the worker |
 | `uv run tag-pipeline-cron` | Enqueue today's jobs once |
 | `uv run tag-pipeline-admin` | Run the admin app |
+| `uv run tag-pipeline-img` | Run the image proxy |
 
 `src/tag_pipeline/schema.py` is generated from the migrated schema; regenerate it with `pnpm --filter @tag/db types`.
 
@@ -103,4 +118,6 @@ Run from `services/pipeline`:
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | none | Admin: the Google OAuth client. Without both, nobody can sign in |
 | `ADMIN_ALLOWED_EMAILS` | none | Admin: comma-separated emails allowed in |
 | `RAILWAY_PUBLIC_DOMAIN` | set by Railway | Admin: builds the redirect URI; localhost when unset |
+| `IMAGES_BUCKET`, `IMAGES_ENDPOINT`, `IMAGES_REGION` | none | Worker and `img`: the `images` bucket, from Railway's `BUCKET`, `ENDPOINT`, `REGION` |
+| `IMAGES_ACCESS_KEY_ID`, `IMAGES_SECRET_ACCESS_KEY` | none | Worker: the bucket's read-write credentials. `img`: its read-only credentials |
 | `ADMIN_DEV_EMAIL` | none | Admin, local only: sign in as this email without Google. Refused on Railway |

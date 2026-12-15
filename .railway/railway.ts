@@ -1,4 +1,4 @@
-import { bucket, database, defineRailway, github, preserve, project, service } from "railway/iac";
+import { bucket, database, defineRailway, github, preserve, project, ref, service } from "railway/iac";
 
 const repo = github("sahilG76/tag", { branch: "main" });
 
@@ -28,6 +28,12 @@ export default defineRailway(() => {
   });
 
   const images = bucket("images", { region: "iad" });
+
+  const imagesBucket = {
+    IMAGES_BUCKET: ref(images, "BUCKET"),
+    IMAGES_ENDPOINT: ref(images, "ENDPOINT"),
+    IMAGES_REGION: ref(images, "REGION"),
+  };
 
   const api = service("api", {
     source: repo,
@@ -68,7 +74,29 @@ export default defineRailway(() => {
     healthcheckTimeout: 60,
     deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 5 },
     replicas: { iad: 1 },
-    env: { DATABASE_URL: db.env.DATABASE_URL, PORT: "8080" },
+    env: {
+      DATABASE_URL: db.env.DATABASE_URL,
+      PORT: "8080",
+      ...imagesBucket,
+      IMAGES_ACCESS_KEY_ID: ref(images, "ACCESS_KEY_ID"),
+      IMAGES_SECRET_ACCESS_KEY: ref(images, "SECRET_ACCESS_KEY"),
+    },
+  });
+
+  const img = service("img", {
+    source: repo,
+    build: pipelineBuild,
+    start: "tag-pipeline-img",
+    healthcheck: "/health",
+    healthcheckTimeout: 60,
+    deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 5 },
+    replicas: { iad: 1 },
+    env: {
+      PORT: "8080",
+      ...imagesBucket,
+      IMAGES_ACCESS_KEY_ID: ref(images, "READ_ONLY_ACCESS_KEY_ID"),
+      IMAGES_SECRET_ACCESS_KEY: ref(images, "READ_ONLY_SECRET_ACCESS_KEY"),
+    },
   });
 
   const pipelineCron = service("pipeline-cron", {
@@ -99,6 +127,6 @@ export default defineRailway(() => {
 
   return project("tag", {
     variables: { managed: true },
-    resources: [db, images, api, web, pipelineWorker, pipelineCron, admin],
+    resources: [db, images, api, web, pipelineWorker, img, pipelineCron, admin],
   });
 });

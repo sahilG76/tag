@@ -155,18 +155,28 @@ def _unique(products: Iterable[FeedProduct]) -> list[FeedProduct]:
     return list(by_id.values())
 
 
-def write_feed(conn: Connection, source_id: UUID, products: Iterable[FeedProduct]) -> ImportReport | None:
+def write_feed(
+    conn: Connection,
+    source_id: UUID,
+    products: Iterable[FeedProduct],
+    *,
+    dropped: int = 0,
+    fetch_started_at: datetime | None = None,
+) -> ImportReport | None:
     """Write a source's complete feed in one transaction, unless the source is paused by then.
 
     Every product is upserted with `last_seen_at` at the run's time, and listed only when valid. Price,
     availability and listing update every run; a department the feed doesn't give keeps its stored value.
     An available product missing from this run and the one before it becomes unavailable. The run's time
     then becomes `sources.last_import_at`, which is how the next run knows what the previous run saw.
+    The run's counts are added to `import_runs` in the same transaction, so a written feed always has its run.
 
     Args:
         conn: Database connection in autocommit mode.
         source_id: The source the feed belongs to.
         products: Every product in the feed. The first of any repeated `external_id` wins.
+        dropped: Products in the feed dropped before writing for having no id.
+        fetch_started_at: When the run started fetching the feed; the transaction's start when None.
 
     Returns:
         What was written, or None when the source is paused and nothing was written.
@@ -227,11 +237,28 @@ def write_feed(conn: Connection, source_id: UUID, products: Iterable[FeedProduct
                 (source_id, previous_run),
             ).rowcount
         conn.execute("update sources set last_import_at = %s where id = %s", (started_at, source_id))
-    return ImportReport(
-        seen=len(feed),
-        inserted=inserted,
-        changed=changed,
-        invalid=sum(not row["listed"] for row in rows),
-        unavailable=unavailable,
-        started_at=started_at,
-    )
+        report = ImportReport(
+            seen=len(feed),
+            inserted=inserted,
+            changed=changed,
+            invalid=sum(not row["listed"] for row in rows),
+            unavailable=unavailable,
+            started_at=started_at,
+        )
+        conn.execute(
+            """
+            insert into import_runs (source_id, started_at, seen, dropped, inserted, changed, invalid, unavailable)
+            values (%s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                source_id,
+                fetch_started_at or started_at,
+                report.seen,
+                dropped,
+                report.inserted,
+                report.changed,
+                report.invalid,
+                report.unavailable,
+            ),
+        )
+    return report

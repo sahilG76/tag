@@ -8,7 +8,6 @@ from psycopg import Connection
 from tag_pipeline import import_health
 from tag_pipeline.admin import sources
 from tag_pipeline.admin.sources import NewSource
-from tag_pipeline.catalog import ImportReport
 from tag_pipeline.jobs import enqueue
 from tag_pipeline.schema import ImportRuns
 
@@ -26,10 +25,15 @@ def _source(db: Connection, name: str = "Brand") -> UUID:
 
 
 def _run(db: Connection, source_id: UUID, days_ago: int, invalid: int = 0) -> None:
-    report = ImportReport(seen=10, inserted=1, changed=2, invalid=invalid, unavailable=3, started_at=NOW)
-    import_health.record_run(db, source_id, NOW - timedelta(days=days_ago), report, dropped=0)
+    started_at = NOW - timedelta(days=days_ago)
     db.execute(
-        "update import_runs set finished_at = started_at + interval '1 minute' where finished_at > started_at + '1 day'"
+        """
+        insert into import_runs (
+          source_id, started_at, finished_at, seen, dropped, inserted, changed, invalid, unavailable
+        )
+        values (%s, %s, %s, 10, 0, 1, 2, %s, 3)
+        """,
+        (source_id, started_at, started_at + timedelta(minutes=1), invalid),
     )
 
 
@@ -105,3 +109,14 @@ def test_an_error_without_an_exception_line_is_summarized_by_its_last_line(db: C
     _job_error(db, source_id, "failed", "worker stopped during attempt 5 of 5\n")
 
     assert import_health.recent_errors(db, per_source=1)[source_id][0].summary == "worker stopped during attempt 5 of 5"
+
+
+def test_errors_from_before_the_latest_run_are_hidden(db: Connection) -> None:
+    source_id = _source(db)
+    old = _job_error(db, source_id, "failed", "PermanentJobError: 404")
+    db.execute("update jobs set created_at = %s where id = %s", (NOW - timedelta(days=3), old))
+    _run(db, source_id, days_ago=1)
+    new = _job_error(db, source_id, "failed", "PermanentJobError: 503")
+    db.execute("update jobs set created_at = %s where id = %s", (NOW, new))
+
+    assert [e.job_id for e in import_health.recent_errors(db, per_source=5)[source_id]] == [new]

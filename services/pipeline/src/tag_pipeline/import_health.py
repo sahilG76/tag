@@ -1,4 +1,4 @@
-"""Import runs in `import_runs`, and what the admin app's Import health page reads about them."""
+"""What the admin app's Import health page reads: runs in `import_runs` and `import_source` job errors."""
 
 import re
 from dataclasses import dataclass
@@ -10,7 +10,6 @@ from psycopg import Connection
 from psycopg.rows import class_row
 
 from tag_pipeline.admin.sources import IMPORT_JOB_KIND
-from tag_pipeline.catalog import ImportReport
 from tag_pipeline.schema import ImportRuns
 
 _EXCEPTION_LINE = re.compile(r"^[\w.]*(Error|Exception)\b")
@@ -42,34 +41,6 @@ class JobError:
         lines = [line.strip() for line in self.error.splitlines() if line.strip()]
         exceptions = [line for line in lines if _EXCEPTION_LINE.match(line)]
         return (exceptions or lines or [""])[-1]
-
-
-def record_run(conn: Connection, source_id: UUID, started_at: datetime, report: ImportReport, dropped: int) -> None:
-    """Store the counts of one import run that wrote its feed.
-
-    Args:
-        conn: Database connection.
-        source_id: The imported source.
-        started_at: When the run started fetching.
-        report: What the run wrote.
-        dropped: Products in the feed dropped before writing for having no id.
-    """
-    conn.execute(
-        """
-        insert into import_runs (source_id, started_at, seen, dropped, inserted, changed, invalid, unavailable)
-        values (%s, %s, %s, %s, %s, %s, %s, %s)
-        """,
-        (
-            source_id,
-            started_at,
-            report.seen,
-            dropped,
-            report.inserted,
-            report.changed,
-            report.invalid,
-            report.unavailable,
-        ),
-    )
 
 
 def failed_validation(run: ImportRuns) -> tuple[int, float]:
@@ -117,9 +88,11 @@ def recent_runs(conn: Connection, per_source: int) -> dict[UUID, list[ImportRuns
 
 
 def recent_errors(conn: Connection, per_source: int) -> dict[UUID, list[JobError]]:
-    """Find each source's latest `import_source` jobs that have an error.
+    """Find each source's latest `import_source` jobs that have an error since its latest successful run.
 
     A job that later succeeds has its error cleared, so these are the failed jobs and those waiting to retry.
+    Jobs queued before the source's latest run in `import_runs` finished are left out: the source has
+    recovered since.
 
     Args:
         conn: Database connection.
@@ -137,6 +110,9 @@ def recent_errors(conn: Connection, per_source: int) -> dict[UUID, list[JobError
           from jobs j
           join sources s on s.id::text = j.payload ->> 'source_id'
           where j.kind = %s and j.error is not null
+            and j.created_at > coalesce(
+              (select max(r.finished_at) from import_runs r where r.source_id = s.id), '-infinity'
+            )
         ) ranked
         where n <= %s
         order by source_id, created_at desc, id desc

@@ -8,7 +8,7 @@ import httpx
 from psycopg import Connection
 from psycopg.rows import class_row
 
-from tag_pipeline import catalog, import_health, shopify
+from tag_pipeline import catalog, shopify
 from tag_pipeline.catalog import ImportReport
 from tag_pipeline.jobs import PermanentJobError
 from tag_pipeline.schema import Sources
@@ -63,7 +63,9 @@ def import_source(
     products = [p for raw in raw_products if (p := shopify.normalize(raw, source.domain, currency)) is not None]
 
     try:
-        report = catalog.write_feed(conn, source.id, products)
+        report = catalog.write_feed(
+            conn, source.id, products, dropped=len(raw_products) - len(products), fetch_started_at=started_at
+        )
     except catalog.SourceGoneError as error:
         raise PermanentJobError(f"source {source_id} was deleted during its import") from error
     except catalog.EmptyFeedError as error:
@@ -71,14 +73,12 @@ def import_source(
     if report is None:
         log.info("source %s (%s) was paused during its import; nothing written", source.id, source.name)
         return None
-    dropped = len(raw_products) - len(products)
-    import_health.record_run(conn, source.id, started_at, report, dropped)
     log.info(
         "imported %s (%s): %d in feed, %d dropped for having no id, %d new, %d changed, %d invalid, %d now unavailable",
         source.name,
         source.id,
         report.seen,
-        dropped,
+        len(raw_products) - len(products),
         report.inserted,
         report.changed,
         report.invalid,

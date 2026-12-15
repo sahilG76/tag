@@ -263,3 +263,22 @@ def test_a_skipped_or_failed_run_is_not_recorded(db: Connection, store: FakeStor
         importer.import_source(db, add(db))
 
     assert db.execute("select count(*) from import_runs").fetchone() == (0,)
+
+
+def test_a_run_that_cannot_be_recorded_writes_nothing(db: Connection, store: FakeStore) -> None:
+    source_id = add(db)
+    db.execute(
+        """
+        create function refuse_import_run() returns trigger language plpgsql as $$
+        begin raise exception 'import_runs refused'; end $$;
+        create trigger refuse_import_run before insert on import_runs execute function refuse_import_run();
+        """
+    )
+    try:
+        with pytest.raises(Exception, match="import_runs refused"):
+            importer.import_source(db, source_id)
+    finally:
+        db.execute("drop trigger refuse_import_run on import_runs; drop function refuse_import_run()")
+
+    assert listed(db) == []
+    assert db.execute("select last_import_at from sources where id = %s", (source_id,)).fetchone() == (None,)

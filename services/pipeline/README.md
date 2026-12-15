@@ -39,7 +39,7 @@ The `import_source` job (`{"source_id": …}`), queued nightly by the cron for e
 - **Write** (`catalog.write_feed`, one transaction): upsert on `(source_id, external_id)` with `content_hash`, a SHA-256 over title, description, `source_images` and product type. Price, availability and listing update every run. A department the feed doesn't give keeps its stored value. Image copying and labeling find their work from `content_hash` themselves; the import queues nothing.
 - **Missing products:** each run stamps `last_seen_at` on every product it sees and then sets `sources.last_import_at` to the run's time. An available product with `last_seen_at` before the previous run's `last_import_at` has missed two runs in a row and becomes `unavailable`. It turns available again when it's back in the feed. An empty feed fails the job instead of counting as a run.
 
-- **Runs:** each run that writes its feed adds a row to `import_runs` (`import_health.record_run`): when it started and finished, and how many products were in the feed (`seen`), dropped for having no id (`dropped`), new, changed, stored unlisted (`invalid`) and newly unavailable. A paused or failed run adds none; its error stays on the job.
+- **Runs:** each run that writes its feed adds a row to `import_runs` in the same transaction (`catalog.write_feed`): when it started and finished, and how many products were in the feed (`seen`), dropped for having no id (`dropped`), new, changed, stored unlisted (`invalid`) and newly unavailable. A paused or failed run adds none; its error stays on the job.
 
 Run one by hand with `insert into jobs (kind, payload) values ('import_source', '{"source_id": "<id>"}')`.
 
@@ -75,7 +75,7 @@ Run it by hand with `insert into jobs (kind) values ('sync_labels')`. The seed (
 [`src/tag_pipeline/admin/`](src/tag_pipeline/admin/), pages named as in [`docs/feature-map.md`](../../docs/feature-map.md):
 
 - **Sources:** add a Shopify or affiliate source, pause or resume it, keep its permission note, and **Import now**, which enqueues an `import_source` job with `{"source_id": …}` unless one is already queued or running for that source. A paused source can't be imported.
-- **Import health:** per source, its last run from `import_runs` (products in the feed, new, changed, failed validation as a count and a %, now unavailable), its last 7 runs, and its last 5 `import_source` jobs with an error (failed, or waiting to retry). At the top, the % failing validation across every source's last run: the "products render consistently" success metric. Failed validation counts products stored unlisted plus those dropped for having no id, out of every product in the feed.
+- **Import health:** per source, its last run from `import_runs` (products in the feed, new, changed, failed validation as a count and a %, now unavailable), its last 7 runs, and its last 5 `import_source` jobs with an error (failed, or waiting to retry) queued since its latest run finished; older errors are hidden once the source has recovered. At the top, the % failing validation across every source's last run: the "products render consistently" success metric. Failed validation counts products stored unlisted plus those dropped for having no id, out of every product in the feed.
 
 The app writes only `sources` and enqueues `jobs`.
 

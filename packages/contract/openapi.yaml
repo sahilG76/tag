@@ -11,82 +11,11 @@ components:
       oneOf:
         - $ref: "#/components/schemas/InvalidAppVersion"
         - $ref: "#/components/schemas/InvalidRequest"
-    DevProductCard:
-      properties:
-        available:
-          description: False once the store stops listing it.
-          type: boolean
-        brand:
-          type:
-            - string
-            - "null"
-        currency:
-          description: ISO 4217 code.
-          example: USD
-          type: string
-        id:
-          format: uuid
-          type: string
-        image:
-          $ref: "#/components/schemas/DevProductImage"
-        priceCents:
-          description: Price in the currency's minor unit.
-          example: 18800
-          type:
-            - integer
-            - "null"
-        store:
-          description: The store's display name.
-          type: string
-        tagged:
-          description: "Whether the viewer has tagged it. Always false: this route has no
-            viewer."
-          type: boolean
-        title:
-          type: string
-      required:
-        - id
-        - title
-        - brand
-        - store
-        - priceCents
-        - currency
-        - image
-        - tagged
-        - available
-      type: object
-    DevProductImage:
-      description: The main photo, or null before images are copied.
-      properties:
-        blurhash:
-          description: Placeholder shown while the image loads.
-          type:
-            - string
-            - "null"
-        height:
-          description: Height in pixels.
-          example: 1350
-          type: integer
-        key:
-          description: The image's key on the CDN.
-          type: string
-        width:
-          description: Width in pixels.
-          example: 1080
-          type: integer
-      required:
-        - key
-        - width
-        - height
-        - blurhash
-      type:
-        - object
-        - "null"
     DevProducts:
       properties:
         products:
           items:
-            $ref: "#/components/schemas/DevProductCard"
+            $ref: "#/components/schemas/ProductCard"
           type: array
       required:
         - products
@@ -143,6 +72,154 @@ components:
         - error
         - issues
       type: object
+    NotFound:
+      properties:
+        error:
+          enum:
+            - not_found
+          type: string
+      required:
+        - error
+      type: object
+    ProductCard:
+      properties:
+        available:
+          description: False once the store stops listing it.
+          type: boolean
+        brand:
+          type:
+            - string
+            - "null"
+        currency:
+          description: ISO 4217 code.
+          example: USD
+          type: string
+        id:
+          format: uuid
+          type: string
+        image:
+          $ref: "#/components/schemas/ProductImage"
+        priceCents:
+          description: Price in the currency's minor unit.
+          example: 18800
+          type:
+            - integer
+            - "null"
+        store:
+          description: The store's display name.
+          type: string
+        tagged:
+          description: Whether the viewer has tagged it. Always false until Tags exist.
+          type: boolean
+        title:
+          type: string
+      required:
+        - id
+        - title
+        - brand
+        - store
+        - priceCents
+        - currency
+        - image
+        - tagged
+        - available
+      type: object
+    ProductDetail:
+      allOf:
+        - $ref: "#/components/schemas/ProductCard"
+        - properties:
+            department:
+              description: Departments the product is sold in.
+              example:
+                - men
+                - women
+              items:
+                type: string
+              type: array
+            extraImages:
+              description: Photos after the main one, in the store's order.
+              items:
+                $ref: "#/components/schemas/ProductExtraImage"
+              type: array
+            fitNote:
+              description: A short note on fit, at most 60 characters.
+              type:
+                - string
+                - "null"
+            outPath:
+              description: Path of the View at [store] link, relative to the API origin.
+              example: /v1/out/01900000-0000-7000-8000-00000000e001
+              type: string
+            styleLabel:
+              $ref: "#/components/schemas/StyleLabel"
+          required:
+            - extraImages
+            - department
+            - fitNote
+            - outPath
+            - styleLabel
+          type: object
+    ProductExtraImage:
+      properties:
+        height:
+          description: Height in pixels.
+          example: 1350
+          type: integer
+        key:
+          description: The image's key on the CDN.
+          type: string
+        width:
+          description: Width in pixels.
+          example: 1080
+          type: integer
+      required:
+        - key
+        - width
+        - height
+      type: object
+    ProductImage:
+      description: The main photo, or null before images are copied.
+      properties:
+        blurhash:
+          description: Placeholder shown while the image loads.
+          type:
+            - string
+            - "null"
+        height:
+          description: Height in pixels.
+          example: 1350
+          type: integer
+        key:
+          description: The image's key on the CDN.
+          type: string
+        width:
+          description: Width in pixels.
+          example: 1080
+          type: integer
+      required:
+        - key
+        - width
+        - height
+        - blurhash
+      type:
+        - object
+        - "null"
+    StyleLabel:
+      description: The product's highest-weight visible style label. Null unless the
+        viewer has tagged it.
+      properties:
+        id:
+          format: uuid
+          type: string
+        name:
+          example: Minimal
+          type: string
+      required:
+        - id
+        - name
+      type:
+        - object
+        - "null"
     UpgradeRequired:
       properties:
         error:
@@ -222,4 +299,45 @@ paths:
       summary: Report API and database health
       tags:
         - health
+  /v1/products/{id}:
+    get:
+      description: Unlisted products stay readable, so existing Tags keep working.
+        Served only outside production, without a session, until sign-in exists.
+      operationId: getProduct
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductDetail"
+          description: The product.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotFound"
+          description: No product has this id.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      summary: Get a product for Tag detail
+      tags:
+        - products
 webhooks: {}

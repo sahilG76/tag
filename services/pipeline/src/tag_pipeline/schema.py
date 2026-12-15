@@ -194,6 +194,7 @@ class Products(BaseModel):
     last_seen_at: datetime
     refreshed_at: datetime | None
     search: str | None
+    source_images: JsonValue
 
 
 class Profiles(BaseModel):

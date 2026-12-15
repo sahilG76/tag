@@ -7,7 +7,7 @@ Python (uv): catalog import, images, LLM labeling, label growth, admin app (Stre
 | Railway service | Command | What it does |
 |---|---|---|
 | `pipeline-worker` | `tag-pipeline-worker` | Always on. Claims `jobs` rows with `FOR UPDATE SKIP LOCKED` and runs their handler. Serves `GET /health` on `PORT` (private network): 200 while the run loop is making progress, 503 once it has not for 2 minutes. A watchdog exits the process at that point, so Railway restarts it |
-| `pipeline-cron` | `tag-pipeline-cron` | Railway cron (07:00 UTC). Enqueues each job kind due today, unless one is already queued or running, then exits |
+| `pipeline-cron` | `tag-pipeline-cron` | Railway cron (07:00 UTC). Enqueues each job kind due today and an `import_source` job per active Shopify source, unless one is already queued or running, then exits |
 | `admin` | `tag-pipeline-admin` | The admin app (Streamlit) on the public Railway domain, behind Google sign-in and an email allowlist. Health check `GET /_stcore/health` |
 
 All three build from [`Dockerfile`](Dockerfile) with the repo root as the build context.
@@ -23,9 +23,22 @@ All three build from [`Dockerfile`](Dockerfile) with the repo root as the build 
 - **Other errors** in the loop (schema missing, a row that does not validate) are logged, and the worker reconnects after 5 s instead of exiting.
 - **Hangs:** connections time out after 10 s, use TCP keepalives (a dead peer is noticed in about a minute), and cancel any statement after 5 minutes. If the loop still makes no progress for 2 minutes (no poll, lock renewal or error backoff), the watchdog exits the process with code 1 and Railway's ON_FAILURE policy restarts it.
 - **Shutdown:** on SIGTERM the worker finishes its current job. A result that could not be recorded because a connection broke is written once on a fresh connection, or logged at error level if that fails (the job is then reclaimed once stale).
-- **Schedules** live in `cron.SCHEDULES`. Today the only one is `heartbeat`, daily.
+- **Schedules** live in `cron.SCHEDULES`. Today the only one is `heartbeat`, daily. Imports are scheduled per source by `cron.enqueue_imports`.
 - **On every deploy** the worker enqueues `worker.STARTUP_JOBS` (today `sync_labels`) as it starts, unless one is already pending, before it starts the watchdog. A database that is unreachable or not migrated yet is logged and skipped.
 - **Enqueue once:** `jobs.enqueue_unless_pending` (used by the cron and the startup jobs) only tries its per-kind advisory lock. A caller that finds it held skips, since the holder is enqueuing the same kind.
+
+## Shopify import
+
+The `import_source` job (`{"source_id": …}`), queued nightly by the cron for every active Shopify source and by **Import now** in the admin app. Per [Tech Spec §4.1](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de):
+
+- **Paused sources** are skipped: the status is checked when the job starts and again, under a row lock, when the feed is written. Affiliate sources fail without retrying until their importer exists.
+- **Fetch** (`shopify.py`): the store's `/meta.json` for its currency, then `/products.json?limit=250&page=N` until a short page, at most 2 requests per second, with the User-Agent `shopify.USER_AGENT` (names Tag and the repo, no personal contact). More than 400 pages fails the job.
+- **Normalize:** price is the lowest variant price in cents; available when any variant is; department (men, women, unisex) only from whole tags such as `Women` or `gender:men`; photos in the store's order go to `products.source_images` (`[{url, width, height}]`).
+- **Validate:** a main image on `https://`, a title, a price above 0 and a store. A product that fails is stored with `listed = false` and counted in the log line.
+- **Write** (`catalog.write_feed`, one transaction): upsert on `(source_id, external_id)` with `content_hash`, a SHA-256 over title, description, `source_images` and product type. Price, availability and listing update every run. A department the feed doesn't give keeps its stored value. Image copying and labeling find their work from `content_hash` themselves; the import queues nothing.
+- **Missing products:** each run stamps `last_seen_at` on every product it sees and then sets `sources.last_import_at` to the run's time. An available product with `last_seen_at` before the previous run's `last_import_at` has missed two runs in a row and becomes `unavailable`. It turns available again when it's back in the feed. An empty feed fails the job instead of counting as a run.
+
+Run one by hand with `insert into jobs (kind, payload) values ('import_source', '{"source_id": "<id>"}')`.
 
 ## Labels
 

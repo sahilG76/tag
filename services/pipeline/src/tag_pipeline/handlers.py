@@ -2,10 +2,13 @@
 
 import logging
 from collections.abc import Callable, Mapping
+from uuid import UUID
 
 from psycopg import Connection
 
-from tag_pipeline import labels
+from tag_pipeline import importer, labels
+from tag_pipeline.admin.sources import IMPORT_JOB_KIND
+from tag_pipeline.jobs import PermanentJobError
 from tag_pipeline.schema import Jobs
 
 log = logging.getLogger(__name__)
@@ -39,7 +42,26 @@ def sync_labels(conn: Connection, job: Jobs) -> None:
     )
 
 
+def import_source(conn: Connection, job: Jobs) -> None:
+    """Import the source named by the payload's `source_id`, unless it is paused when the job runs.
+
+    Args:
+        conn: Database connection.
+        job: The claimed job.
+
+    Raises:
+        PermanentJobError: The payload has no valid `source_id`, or the source can't be imported.
+    """
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    try:
+        source_id = UUID(str(payload["source_id"]))
+    except (KeyError, ValueError) as error:
+        raise PermanentJobError(f"payload has no valid source_id: {job.payload!r}") from error
+    importer.import_source(conn, source_id)
+
+
 HANDLERS: Mapping[str, Handler] = {
     "heartbeat": heartbeat,
     "sync_labels": sync_labels,
+    IMPORT_JOB_KIND: import_source,
 }

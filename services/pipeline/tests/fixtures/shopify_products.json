@@ -1,0 +1,48 @@
+{
+  "products": [
+    {
+      "id": 1001,
+      "title": "Wool Overshirt",
+      "handle": "wool-overshirt",
+      "body_html": "<p>A heavy wool overshirt.</p>",
+      "vendor": "Example Goods",
+      "product_type": "Shirts",
+      "tags": ["gender:Men", "outerwear", "FW26"],
+      "variants": [
+        {"id": 1, "price": "148.00", "available": false},
+        {"id": 2, "price": "128.50", "available": true}
+      ],
+      "images": [
+        {"id": 12, "position": 2, "src": "https://cdn.shopify.com/s/files/overshirt-back.jpg?v=1", "width": 1600, "height": 2000},
+        {"id": 11, "position": 1, "src": "//cdn.shopify.com/s/files/overshirt-front.jpg?v=1", "width": 1600, "height": 2000}
+      ]
+    },
+    {
+      "id": 1002,
+      "title": "Linen Dress",
+      "handle": "linen-dress",
+      "body_html": "<p>Washed linen.</p>",
+      "vendor": "Example Goods",
+      "product_type": "Dresses",
+      "tags": "Womens, summer",
+      "variants": [{"id": 3, "price": "210.00", "available": false}],
+      "images": [{"id": 21, "position": 1, "src": "https://cdn.shopify.com/s/files/dress.jpg?v=3", "width": 1200, "height": 1800}]
+    },
+    {
+      "id": 1003,
+      "title": "Gift Card",
+      "handle": "gift-card",
+      "body_html": "",
+      "vendor": "Example Goods",
+      "product_type": "Gift Card",
+      "tags": [],
+      "variants": [{"id": 4, "price": "0.00", "available": true}],
+      "images": []
+    },
+    {
+      "title": "Broken row without an id",
+      "variants": [],
+      "images": []
+    }
+  ]
+}

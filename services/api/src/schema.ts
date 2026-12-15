@@ -158,6 +158,7 @@ export interface Products {
   last_seen_at: Generated<Timestamp>;
   refreshed_at: Timestamp | null;
   search: string | null;
+  source_images: Generated<Json>;
 }
 
 export interface Profiles {

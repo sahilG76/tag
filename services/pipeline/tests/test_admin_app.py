@@ -1,0 +1,173 @@
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from psycopg import Connection
+from streamlit.testing.v1 import AppTest
+
+from tag_pipeline.admin import sources
+from tag_pipeline.admin.main import APP_SCRIPT
+from tag_pipeline.admin.sources import NewSource
+
+ADMIN = {"is_logged_in": True, "email": "admin@example.com", "email_verified": True}
+
+
+@pytest.fixture
+def db(conn: Connection, database_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[Connection]:
+    conn.execute("truncate sources cascade")
+    for name in ("RAILWAY_ENVIRONMENT_ID", "RAILWAY_PUBLIC_DOMAIN", "ADMIN_DEV_EMAIL", "PORT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setenv("ADMIN_ALLOWED_EMAILS", "admin@example.com, ops@example.com")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "client-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "client-secret")
+    yield conn
+
+
+def _run(user: dict[str, Any]) -> AppTest:
+    app = AppTest.from_file(str(APP_SCRIPT), default_timeout=10)
+    app.user = user
+    return app.run()
+
+
+def _texts(app: AppTest) -> str:
+    parts = [e.value for e in (*app.title, *app.markdown, *app.caption, *app.error, *app.info, *app.warning)]
+    return "\n".join(str(p) for p in parts)
+
+
+def _button(app: AppTest, label: str) -> Any:
+    return next(b for b in app.button if b.label == label)
+
+
+def test_signed_out_sees_only_sign_in(db: Connection) -> None:
+    app = _run({"is_logged_in": False})
+
+    assert [b.label for b in app.button] == ["Sign in with Google"]
+    assert "Sources" not in _texts(app)
+
+
+def test_refuses_an_email_not_on_the_allowlist(db: Connection) -> None:
+    sources.add_source(db, NewSource(kind="shopify", name="Secret Brand", domain="brand.example.com"))
+
+    app = _run({**ADMIN, "email": "stranger@example.com"})
+
+    assert "isn't allowed" in _texts(app)
+    assert "Secret Brand" not in _texts(app)
+    assert [b.label for b in app.button] == ["Sign out"]
+
+
+def test_refuses_an_unverified_email(db: Connection) -> None:
+    app = _run({**ADMIN, "email_verified": False})
+
+    assert "isn't allowed" in _texts(app)
+
+
+def test_refuses_everyone_until_google_is_configured(db: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GOOGLE_CLIENT_SECRET")
+
+    app = _run(ADMIN)
+
+    assert "Sign-in isn't set up yet" in _texts(app)
+    assert not app.button
+
+
+def test_allowlisted_admin_sees_sources(db: Connection) -> None:
+    app = _run({**ADMIN, "email": "Ops@Example.com"})
+
+    assert app.title[0].value == "Sources"
+    assert "No sources yet" in _texts(app)
+    assert "Signed in as ops@example.com" in _texts(app)
+
+
+def test_dev_sign_in_skips_google_but_not_the_allowlist(db: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADMIN_DEV_EMAIL", "admin@example.com")
+    assert _run({"is_logged_in": False}).title[0].value == "Sources"
+
+    monkeypatch.setenv("ADMIN_DEV_EMAIL", "stranger@example.com")
+    assert "isn't allowed" in _texts(_run({"is_logged_in": False}))
+
+
+def test_adds_a_brand_and_imports_it(db: Connection) -> None:
+    app = _run(ADMIN)
+
+    app.text_input(key="add_name").input("Example Brand")
+    app.text_input(key="add_domain").input("https://www.brand.example.com/")
+    app.text_area(key="add_note").input("Founder said yes by email")
+    _button(app, "Add source").click().run()
+
+    [added] = sources.list_sources(db)
+    assert (added.kind, added.name, added.domain, added.permission_note) == (
+        "shopify",
+        "Example Brand",
+        "brand.example.com",
+        "Founder said yes by email",
+    )
+    assert "Example Brand" in _texts(app)
+    assert app.text_input(key="add_name").value == ""
+
+    app.button(key=f"import-{added.id}").click().run()
+
+    jobs = db.execute("select kind, payload, status from jobs").fetchall()
+    assert jobs == [("import_source", {"source_id": str(added.id)}, "queued")]
+    queued = app.button(key=f"import-{added.id}")
+    assert queued.label == "Import queued"
+    assert queued.disabled
+
+
+def test_shows_why_a_source_was_not_added(db: Connection) -> None:
+    app = _run(ADMIN)
+
+    app.radio(key="add_kind").set_value("affiliate")
+    app.text_input(key="add_name").input("Feed Brand")
+    app.text_input(key="add_domain").input("feed.example.com")
+    _button(app, "Add source").click().run()
+
+    assert "An affiliate source needs a feed URL" in _texts(app)
+    assert sources.list_sources(db) == []
+    assert app.text_input(key="add_name").value == "Feed Brand"
+
+
+def test_pauses_a_source_and_blocks_its_import(db: Connection) -> None:
+    source = sources.add_source(db, NewSource(kind="shopify", name="Brand", domain="brand.example.com"))
+    app = _run(ADMIN)
+
+    app.button(key=f"status-{source.id}").click().run()
+
+    assert sources.list_sources(db)[0].status == "paused"
+    assert app.button(key=f"status-{source.id}").label == "Resume"
+    assert app.button(key=f"import-{source.id}").disabled
+
+
+def test_saves_a_permission_note(db: Connection) -> None:
+    source = sources.add_source(db, NewSource(kind="shopify", name="Brand", domain="brand.example.com"))
+    app = _run(ADMIN)
+
+    app.text_area(key=f"note-{source.id}").input("Signed affiliate terms")
+    app.button(key=f"save-note-{source.id}").click().run()
+
+    assert sources.list_sources(db)[0].permission_note == "Signed affiliate terms"
+
+
+def test_import_now_on_a_source_paused_elsewhere_explains_instead_of_failing(db: Connection) -> None:
+    source = sources.add_source(db, NewSource(kind="shopify", name="Brand", domain="brand.example.com"))
+    app = _run(ADMIN)
+    sources.set_status(db, source.id, "paused")
+
+    app.button(key=f"import-{source.id}").click().run()
+
+    assert not app.exception
+    assert [t.value for t in app.toast] == ["Brand is paused. Resume it to import."]
+    assert db.execute("select count(*) from jobs").fetchone() == (0,)
+    assert app.button(key=f"import-{source.id}").disabled
+
+
+def test_actions_on_a_source_removed_elsewhere_explain_instead_of_failing(db: Connection) -> None:
+    source = sources.add_source(db, NewSource(kind="shopify", name="Brand", domain="brand.example.com"))
+    app = _run(ADMIN)
+    db.execute("delete from sources where id = %s", (source.id,))
+
+    app.button(key=f"save-note-{source.id}").click().run()
+
+    assert not app.exception
+    assert [t.value for t in app.toast] == ["That source no longer exists. The list is now up to date."]
+    assert "No sources yet" in _texts(app)

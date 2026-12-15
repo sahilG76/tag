@@ -16,17 +16,22 @@ export interface SessionEnv {
 
 /**
  * Requires a session from a bearer token (iOS) or the session cookie (web), and gives handlers the
- * user as `c.get("user")` and the session as `c.get("session")`.
+ * user as `c.get("user")` and the session as `c.get("session")`. When Better Auth extends the
+ * session, the renewed session cookie is passed on in the response.
  *
  * @param auth - The Better Auth instance that issued the session.
  * @returns Middleware answering `401` with `{ error: "unauthorized" }` when there is no valid session.
  */
 export function requireSession(auth: Auth): MiddlewareHandler<SessionEnv> {
   return async (c, next) => {
-    const result = await auth.api.getSession({ headers: c.req.raw.headers });
+    const { headers, response: result } = await auth.api.getSession({
+      headers: c.req.raw.headers,
+      returnHeaders: true,
+    });
     if (!result) return c.json({ error: "unauthorized" as const }, 401);
     c.set("user", result.user);
     c.set("session", result.session);
-    return next();
+    await next();
+    for (const cookie of headers.getSetCookie()) c.res.headers.append("set-cookie", cookie);
   };
 }

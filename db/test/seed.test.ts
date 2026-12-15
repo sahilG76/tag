@@ -260,7 +260,7 @@ describe("seed on a database seeded before labels had fixed ids", () => {
   });
 });
 
-describe("seed on a database with real profiles", () => {
+describe("seed on a database with a real, onboarded user", () => {
   let database: ScratchDatabase;
 
   beforeAll(async () => {
@@ -279,9 +279,32 @@ describe("seed on a database with real profiles", () => {
 
   it("refuses and writes nothing", async () => {
     await expect(seed(database.client)).rejects.toThrow(
-      "refusing to seed: the database has 1 profiles the seed did not create",
+      "refusing to seed: the database has 1 users the seed did not create",
     );
     expect(await count(database.client, "products")).toBe(0);
     expect(await count(database.client, "profiles")).toBe(1);
+  });
+});
+
+describe("seed on a database with a signed-in user who hasn't onboarded", () => {
+  let database: ScratchDatabase;
+
+  beforeAll(async () => {
+    database = await migratedDatabase();
+    await database.client.query(
+      `insert into "user" ("name", "email", "emailVerified") values ('Real', 'signed.in@example.com', true)`,
+    );
+  });
+
+  afterAll(async () => {
+    await database?.drop();
+  });
+
+  it("refuses and writes nothing", async () => {
+    await expect(seed(database.client)).rejects.toThrow(
+      "refusing to seed: the database has 1 users the seed did not create",
+    );
+    expect(await count(database.client, "products")).toBe(0);
+    expect(await count(database.client, "profiles")).toBe(0);
   });
 });

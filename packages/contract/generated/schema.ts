@@ -108,7 +108,7 @@ export interface components {
         };
         AppleAuthorizationError: {
             /** @enum {string} */
-            error: "no_apple_account" | "invalid_authorization_code" | "apple_unavailable";
+            error: "no_apple_account" | "invalid_authorization_code" | "apple_account_mismatch" | "apple_unavailable";
         };
         BadRequest: components["schemas"]["InvalidAppVersion"] | components["schemas"]["InvalidRequest"];
         DevProducts: {
@@ -442,7 +442,7 @@ export interface operations {
                     "application/json": components["schemas"]["AppleAuthorizationError"];
                 };
             };
-            /** @description Apple refused the code: it expired, was used already, or is for another app. */
+            /** @description Apple refused the code (it expired, was used already, or is for another app), or the code belongs to a different Apple account than the signed-in user's. */
             422: {
                 headers: {
                     [name: string]: unknown;

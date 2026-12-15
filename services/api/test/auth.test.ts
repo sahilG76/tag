@@ -255,6 +255,29 @@ describe("session middleware", () => {
     expect((await getMe(app, { authorization })).status).toBe(401);
   });
 
+  it("renews the session cookie when it refreshes the session", async () => {
+    const { app } = testApp(db, mock);
+    const res = await signInWithIdToken(
+      app,
+      "google",
+      await mock.googleIdToken({ email: uniqueEmail("google") }),
+    );
+    const cookie = sessionCookie(res);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    try {
+      const me = await getMe(app, { cookie });
+
+      expect(me.status).toBe(200);
+      const renewed = me.headers.getSetCookie().find((c) => c.includes("session_token="));
+      expect(renewed).toBeDefined();
+      const maxAge = Number(/Max-Age=(\d+)/i.exec(renewed ?? "")?.[1]);
+      expect(maxAge).toBeGreaterThan(6 * 24 * 60 * 60);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("still refuses a cookie sign-out from an untrusted origin", async () => {
     const { app } = testApp(db, mock);
     const res = await signInWithIdToken(
@@ -336,18 +359,19 @@ describe("sign-in with a redirect (web)", () => {
     expect(url.searchParams.get("response_mode")).toBe("form_post");
   });
 
-  it("signs a fresh Apple client secret for a web sign-in long after startup", async () => {
-    const env = loadAuthEnv({
-      BETTER_AUTH_SECRET: testSecret,
-      BETTER_AUTH_URL: "http://localhost:3000",
-      WEB_ORIGINS: webOrigin,
-      APPLE_SERVICE_ID: appleServiceId,
-      APPLE_TEAM_ID: "TEAMID0001",
-      APPLE_KEY_ID: mock.appleKeyId,
-      APPLE_PRIVATE_KEY: mock.applePrivateKey,
-    });
-    const config = loadAuthConfig(env);
-    const app = createApp({
+  function appleWebApp() {
+    const config = loadAuthConfig(
+      loadAuthEnv({
+        BETTER_AUTH_SECRET: testSecret,
+        BETTER_AUTH_URL: "http://localhost:3000",
+        WEB_ORIGINS: webOrigin,
+        APPLE_SERVICE_ID: appleServiceId,
+        APPLE_TEAM_ID: "TEAMID0001",
+        APPLE_KEY_ID: mock.appleKeyId,
+        APPLE_PRIVATE_KEY: mock.applePrivateKey,
+      }),
+    );
+    return createApp({
       db,
       auth: createAuth(db, config),
       apple: config.apple,
@@ -355,45 +379,72 @@ describe("sign-in with a redirect (web)", () => {
       minAppVersion: "0.0.0",
       devRoutes: false,
     });
+  }
+
+  async function appleWebSignIn(app: App) {
+    const start = await app.request("/api/auth/sign-in/social", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: webOrigin },
+      body: JSON.stringify({ provider: "apple", callbackURL: `${webOrigin}/welcome` }),
+    });
+    const authorizeUrl = new URL(((await start.json()) as { url: string }).url);
+    mock.appleTokenResponse = {
+      status: 200,
+      body: {
+        access_token: "apple-access-token",
+        token_type: "Bearer",
+        expires_in: 3600,
+        refresh_token: "apple-web-refresh-token",
+        id_token: await mock.appleIdToken({
+          aud: appleServiceId,
+          email: uniqueEmail("apple"),
+          nonce: authorizeUrl.searchParams.get("nonce") ?? undefined,
+        }),
+      },
+    };
+    const state = authorizeUrl.searchParams.get("state") ?? "";
+    const callback = await app.request(
+      `/api/auth/callback/apple?code=web-code&state=${encodeURIComponent(state)}`,
+      { headers: { cookie: sessionCookie(start) } },
+    );
+    expect(callback.status).toBe(302);
+    expect(callback.headers.get("location")).toBe(`${webOrigin}/welcome`);
+    const clientSecret = mock.tokenRequests.at(-1)?.body.get("client_secret") ?? "";
+    const { payload } = await jwtVerify(
+      clientSecret,
+      await importSPKI(mock.applePublicKey, "ES256"),
+      { issuer: "TEAMID0001", subject: appleServiceId, audience: "https://appleid.apple.com" },
+    );
+    return { clientSecret, iat: payload.iat ?? 0, exp: payload.exp ?? 0 };
+  }
+
+  it("signs a fresh Apple client secret for a web sign-in long after startup", async () => {
+    const app = appleWebApp();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.now() + 200 * 24 * 60 * 60 * 1000);
     try {
-      const start = await app.request("/api/auth/sign-in/social", {
-        method: "POST",
-        headers: { "content-type": "application/json", origin: webOrigin },
-        body: JSON.stringify({ provider: "apple", callbackURL: `${webOrigin}/welcome` }),
-      });
-      const authorizeUrl = new URL(((await start.json()) as { url: string }).url);
-      mock.appleTokenResponse = {
-        status: 200,
-        body: {
-          access_token: "apple-access-token",
-          token_type: "Bearer",
-          expires_in: 3600,
-          refresh_token: "apple-web-refresh-token",
-          id_token: await mock.appleIdToken({
-            aud: appleServiceId,
-            email: uniqueEmail("apple"),
-            nonce: authorizeUrl.searchParams.get("nonce") ?? undefined,
-          }),
-        },
-      };
-      const state = authorizeUrl.searchParams.get("state") ?? "";
+      const { iat } = await appleWebSignIn(app);
 
-      const callback = await app.request(
-        `/api/auth/callback/apple?code=web-code&state=${encodeURIComponent(state)}`,
-        { headers: { cookie: sessionCookie(start) } },
-      );
+      expect(Math.abs(iat - Math.floor(Date.now() / 1000))).toBeLessThan(60);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
-      expect(callback.status).toBe(302);
-      expect(callback.headers.get("location")).toBe(`${webOrigin}/welcome`);
-      const clientSecret = mock.tokenRequests.at(-1)?.body.get("client_secret") ?? "";
-      const { payload } = await jwtVerify(
-        clientSecret,
-        await importSPKI(mock.applePublicKey, "ES256"),
-        { issuer: "TEAMID0001", subject: appleServiceId, audience: "https://appleid.apple.com" },
-      );
-      expect(Math.abs((payload.iat ?? 0) - Math.floor(Date.now() / 1000))).toBeLessThan(60);
+  it("signs a new Apple client secret on each callback, after the first has expired", async () => {
+    const app = appleWebApp();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const first = await appleWebSignIn(app);
+      vi.setSystemTime(Date.now() + 10 * 60 * 1000);
+      const now = Math.floor(Date.now() / 1000);
+      expect(first.exp).toBeLessThan(now);
+
+      const second = await appleWebSignIn(app);
+
+      expect(second.clientSecret).not.toBe(first.clientSecret);
+      expect(Math.abs(second.iat - now)).toBeLessThan(60);
+      expect(second.exp).toBeGreaterThan(now);
     } finally {
       vi.useRealTimers();
     }
@@ -425,14 +476,36 @@ describe("sign-in with a redirect (web)", () => {
 
 describe("POST /v1/me/apple-authorization", () => {
   async function signedInWithApple(app: App) {
+    const sub = `apple-${randomUUID()}`;
     const res = await signInWithIdToken(
       app,
       "apple",
-      await mock.appleIdToken({ email: uniqueEmail("apple") }),
+      await mock.appleIdToken({ sub, email: uniqueEmail("apple") }),
     );
     const authorization = `Bearer ${res.headers.get("set-auth-token")}`;
     const me = await getMe(app, { authorization });
-    return { authorization, userId: ((await me.json()) as { id: string }).id };
+    return { authorization, sub, userId: ((await me.json()) as { id: string }).id };
+  }
+
+  async function appleTokens(sub: string, claims: Record<string, unknown> = {}) {
+    return {
+      status: 200,
+      body: {
+        access_token: "apple-access-token",
+        refresh_token: "apple-refresh-token",
+        id_token: await mock.appleIdToken({ sub, ...claims }),
+      },
+    };
+  }
+
+  async function storedRefreshToken(userId: string) {
+    const { refreshToken } = await db
+      .selectFrom("account")
+      .select("refreshToken")
+      .where("userId", "=", userId)
+      .where("providerId", "=", "apple")
+      .executeTakeFirstOrThrow();
+    return refreshToken;
   }
 
   function postCode(app: App, authorization: string | undefined, authorizationCode = "apple-code") {
@@ -448,8 +521,8 @@ describe("POST /v1/me/apple-authorization", () => {
 
   it("stores Apple's refresh token, encrypted", async () => {
     const { app, auth } = testApp(db, mock);
-    const { authorization, userId } = await signedInWithApple(app);
-    mock.appleTokenResponse = { status: 200, body: { refresh_token: "apple-refresh-token" } };
+    const { authorization, sub, userId } = await signedInWithApple(app);
+    mock.appleTokenResponse = await appleTokens(sub);
 
     const res = await postCode(app, authorization);
 
@@ -478,6 +551,56 @@ describe("POST /v1/me/apple-authorization", () => {
     expect(
       await symmetricDecrypt({ key: (await auth.$context).secretConfig, data: refreshToken ?? "" }),
     ).toBe("apple-refresh-token");
+  });
+
+  it("answers 422 when the code belongs to another Apple account", async () => {
+    const { app } = testApp(db, mock);
+    const { authorization, userId } = await signedInWithApple(app);
+    mock.appleTokenResponse = await appleTokens(`apple-${randomUUID()}`);
+
+    const res = await postCode(app, authorization);
+
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: "apple_account_mismatch" });
+    expect(await storedRefreshToken(userId)).toBeNull();
+  });
+
+  it.each([
+    ["no ID token", async () => ({ status: 200, body: { refresh_token: "apple-refresh-token" } })],
+    [
+      "an ID token signed by an unpublished key",
+      async () => ({
+        status: 200,
+        body: {
+          refresh_token: "apple-refresh-token",
+          id_token: await mock.forgedIdToken("https://appleid.apple.com", appleBundleId),
+        },
+      }),
+    ],
+  ])("refuses Apple's answer with %s", async (_, response) => {
+    const { app } = testApp(db, mock);
+    const { authorization, userId } = await signedInWithApple(app);
+    mock.appleTokenResponse = await response();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await postCode(app, authorization);
+
+    expect(res.status).toBe(503);
+    expect(await storedRefreshToken(userId)).toBeNull();
+    log.mockRestore();
+  });
+
+  it("refuses an ID token issued to another app", async () => {
+    const { app } = testApp(db, mock);
+    const { authorization, sub, userId } = await signedInWithApple(app);
+    mock.appleTokenResponse = await appleTokens(sub, { aud: "com.someone.else" });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await postCode(app, authorization);
+
+    expect(res.status).toBe(503);
+    expect(await storedRefreshToken(userId)).toBeNull();
+    log.mockRestore();
   });
 
   it("answers 422 when Apple refuses the code", async () => {

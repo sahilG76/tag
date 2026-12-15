@@ -1,6 +1,10 @@
 import { z } from "@hono/zod-openapi";
 import { symmetricEncrypt } from "better-auth/crypto";
-import { AppleTokenError, exchangeAppleAuthorizationCode } from "../auth/apple.js";
+import {
+  AppleTokenError,
+  type AppleTokens,
+  exchangeAppleAuthorizationCode,
+} from "../auth/apple.js";
 import type { AppleConfig, Auth } from "../auth/auth.js";
 import type { Db } from "../db.js";
 import { requireSession, type SessionEnv } from "../middleware/session.js";
@@ -39,7 +43,12 @@ const AppleAuthorizationSchema = z
 
 const AppleAuthorizationErrorSchema = z
   .object({
-    error: z.enum(["no_apple_account", "invalid_authorization_code", "apple_unavailable"]),
+    error: z.enum([
+      "no_apple_account",
+      "invalid_authorization_code",
+      "apple_account_mismatch",
+      "apple_unavailable",
+    ]),
   })
   .openapi("AppleAuthorizationError");
 
@@ -63,7 +72,8 @@ const postAppleAuthorizationRoute = defineRoute({
       content: { "application/json": { schema: AppleAuthorizationErrorSchema } },
     },
     422: {
-      description: "Apple refused the code: it expired, was used already, or is for another app.",
+      description:
+        "Apple refused the code (it expired, was used already, or is for another app), or the code belongs to a different Apple account than the signed-in user's.",
       content: { "application/json": { schema: AppleAuthorizationErrorSchema } },
     },
     503: {
@@ -98,7 +108,7 @@ export function meRoutes({ db, auth, apple }: MeRoutesDeps) {
       const userId = c.get("user").id;
       const account = await db
         .selectFrom("account")
-        .select("id")
+        .select(["id", "accountId"])
         .where("userId", "=", userId)
         .where("providerId", "=", "apple")
         .executeTakeFirst();
@@ -107,9 +117,9 @@ export function meRoutes({ db, auth, apple }: MeRoutesDeps) {
         return c.json({ error: "apple_unavailable" as const }, 503);
       }
 
-      let refreshToken: string;
+      let tokens: AppleTokens;
       try {
-        refreshToken = await exchangeAppleAuthorizationCode(
+        tokens = await exchangeAppleAuthorizationCode(
           apple.signingKey,
           apple.bundleId,
           c.req.valid("json").authorizationCode,
@@ -127,11 +137,18 @@ export function meRoutes({ db, auth, apple }: MeRoutesDeps) {
         return c.json({ error: "apple_unavailable" as const }, 503);
       }
 
+      if (tokens.subject !== account.accountId) {
+        return c.json({ error: "apple_account_mismatch" as const }, 422);
+      }
+
       const context = await auth.$context;
       await db
         .updateTable("account")
         .set({
-          refreshToken: await symmetricEncrypt({ key: context.secretConfig, data: refreshToken }),
+          refreshToken: await symmetricEncrypt({
+            key: context.secretConfig,
+            data: tokens.refreshToken,
+          }),
           updatedAt: new Date(),
         })
         .where("id", "=", account.id)

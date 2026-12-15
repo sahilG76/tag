@@ -1,4 +1,6 @@
 import { createPrivateKey, sign } from "node:crypto";
+import { getApplePublicKey } from "better-auth/social-providers";
+import { jwtVerify } from "jose";
 
 /** Apple's token endpoint, used to exchange an authorization code for a refresh token. */
 export const APPLE_TOKEN_URL = "https://appleid.apple.com/auth/token";
@@ -61,7 +63,7 @@ export class AppleTokenError extends Error {
   constructor(
     /** Apple's HTTP status, or `0` when Apple didn't answer. */
     readonly status: number,
-    /** Apple's `error` field, or `timeout`, `network` or `missing_refresh_token`. */
+    /** Apple's `error` field, or `timeout`, `network`, `missing_refresh_token` or `invalid_id_token`. */
     readonly code: string,
   ) {
     super(`Apple token endpoint: ${status} ${code}`);
@@ -69,25 +71,48 @@ export class AppleTokenError extends Error {
   }
 }
 
+/** What an authorization code exchange returns. */
+export interface AppleTokens {
+  refreshToken: string;
+  /** The `sub` of Apple's verified ID token: the Apple account the code belongs to. */
+  subject: string;
+}
+
+async function verifiedSubject(idToken: unknown, bundleId: string): Promise<string> {
+  if (typeof idToken !== "string") throw new AppleTokenError(200, "invalid_id_token");
+  try {
+    const { payload } = await jwtVerify(idToken, (header) => getApplePublicKey(header.kid ?? ""), {
+      issuer: "https://appleid.apple.com",
+      audience: bundleId,
+      algorithms: ["RS256"],
+    });
+    if (!payload.sub) throw new Error("no subject");
+    return payload.sub;
+  } catch {
+    throw new AppleTokenError(200, "invalid_id_token");
+  }
+}
+
 /**
  * Exchanges a native Sign in with Apple authorization code for Apple's refresh token, which is
- * needed later to revoke the user's tokens when they delete their account.
+ * needed later to revoke the user's tokens when they delete their account. Apple's ID token in
+ * the same answer is verified against Apple's keys, to tell which Apple account the code is for.
  *
  * @param key - The Sign in with Apple key.
  * @param bundleId - The app's bundle id, the client id the code was issued to.
  * @param authorizationCode - The code from `ASAuthorizationAppleIDCredential.authorizationCode`.
  * @param timeoutMs - How long to wait for Apple.
- * @returns The refresh token.
- * @throws AppleTokenError when Apple refuses the code, answers without a refresh token, or doesn't answer in time.
+ * @returns The refresh token and the Apple account it belongs to.
+ * @throws AppleTokenError when Apple refuses the code, answers without a refresh token or a valid ID token, or doesn't answer in time.
  */
 export async function exchangeAppleAuthorizationCode(
   key: AppleSigningKey,
   bundleId: string,
   authorizationCode: string,
   timeoutMs = APPLE_TOKEN_TIMEOUT_MS,
-): Promise<string> {
+): Promise<AppleTokens> {
   let response: Response;
-  let body: { refresh_token?: unknown; error?: unknown };
+  let body: { refresh_token?: unknown; id_token?: unknown; error?: unknown };
   try {
     response = await fetch(APPLE_TOKEN_URL, {
       method: "POST",
@@ -115,5 +140,8 @@ export async function exchangeAppleAuthorizationCode(
   if (typeof body.refresh_token !== "string" || body.refresh_token === "") {
     throw new AppleTokenError(response.status, "missing_refresh_token");
   }
-  return body.refresh_token;
+  return {
+    refreshToken: body.refresh_token,
+    subject: await verifiedSubject(body.id_token, bundleId),
+  };
 }

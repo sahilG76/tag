@@ -18,6 +18,7 @@ components:
           enum:
             - no_apple_account
             - invalid_authorization_code
+            - apple_account_mismatch
             - apple_unavailable
           type: string
       required:
@@ -417,8 +418,9 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AppleAuthorizationError"
-          description: "Apple refused the code: it expired, was used already, or is for
-            another app."
+          description: Apple refused the code (it expired, was used already, or is for
+            another app), or the code belongs to a different Apple account than
+            the signed-in user's.
         "426":
           content:
             application/json:

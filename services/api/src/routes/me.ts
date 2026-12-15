@@ -67,7 +67,8 @@ const postAppleAuthorizationRoute = defineRoute({
       content: { "application/json": { schema: AppleAuthorizationErrorSchema } },
     },
     503: {
-      description: "Sign in with Apple isn't configured, or Apple didn't answer.",
+      description:
+        "Sign in with Apple isn't configured, Apple refused our credentials, or Apple didn't answer in time.",
       content: { "application/json": { schema: AppleAuthorizationErrorSchema } },
     },
   },
@@ -114,10 +115,15 @@ export function meRoutes({ db, auth, apple }: MeRoutesDeps) {
           c.req.valid("json").authorizationCode,
         );
       } catch (error) {
-        if (error instanceof AppleTokenError && error.status === 400) {
+        if (error instanceof AppleTokenError && error.code === "invalid_grant") {
           return c.json({ error: "invalid_authorization_code" as const }, 422);
         }
-        console.error("apple authorization code exchange failed", error);
+        console.error(
+          "apple authorization code exchange failed",
+          error instanceof AppleTokenError
+            ? { status: error.status, code: error.code }
+            : { name: error instanceof Error ? error.name : typeof error },
+        );
         return c.json({ error: "apple_unavailable" as const }, 503);
       }
 

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { exportJWK, exportPKCS8, generateKeyPair, type JWK, SignJWT } from "jose";
+import { exportJWK, exportPKCS8, exportSPKI, generateKeyPair, type JWK, SignJWT } from "jose";
 import { vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { type AuthConfig, createAuth } from "../src/auth/auth.js";
@@ -36,10 +36,14 @@ export interface ProviderMock {
   tokenRequests: { url: string; body: URLSearchParams }[];
   /** What Apple's token endpoint answers next. */
   appleTokenResponse: { status: number; body: Record<string, unknown> };
+  /** Whether Apple's token endpoint never answers (until the request is aborted). */
+  appleTokenHangs: boolean;
   /** The ID token Google's token endpoint returns for a redirect sign-in. */
   googleTokenIdToken: string | undefined;
   /** The Apple `.p8` key, as PEM. */
   applePrivateKey: string;
+  /** The `.p8` key's public half, as PEM, to verify client secrets. */
+  applePublicKey: string;
   appleKeyId: string;
   restore: () => void;
 }
@@ -91,8 +95,10 @@ export async function mockProviders(): Promise<ProviderMock> {
     forgedIdToken: (issuer, audience) => sign(forged, issuer, audience, {}),
     tokenRequests: [],
     appleTokenResponse: { status: 200, body: {} },
+    appleTokenHangs: false,
     googleTokenIdToken: undefined,
     applePrivateKey: await exportPKCS8(p8.privateKey),
+    applePublicKey: await exportSPKI(p8.publicKey),
     appleKeyId: "APPLEKEY01",
     restore: () => vi.unstubAllGlobals(),
   };
@@ -111,6 +117,11 @@ export async function mockProviders(): Promise<ProviderMock> {
     if (url === APPLE_TOKEN_URL || url === GOOGLE_TOKEN_URL) {
       mock.tokenRequests.push({ url, body: new URLSearchParams(await request.text()) });
       if (url === APPLE_TOKEN_URL) {
+        if (mock.appleTokenHangs) {
+          return new Promise<Response>((_, reject) => {
+            request.signal.addEventListener("abort", () => reject(request.signal.reason));
+          });
+        }
         return json(mock.appleTokenResponse.body, mock.appleTokenResponse.status);
       }
       return json({
@@ -143,7 +154,6 @@ export function testApp(db: Db, mock?: ProviderMock, overrides: Partial<AuthConf
     apple: {
       bundleId: appleBundleId,
       serviceId: appleServiceId,
-      webClientSecret: "apple-web-client-secret",
       ...(mock
         ? {
             signingKey: {

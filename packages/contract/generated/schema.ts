@@ -460,7 +460,7 @@ export interface operations {
                     "application/json": components["schemas"]["UpgradeRequired"];
                 };
             };
-            /** @description Sign in with Apple isn't configured, or Apple didn't answer. */
+            /** @description Sign in with Apple isn't configured, Apple refused our credentials, or Apple didn't answer in time. */
             503: {
                 headers: {
                     [name: string]: unknown;

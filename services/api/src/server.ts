@@ -6,7 +6,7 @@ import { createDb } from "./db.js";
 import { devRoutesEnabled, loadEnv } from "./env.js";
 
 const env = loadEnv(process.env);
-const authConfig = await loadAuthConfig(loadAuthEnv(process.env));
+const authConfig = loadAuthConfig(loadAuthEnv(process.env));
 const db = createDb(env.DATABASE_URL);
 const app = createApp({
   db,

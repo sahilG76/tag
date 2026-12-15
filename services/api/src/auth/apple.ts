@@ -1,9 +1,13 @@
-import { importPKCS8, SignJWT } from "jose";
+import { createPrivateKey, sign } from "node:crypto";
 
 /** Apple's token endpoint, used to exchange an authorization code for a refresh token. */
 export const APPLE_TOKEN_URL = "https://appleid.apple.com/auth/token";
 
-const clientSecretLifetimeSeconds = 180 * 24 * 60 * 60;
+/** How long a client secret is valid. Each one is signed when a request needs it. */
+export const APPLE_CLIENT_SECRET_LIFETIME_SECONDS = 5 * 60;
+
+/** How long to wait for Apple's token endpoint before giving up. */
+export const APPLE_TOKEN_TIMEOUT_MS = 5000;
 
 /** The Sign in with Apple key from the Apple Developer account. */
 export interface AppleSigningKey {
@@ -13,38 +17,54 @@ export interface AppleSigningKey {
   privateKey: string;
 }
 
+function base64url(value: string | Buffer): string {
+  return Buffer.from(value).toString("base64url");
+}
+
 /**
- * Signs the client secret Apple requires on its token endpoint: an ES256 JWT issued by the team,
- * for one client id, valid for 180 days (Apple's maximum is six months).
+ * Signs the client secret Apple requires on its token endpoint: an ES256 JWT issued by the team
+ * for one client id, valid for {@link APPLE_CLIENT_SECRET_LIFETIME_SECONDS}. Synchronous, so it
+ * can be signed on demand wherever a secret is read.
  *
  * @param key - The Sign in with Apple key.
  * @param clientId - The app's bundle id (native sign-in) or the Services ID (web sign-in).
  * @param now - The issue time, in seconds since the epoch.
  * @returns The signed client secret.
  */
-export async function appleClientSecret(
+export function appleClientSecret(
   key: AppleSigningKey,
   clientId: string,
   now = Math.floor(Date.now() / 1000),
-): Promise<string> {
-  const privateKey = await importPKCS8(key.privateKey, "ES256");
-  return new SignJWT({})
-    .setProtectedHeader({ alg: "ES256", kid: key.keyId })
-    .setIssuer(key.teamId)
-    .setSubject(clientId)
-    .setAudience("https://appleid.apple.com")
-    .setIssuedAt(now)
-    .setExpirationTime(now + clientSecretLifetimeSeconds)
-    .sign(privateKey);
+): string {
+  const header = base64url(JSON.stringify({ alg: "ES256", kid: key.keyId }));
+  const payload = base64url(
+    JSON.stringify({
+      iss: key.teamId,
+      sub: clientId,
+      aud: "https://appleid.apple.com",
+      iat: now,
+      exp: now + APPLE_CLIENT_SECRET_LIFETIME_SECONDS,
+    }),
+  );
+  const signature = sign("sha256", Buffer.from(`${header}.${payload}`), {
+    key: createPrivateKey(key.privateKey),
+    dsaEncoding: "ieee-p1363",
+  });
+  return `${header}.${payload}.${base64url(signature)}`;
 }
 
-/** Why Apple refused an authorization code exchange. */
+/**
+ * Why an authorization code exchange failed. Carries only the HTTP status and Apple's error code,
+ * never the code or tokens, so it is safe to log.
+ */
 export class AppleTokenError extends Error {
   constructor(
+    /** Apple's HTTP status, or `0` when Apple didn't answer. */
     readonly status: number,
+    /** Apple's `error` field, or `timeout`, `network` or `missing_refresh_token`. */
     readonly code: string,
   ) {
-    super(`Apple token endpoint answered ${status}: ${code}`);
+    super(`Apple token endpoint: ${status} ${code}`);
     this.name = "AppleTokenError";
   }
 }
@@ -56,29 +76,36 @@ export class AppleTokenError extends Error {
  * @param key - The Sign in with Apple key.
  * @param bundleId - The app's bundle id, the client id the code was issued to.
  * @param authorizationCode - The code from `ASAuthorizationAppleIDCredential.authorizationCode`.
+ * @param timeoutMs - How long to wait for Apple.
  * @returns The refresh token.
- * @throws AppleTokenError when Apple refuses the code or answers without a refresh token.
+ * @throws AppleTokenError when Apple refuses the code, answers without a refresh token, or doesn't answer in time.
  */
 export async function exchangeAppleAuthorizationCode(
   key: AppleSigningKey,
   bundleId: string,
   authorizationCode: string,
+  timeoutMs = APPLE_TOKEN_TIMEOUT_MS,
 ): Promise<string> {
-  const response = await fetch(APPLE_TOKEN_URL, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      client_id: bundleId,
-      client_secret: await appleClientSecret(key, bundleId),
-      code: authorizationCode,
-      grant_type: "authorization_code",
-    }),
-    redirect: "error",
-  });
-  const body = (await response.json().catch(() => ({}))) as {
-    refresh_token?: unknown;
-    error?: unknown;
-  };
+  let response: Response;
+  let body: { refresh_token?: unknown; error?: unknown };
+  try {
+    response = await fetch(APPLE_TOKEN_URL, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: bundleId,
+        client_secret: appleClientSecret(key, bundleId),
+        code: authorizationCode,
+        grant_type: "authorization_code",
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    body = (await response.json().catch(() => ({}))) as typeof body;
+  } catch (error) {
+    const timedOut = error instanceof DOMException && error.name === "TimeoutError";
+    throw new AppleTokenError(0, timedOut ? "timeout" : "network");
+  }
   if (!response.ok) {
     throw new AppleTokenError(
       response.status,

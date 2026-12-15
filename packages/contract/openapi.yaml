@@ -430,7 +430,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AppleAuthorizationError"
-          description: Sign in with Apple isn't configured, or Apple didn't answer.
+          description: Sign in with Apple isn't configured, Apple refused our credentials,
+            or Apple didn't answer in time.
       security:
         - bearerAuth: []
       summary: Store Apple's refresh token after Sign in with Apple

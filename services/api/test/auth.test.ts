@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { symmetricDecrypt } from "better-auth/crypto";
-import { decodeJwt, decodeProtectedHeader } from "jose";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadAuthConfig } from "../src/auth/auth.js";
+import { decodeJwt, decodeProtectedHeader, importSPKI, jwtVerify } from "jose";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createApp } from "../src/app.js";
+import { AppleTokenError, exchangeAppleAuthorizationCode } from "../src/auth/apple.js";
+import { createAuth, loadAuthConfig } from "../src/auth/auth.js";
 import { loadAuthEnv } from "../src/auth/env.js";
 import {
   appleBundleId,
@@ -234,6 +236,42 @@ describe("session middleware", () => {
     expect(signOut.status).toBe(200);
     expect((await getMe(app, { authorization })).status).toBe(401);
   });
+
+  it("signs out an iOS bearer session that sends no Origin", async () => {
+    const { app } = testApp(db, mock);
+    const res = await signInWithIdToken(
+      app,
+      "apple",
+      await mock.appleIdToken({ email: uniqueEmail("apple") }),
+    );
+    const authorization = `Bearer ${res.headers.get("set-auth-token")}`;
+
+    const signOut = await app.request("/api/auth/sign-out", {
+      method: "POST",
+      headers: { authorization },
+    });
+
+    expect(signOut.status).toBe(200);
+    expect((await getMe(app, { authorization })).status).toBe(401);
+  });
+
+  it("still refuses a cookie sign-out from an untrusted origin", async () => {
+    const { app } = testApp(db, mock);
+    const res = await signInWithIdToken(
+      app,
+      "google",
+      await mock.googleIdToken({ email: uniqueEmail("google") }),
+    );
+    const cookie = sessionCookie(res);
+
+    const signOut = await app.request("/api/auth/sign-out", {
+      method: "POST",
+      headers: { cookie, origin: "https://evil.example" },
+    });
+
+    expect(signOut.status).toBe(403);
+    expect((await getMe(app, { cookie })).status).toBe(200);
+  });
 });
 
 describe("sign-in with a redirect (web)", () => {
@@ -296,6 +334,69 @@ describe("sign-in with a redirect (web)", () => {
     expect(url.origin).toBe("https://appleid.apple.com");
     expect(url.searchParams.get("client_id")).toBe(appleServiceId);
     expect(url.searchParams.get("response_mode")).toBe("form_post");
+  });
+
+  it("signs a fresh Apple client secret for a web sign-in long after startup", async () => {
+    const env = loadAuthEnv({
+      BETTER_AUTH_SECRET: testSecret,
+      BETTER_AUTH_URL: "http://localhost:3000",
+      WEB_ORIGINS: webOrigin,
+      APPLE_SERVICE_ID: appleServiceId,
+      APPLE_TEAM_ID: "TEAMID0001",
+      APPLE_KEY_ID: mock.appleKeyId,
+      APPLE_PRIVATE_KEY: mock.applePrivateKey,
+    });
+    const config = loadAuthConfig(env);
+    const app = createApp({
+      db,
+      auth: createAuth(db, config),
+      apple: config.apple,
+      webOrigins: config.trustedOrigins,
+      minAppVersion: "0.0.0",
+      devRoutes: false,
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 200 * 24 * 60 * 60 * 1000);
+    try {
+      const start = await app.request("/api/auth/sign-in/social", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: webOrigin },
+        body: JSON.stringify({ provider: "apple", callbackURL: `${webOrigin}/welcome` }),
+      });
+      const authorizeUrl = new URL(((await start.json()) as { url: string }).url);
+      mock.appleTokenResponse = {
+        status: 200,
+        body: {
+          access_token: "apple-access-token",
+          token_type: "Bearer",
+          expires_in: 3600,
+          refresh_token: "apple-web-refresh-token",
+          id_token: await mock.appleIdToken({
+            aud: appleServiceId,
+            email: uniqueEmail("apple"),
+            nonce: authorizeUrl.searchParams.get("nonce") ?? undefined,
+          }),
+        },
+      };
+      const state = authorizeUrl.searchParams.get("state") ?? "";
+
+      const callback = await app.request(
+        `/api/auth/callback/apple?code=web-code&state=${encodeURIComponent(state)}`,
+        { headers: { cookie: sessionCookie(start) } },
+      );
+
+      expect(callback.status).toBe(302);
+      expect(callback.headers.get("location")).toBe(`${webOrigin}/welcome`);
+      const clientSecret = mock.tokenRequests.at(-1)?.body.get("client_secret") ?? "";
+      const { payload } = await jwtVerify(
+        clientSecret,
+        await importSPKI(mock.applePublicKey, "ES256"),
+        { issuer: "TEAMID0001", subject: appleServiceId, audience: "https://appleid.apple.com" },
+      );
+      expect(Math.abs((payload.iat ?? 0) - Math.floor(Date.now() / 1000))).toBeLessThan(60);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("answers CORS preflights from the web app with credentials", async () => {
@@ -390,6 +491,36 @@ describe("POST /v1/me/apple-authorization", () => {
     expect(await res.json()).toEqual({ error: "invalid_authorization_code" });
   });
 
+  it("answers 503 and logs no secrets when Apple refuses our credentials", async () => {
+    const { app } = testApp(db, mock);
+    const { authorization } = await signedInWithApple(app);
+    mock.appleTokenResponse = { status: 400, body: { error: "invalid_client" } };
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await postCode(app, authorization, "secret-apple-code");
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "apple_unavailable" });
+    expect(log).toHaveBeenCalledWith("apple authorization code exchange failed", {
+      status: 400,
+      code: "invalid_client",
+    });
+    const logged = JSON.stringify(log.mock.calls);
+    expect(logged).not.toContain("secret-apple-code");
+    expect(logged).not.toContain(mock.tokenRequests.at(-1)?.body.get("client_secret"));
+    expect(logged).not.toMatch(/@/);
+    log.mockRestore();
+  });
+
+  it("gives up on Apple after the timeout", async () => {
+    mock.appleTokenHangs = true;
+    const key = { teamId: "TEAMID0001", keyId: mock.appleKeyId, privateKey: mock.applePrivateKey };
+
+    const exchange = exchangeAppleAuthorizationCode(key, appleBundleId, "apple-code", 50);
+
+    await expect(exchange).rejects.toEqual(new AppleTokenError(0, "timeout"));
+  });
+
   it("answers 409 for a user who signed in with Google", async () => {
     const { app } = testApp(db, mock);
     const res = await signInWithIdToken(
@@ -467,8 +598,8 @@ describe("sign-in environment", () => {
     expect(() => loadAuthEnv({ BETTER_AUTH_SECRET: "short" })).toThrow(/32 characters/);
   });
 
-  it("falls back to the Railway public domain", async () => {
-    const config = await loadAuthConfig(
+  it("falls back to the Railway public domain", () => {
+    const config = loadAuthConfig(
       loadAuthEnv({
         BETTER_AUTH_SECRET: testSecret,
         RAILWAY_PUBLIC_DOMAIN: "api-pr-1.up.railway.app",
@@ -478,35 +609,19 @@ describe("sign-in environment", () => {
     expect(config.baseURL).toBe("https://api-pr-1.up.railway.app");
   });
 
-  it("refuses to start without a public origin", async () => {
-    await expect(loadAuthConfig(loadAuthEnv({ BETTER_AUTH_SECRET: testSecret }))).rejects.toThrow(
+  it("refuses to start without a public origin", () => {
+    expect(() => loadAuthConfig(loadAuthEnv({ BETTER_AUTH_SECRET: testSecret }))).toThrow(
       /BETTER_AUTH_URL/,
     );
   });
 
-  it("turns a provider on only when its variables are set", async () => {
-    const config = await loadAuthConfig(
+  it("turns a provider on only when its variables are set", () => {
+    const config = loadAuthConfig(
       loadAuthEnv({ ...base, APPLE_BUNDLE_ID: "", WEB_ORIGINS: "https://a.test, https://b.test" }),
     );
 
     expect(config.apple).toEqual({});
     expect(config.google).toEqual({});
     expect(config.trustedOrigins).toEqual(["https://a.test", "https://b.test"]);
-  });
-
-  it("signs the Apple web client secret for the Services ID", async () => {
-    const config = await loadAuthConfig(
-      loadAuthEnv({
-        ...base,
-        APPLE_SERVICE_ID: appleServiceId,
-        APPLE_TEAM_ID: "TEAMID0001",
-        APPLE_KEY_ID: mock.appleKeyId,
-        APPLE_PRIVATE_KEY: mock.applePrivateKey,
-      }),
-    );
-
-    const claims = decodeJwt(config.apple.webClientSecret ?? "");
-    expect(claims).toMatchObject({ iss: "TEAMID0001", sub: appleServiceId });
-    expect((claims.exp ?? 0) - (claims.iat ?? 0)).toBe(180 * 24 * 60 * 60);
   });
 });

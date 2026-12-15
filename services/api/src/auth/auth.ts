@@ -13,10 +13,8 @@ export interface AppleConfig {
   bundleId?: string | undefined;
   /** The Services ID used for web sign-in: the audience of web ID tokens. */
   serviceId?: string | undefined;
-  /** The key that signs client secrets; needed for web sign-in and for storing refresh tokens. */
+  /** The key that signs client secrets, on demand; needed for web sign-in and for storing refresh tokens. */
   signingKey?: AppleSigningKey | undefined;
-  /** The client secret for web sign-in, signed for `serviceId`. */
-  webClientSecret?: string | undefined;
 }
 
 /** Google sign-in settings. */
@@ -42,13 +40,13 @@ export interface AuthConfig {
 
 /**
  * Builds the sign-in settings from the environment. The API's origin is `BETTER_AUTH_URL`, or the
- * Railway public domain when that is unset. The Apple web client secret is signed here.
+ * Railway public domain when that is unset.
  *
  * @param env - The validated sign-in environment.
  * @returns The settings for {@link createAuth}.
  * @throws Error when neither `BETTER_AUTH_URL` nor `RAILWAY_PUBLIC_DOMAIN` is set.
  */
-export async function loadAuthConfig(env: AuthEnv): Promise<AuthConfig> {
+export function loadAuthConfig(env: AuthEnv): AuthConfig {
   const baseURL =
     env.BETTER_AUTH_URL ??
     (env.RAILWAY_PUBLIC_DOMAIN ? `https://${env.RAILWAY_PUBLIC_DOMAIN}` : undefined);
@@ -57,10 +55,6 @@ export async function loadAuthConfig(env: AuthEnv): Promise<AuthConfig> {
   const signingKey =
     env.APPLE_TEAM_ID && env.APPLE_KEY_ID && env.APPLE_PRIVATE_KEY
       ? { teamId: env.APPLE_TEAM_ID, keyId: env.APPLE_KEY_ID, privateKey: env.APPLE_PRIVATE_KEY }
-      : undefined;
-  const webClientSecret =
-    signingKey && env.APPLE_SERVICE_ID
-      ? await appleClientSecret(signingKey, env.APPLE_SERVICE_ID)
       : undefined;
 
   return {
@@ -71,7 +65,6 @@ export async function loadAuthConfig(env: AuthEnv): Promise<AuthConfig> {
       bundleId: env.APPLE_BUNDLE_ID,
       serviceId: env.APPLE_SERVICE_ID,
       signingKey,
-      webClientSecret,
     },
     google: {
       iosClientId: env.GOOGLE_IOS_CLIENT_ID,
@@ -81,15 +74,18 @@ export async function loadAuthConfig(env: AuthEnv): Promise<AuthConfig> {
   };
 }
 
-function appleProvider({ bundleId, serviceId, webClientSecret }: AppleConfig) {
+function appleProvider({ bundleId, serviceId, signingKey }: AppleConfig) {
   const audience = [serviceId, bundleId].filter((id): id is string => id !== undefined);
   const [clientId] = audience;
   if (!clientId) return {};
+  if (!serviceId || !signingKey) return { apple: { clientId, audience } };
   return {
     apple: {
       clientId,
       audience,
-      ...(webClientSecret ? { clientSecret: webClientSecret } : {}),
+      get clientSecret() {
+        return appleClientSecret(signingKey, serviceId);
+      },
     },
   };
 }

@@ -19,6 +19,22 @@ enum MasonryColumns {
         }
         return result
     }
+
+    /// Assigns items to a grid's columns from their photos' aspect ratios.
+    ///
+    /// - Parameters:
+    ///   - aspectRatios: Each item's photo width over height, in the order the items are shown.
+    ///   - width: The grid's width. Nothing is assigned until it is known.
+    ///   - layout: The grid's layout, for its columns, gaps and details height.
+    /// - Returns: For each column, the indices of its items, top to bottom; no columns while `width` is 0 or less.
+    static func distribute(aspectRatios: [CGFloat], width: CGFloat, layout: GridLayout) -> [[Int]] {
+        guard width > 0 else { return [] }
+        let count = layout.columns
+        let columnWidth = max((width - layout.columnSpacing * CGFloat(count - 1)) / CGFloat(count), 1)
+        let fixedHeight = layout.estimatedDetailsHeight + layout.rowSpacing
+        let heights = aspectRatios.map { columnWidth / max($0, 0.01) + fixedHeight }
+        return distribute(heights: heights, columns: count)
+    }
 }
 
 /// A masonry grid: items flow into the shortest of 3, 2 or 1 columns, each a lazy stack so long lists stay smooth.
@@ -41,14 +57,12 @@ struct MasonryGrid<Item: Identifiable, Card: View>: View {
                 .frame(maxWidth: .infinity, alignment: .top)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .top)
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
     }
 
     private var columns: [[Item]] {
-        let count = layout.columns
-        let columnWidth = max((width - layout.columnSpacing * CGFloat(count - 1)) / CGFloat(count), 1)
-        let fixedHeight = layout.estimatedDetailsHeight + layout.rowSpacing
-        let heights = items.map { columnWidth / max(aspectRatio($0), 0.01) + fixedHeight }
-        return MasonryColumns.distribute(heights: heights, columns: count).map { $0.map { items[$0] } }
+        MasonryColumns.distribute(aspectRatios: items.map(aspectRatio), width: width, layout: layout)
+            .map { $0.map { items[$0] } }
     }
 }

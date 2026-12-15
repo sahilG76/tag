@@ -37,7 +37,9 @@ struct ProductPhoto: View {
                     placeholder = nil
                     return
                 }
-                placeholder = await Task.detached(priority: .userInitiated) { BlurHash.image(from: blurhash) }.value
+                let decoded = await Task.detached(priority: .userInitiated) { BlurHash.image(from: blurhash) }.value
+                guard !Task.isCancelled else { return }
+                placeholder = decoded
             }
             .accessibilityHidden(true)
     }

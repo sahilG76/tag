@@ -68,6 +68,16 @@ import Testing
         #expect(MasonryColumns.distribute(heights: [5, 1, 3], columns: 1) == [[0, 1, 2]])
     }
 
+    @Test func waitsForTheGridWidth() {
+        #expect(MasonryColumns.distribute(aspectRatios: [1, 0.5, 2], width: 0, layout: .default).isEmpty)
+    }
+
+    @Test func balancesColumnsByAspectRatioOnceTheWidthIsKnown() {
+        let columns = MasonryColumns.distribute(aspectRatios: [0.5, 1, 1, 2], width: 370, layout: .default)
+
+        #expect(columns == [[0, 3], [1, 2]])
+    }
+
     @Test func treatsZeroColumnsAsOne() {
         #expect(MasonryColumns.distribute(heights: [5, 1], columns: 0) == [[0, 1]])
     }
@@ -128,6 +138,16 @@ import Testing
         #expect(product.photos.map(\.key) == ["p/main", "p/extra"])
     }
 
+    @Test func showsARepeatedPhotoOnce() {
+        let product = ProductDetail(detail(extras: [
+            .init(height: 1350, key: "p/main", width: 1080),
+            .init(height: 1200, key: "p/extra", width: 1000),
+            .init(height: 1200, key: "p/extra", width: 1000),
+        ]))
+
+        #expect(product.photos.map(\.key) == ["p/main", "p/extra"])
+    }
+
     @Test func hasNoPhotosBeforeImagesAreCopied() {
         #expect(ProductDetail(detail(image: nil)).photos.isEmpty)
     }
@@ -138,6 +158,26 @@ import Testing
         let url = ProductDetail(detail()).outURL(apiBase: base)
 
         #expect(url?.absoluteString == "https://api-tag-pr-9.up.railway.app/v1/out/01900000-0000-7000-8000-00000000e001")
+    }
+}
+
+@Suite struct FlowLayoutTests {
+    @Test func wrapsWhenARowIsFull() {
+        let sizes = [CGSize(width: 60, height: 28), CGSize(width: 60, height: 28), CGSize(width: 60, height: 20)]
+
+        let rows = FlowLayout.rows(sizes: sizes, width: 140, spacing: 8)
+
+        #expect(rows.map(\.indices) == [[0, 1], [2]])
+        #expect(rows.map(\.width) == [128, 60])
+        #expect(rows.map(\.height) == [28, 20])
+    }
+
+    @Test func givesAFullWidthViewItsOwnRow() {
+        let sizes = [CGSize(width: 40, height: 28), CGSize(width: 140, height: 28), CGSize(width: 40, height: 28)]
+
+        let rows = FlowLayout.rows(sizes: sizes, width: 140, spacing: 8)
+
+        #expect(rows.map(\.indices) == [[0], [1], [2]])
     }
 }
 

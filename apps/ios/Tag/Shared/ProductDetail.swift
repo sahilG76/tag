@@ -9,7 +9,7 @@ struct ProductDetail: Equatable, Sendable {
     let fitNote: String?
     /// The product's top visible style label, only once the viewer has tagged it.
     let styleLabel: String?
-    /// Every photo: the main one, then the extras in the store's order.
+    /// Every distinct photo: the main one, then the extras in the store's order, each key once.
     let photos: [ProductImage]
     /// The path of the View at [store] link, relative to the API origin.
     let outPath: String
@@ -20,6 +20,15 @@ struct ProductDetail: Equatable, Sendable {
     /// - Returns: `outPath` resolved against `apiBase`.
     func outURL(apiBase: URL) -> URL? {
         URL(string: outPath, relativeTo: apiBase)?.absoluteURL
+    }
+
+    /// Drops repeated photos, keeping the first of each key, since the store can list the same photo twice.
+    ///
+    /// - Parameter photos: Photos in display order.
+    /// - Returns: The photos with each key once, in order.
+    static func distinctPhotos(_ photos: [ProductImage]) -> [ProductImage] {
+        var seen = Set<String>()
+        return photos.filter { seen.insert($0.key).inserted }
     }
 
     /// The name shown for a department from the catalog.
@@ -50,7 +59,7 @@ extension ProductDetail {
             departments: detail.value2.department.map(Self.departmentName),
             fitNote: detail.value2.fitNote,
             styleLabel: detail.value2.styleLabel?.name,
-            photos: (card.image.map { [$0] } ?? []) + extras,
+            photos: Self.distinctPhotos((card.image.map { [$0] } ?? []) + extras),
             outPath: detail.value2.outPath
         )
     }

@@ -283,6 +283,7 @@ def normalize(raw: object, domain: str, currency: str) -> FeedProduct | None:
         ],
         description=product.body_html or "",
         product_type=(product.product_type or "").strip(),
+        tags=tags,
     )
 
 
@@ -310,4 +311,5 @@ def _unparsed(raw: object, domain: str, currency: str) -> FeedProduct | None:
         images=[],
         description="",
         product_type="",
+        tags=[],
     )

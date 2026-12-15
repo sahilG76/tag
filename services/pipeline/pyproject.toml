@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Tag's catalog pipeline: jobs worker, cron, imports and labeling."
 requires-python = ">=3.14"
 dependencies = [
+    "anthropic>=2.21",
     "httpx>=0.28",
     "psycopg[binary]>=3.2",
     "pydantic>=2.12",

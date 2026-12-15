@@ -12,6 +12,7 @@ from psycopg import Connection
 from tag_pipeline.admin import sources
 from tag_pipeline.config import Settings
 from tag_pipeline.jobs import enqueue_unless_pending
+from tag_pipeline.labeling import LABEL_JOB_KIND
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ class Schedule:
     weekdays: frozenset[int] = EVERY_DAY
 
 
-SCHEDULES: tuple[Schedule, ...] = (Schedule("heartbeat"),)
+SCHEDULES: tuple[Schedule, ...] = (Schedule("heartbeat"), Schedule(LABEL_JOB_KIND))
 
 
 def due(schedules: Iterable[Schedule], today: date) -> list[Schedule]:

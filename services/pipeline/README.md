@@ -23,7 +23,7 @@ All three build from [`Dockerfile`](Dockerfile) with the repo root as the build 
 - **Other errors** in the loop (schema missing, a row that does not validate) are logged, and the worker reconnects after 5 s instead of exiting.
 - **Hangs:** connections time out after 10 s, use TCP keepalives (a dead peer is noticed in about a minute), and cancel any statement after 5 minutes. If the loop still makes no progress for 2 minutes (no poll, lock renewal or error backoff), the watchdog exits the process with code 1 and Railway's ON_FAILURE policy restarts it.
 - **Shutdown:** on SIGTERM the worker finishes its current job. A result that could not be recorded because a connection broke is written once on a fresh connection, or logged at error level if that fails (the job is then reclaimed once stale).
-- **Schedules** live in `cron.SCHEDULES`. Today the only one is `heartbeat`, daily. Imports are scheduled per source by `cron.enqueue_imports`.
+- **Schedules** live in `cron.SCHEDULES`: `heartbeat` and `label_products`, daily. Imports are scheduled per source by `cron.enqueue_imports`.
 - **On every deploy** the worker enqueues `worker.STARTUP_JOBS` (today `sync_labels`) as it starts, unless one is already pending, before it starts the watchdog. A database that is unreachable or not migrated yet is logged and skipped.
 - **Enqueue once:** `jobs.enqueue_unless_pending` (used by the cron and the startup jobs) only tries its per-kind advisory lock. A caller that finds it held skips, since the holder is enqueuing the same kind.
 
@@ -35,7 +35,7 @@ The `import_source` job (`{"source_id": …}`), queued nightly by the cron for e
 - **Fetch** (`shopify.py`): the store's `/meta.json` for its currency, then `/products.json?limit=250&page=N` until a short page, at most 2 requests per second, with the User-Agent `shopify.USER_AGENT` (names Tag and the repo, no personal contact). Failures retrying won't fix (a 4xx other than 429, a response that isn't the JSON expected, no currency, more than 400 pages, an empty feed) fail the job at once; 429, 5xx and network errors retry.
 - **Normalize:** price is the lowest variant price in cents; available when any variant is; department (men, women, unisex) only from whole tags such as `Women` or `gender:men`; photos in the store's order go to `products.source_images` (`[{url, width, height}]`).
 - **Validate:** a main image on `https://`, a title, a price above 0 and within `products.price_cents` (integer), and a store. A product with an id whose other fields don't parse is kept with only its id, title and handle, so it fails validation. A product that fails is stored with `listed = false` and counted in the log line.
-- **Write** (`catalog.write_feed`, one transaction): upsert on `(source_id, external_id)` with `content_hash`, a SHA-256 over title, description, `source_images` and product type. Price, availability and listing update every run. A department the feed doesn't give keeps its stored value. Image copying and labeling find their work from `content_hash` themselves; the import queues nothing.
+- **Write** (`catalog.write_feed`, one transaction): upsert on `(source_id, external_id)`, storing the description, product type and store tags for labeling, with `content_hash`, a SHA-256 over title, description, `source_images` and product type. Price, availability and listing update every run. A department the feed doesn't give keeps its stored value. Image copying and labeling find their work from `content_hash` themselves; the import queues nothing.
 - **Missing products:** each run stamps `last_seen_at` on every product it sees and then sets `sources.last_import_at` to the run's time. An available product with `last_seen_at` before the previous run's `last_import_at` has missed two runs in a row and becomes `unavailable`. It turns available again when it's back in the feed. An empty feed fails the job instead of counting as a run.
 
 Run one by hand with `insert into jobs (kind, payload) values ('import_source', '{"source_id": "<id>"}')`.
@@ -53,6 +53,16 @@ The `sync_labels` job writes it to the database in one transaction:
 - replaces `onboarding_labels` with the file's order (styles, then categories), keeping only `visible` labels not marked `onboarding: false`.
 
 Run it by hand with `insert into jobs (kind) values ('sync_labels')`. The seed (`db/seed`) reads the same file.
+
+## Labeling
+
+[`labeling.py`](src/tag_pipeline/labeling.py), per [Tech Spec §4.3](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de). Claude Haiku (`claude-haiku-5-5`) labels each product from its main photo, title, product type, store tags and description, through the Message Batches API with structured output.
+
+- **What needs labels** is read from state; the import queues nothing. A listed product with a photo needs labels when `label_version` is null or below `labeling.LABEL_VERSION`, or its `content_hash` differs from `labeled_content_hash` (the hash it was labeled with). Products in a batch still in flight are skipped.
+- **`label_products`** (daily from the cron, and again after each batch is collected): unless a batch is in flight, picks up to the day's remaining cap, never-labeled products first, estimates the cost, logs it, and sends one batch. The batch is recorded in `label_batches` and a `poll_label_batch` job is queued 10 minutes out. Without `ANTHROPIC_API_KEY` it logs a warning and does nothing.
+- **Caps** ([Costs & Guardrails](https://linear.app/sahbuilds/document/costs-and-guardrails-3c8543fb08e6)): at most `DAILY_PRODUCT_CAP` (5,000) products sent per UTC day, counted from `label_batches`. The estimate (no cache hits, every answer at the output cap, so it errs high) is logged before every batch, and a batch estimated over `MAX_BATCH_COST_USD` ($5) is refused without retrying.
+- **`poll_label_batch`** (`{"label_batch_id": …}`): while the batch is processing, polls again in 10 minutes. Once it ends, writes every valid answer in one transaction: `product_labels` (styles with their weights, the category at 1.0) replaced with the batch's `label_version`, `products.label_ids` (sorted) kept in step, `fit_note` (at most 60 characters, else null), `department` only while the product has none, and `suggested_style` in `label_suggestions`. Styles off the list or with weights outside 0–1 are dropped; a category off the list, an error, an expiry or an answer that doesn't parse leaves the product for a later batch. Tokens used and cost are stored on the batch and logged with the cost per 1,000 labeled.
+- **Relabeling everything:** bump `labeling.LABEL_VERSION`. Every product then needs labels again, at up to 5,000 a day.
 
 ## Admin app
 
@@ -104,3 +114,4 @@ Run from `services/pipeline`:
 | `ADMIN_ALLOWED_EMAILS` | none | Admin: comma-separated emails allowed in |
 | `RAILWAY_PUBLIC_DOMAIN` | set by Railway | Admin: builds the redirect URI; localhost when unset |
 | `ADMIN_DEV_EMAIL` | none | Admin, local only: sign in as this email without Google. Refused on Railway |
+| `ANTHROPIC_API_KEY` | none | Worker: key from the Anthropic `tag-prod` or `tag-dev` workspace, for labeling. Without it, `label_products` does nothing |

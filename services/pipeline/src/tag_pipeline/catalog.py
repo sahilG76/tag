@@ -50,6 +50,7 @@ class FeedProduct(BaseModel):
         images: Photos in the store's order, main photo first.
         description: Description HTML.
         product_type: The store's product type.
+        tags: The store's tags on the product, for labeling. Not part of `content_hash`.
     """
 
     external_id: str
@@ -64,6 +65,7 @@ class FeedProduct(BaseModel):
     images: list[FeedImage]
     description: str
     product_type: str
+    tags: list[str] = []
 
     def content_hash(self) -> str:
         """SHA-256 over title, description, images and product type: what image copying and labeling read.
@@ -124,11 +126,12 @@ class ImportReport:
 _UPSERT = """
 insert into products (
   source_id, external_id, handle, title, brand, store_name, url, price_cents, currency, department,
-  availability, listed, content_hash, source_images, last_seen_at
+  availability, listed, content_hash, source_images, description, product_type, retailer_tags, last_seen_at
 )
 values (
   %(source_id)s, %(external_id)s, %(handle)s, %(title)s, %(brand)s, %(store_name)s, %(url)s, %(price_cents)s,
-  %(currency)s, %(department)s, %(availability)s, %(listed)s, %(content_hash)s, %(source_images)s, now()
+  %(currency)s, %(department)s, %(availability)s, %(listed)s, %(content_hash)s, %(source_images)s,
+  %(description)s, %(product_type)s, %(retailer_tags)s, now()
 )
 on conflict (source_id, external_id) do update set
   handle = excluded.handle,
@@ -143,6 +146,9 @@ on conflict (source_id, external_id) do update set
   listed = excluded.listed,
   content_hash = excluded.content_hash,
   source_images = excluded.source_images,
+  description = excluded.description,
+  product_type = excluded.product_type,
+  retailer_tags = excluded.retailer_tags,
   last_seen_at = excluded.last_seen_at
 returning old.id is null, old.content_hash is distinct from new.content_hash
 """
@@ -206,6 +212,9 @@ def write_feed(conn: Connection, source_id: UUID, products: Iterable[FeedProduct
                     "listed": not problems,
                     "content_hash": product.content_hash(),
                     "source_images": Jsonb([image.model_dump() for image in product.images]),
+                    "description": product.description,
+                    "product_type": product.product_type,
+                    "retailer_tags": product.tags,
                 }
             )
         inserted = changed = 0

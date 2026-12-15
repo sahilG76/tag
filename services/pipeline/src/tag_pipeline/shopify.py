@@ -4,15 +4,17 @@ import re
 import time
 from collections.abc import Callable, Iterator
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 import httpx
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from tag_pipeline.catalog import FeedImage, FeedProduct
 
 USER_AGENT = "TagCatalogBot/1.0 (+https://github.com/sahilG76/tag)"
 PAGE_SIZE = 250
 MAX_PAGES = 400
+MAX_PRICE_CENTS = 2**31 - 1
 MIN_REQUEST_INTERVAL = 0.5
 TIMEOUT = httpx.Timeout(30.0)
 
@@ -37,11 +39,20 @@ class TooManyPagesError(RuntimeError):
     """The store returned more than `MAX_PAGES` full pages."""
 
 
+class MalformedResponseError(ValueError):
+    """The store answered with something other than the JSON object expected."""
+
+
 class _Variant(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     price: str | None = None
     available: bool | None = None
+
+    @field_validator("price", mode="before")
+    @classmethod
+    def _price_as_text(cls, value: object) -> object:
+        return str(value) if isinstance(value, int | float) and not isinstance(value, bool) else value
 
 
 class _Image(BaseModel):
@@ -65,6 +76,18 @@ class _Product(BaseModel):
     tags: list[str] | str = []
     variants: list[_Variant] = []
     images: list[_Image] = []
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _id_not_bool(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("id must be a number")
+        return value
+
+    @field_validator("tags", "variants", "images", mode="before")
+    @classmethod
+    def _null_is_empty(cls, value: object) -> object:
+        return [] if value is None else value
 
 
 class Throttle:
@@ -126,12 +149,13 @@ def fetch_currency(http: httpx.Client, domain: str, throttle: Throttle) -> str:
 
     Raises:
         httpx.HTTPError: The request failed.
+        MalformedResponseError: The response isn't a JSON object.
         ValueError: The response has no currency.
     """
     throttle.wait()
     response = http.get(f"https://{domain}/meta.json")
     response.raise_for_status()
-    currency = response.json().get("currency")
+    currency = _json_object(response).get("currency")
     if not isinstance(currency, str) or not re.fullmatch(r"[A-Za-z]{3}", currency):
         raise ValueError(f"{domain}/meta.json has no currency")
     return currency.upper()
@@ -150,17 +174,30 @@ def fetch_products(http: httpx.Client, domain: str, throttle: Throttle) -> Itera
 
     Raises:
         httpx.HTTPError: A request failed.
+        MalformedResponseError: A page isn't a JSON object with a product list.
         TooManyPagesError: The feed did not end within `MAX_PAGES` pages.
     """
     for page in range(1, MAX_PAGES + 1):
         throttle.wait()
         response = http.get(f"https://{domain}/products.json", params={"limit": PAGE_SIZE, "page": page})
         response.raise_for_status()
-        products = response.json().get("products") or []
+        products = _json_object(response).get("products") or []
+        if not isinstance(products, list):
+            raise MalformedResponseError(f"{domain}/products.json page {page} has no product list")
         yield from products
         if len(products) < PAGE_SIZE:
             return
     raise TooManyPagesError(f"{domain} has more than {MAX_PAGES} pages of products")
+
+
+def _json_object(response: httpx.Response) -> dict[str, Any]:
+    try:
+        body = response.json()
+    except ValueError as error:
+        raise MalformedResponseError(f"{response.request.url} is not JSON") from error
+    if not isinstance(body, dict):
+        raise MalformedResponseError(f"{response.request.url} is not a JSON object")
+    return body
 
 
 def price_cents(price: str | None) -> int | None:
@@ -170,7 +207,7 @@ def price_cents(price: str | None) -> int | None:
         price: The price, in the store's currency.
 
     Returns:
-        Whole cents, or None when the price is missing, malformed or negative.
+        Whole cents, or None when the price is missing, malformed, negative or above `MAX_PRICE_CENTS`.
     """
     if price is None:
         return None
@@ -180,7 +217,8 @@ def price_cents(price: str | None) -> int | None:
         return None
     if not amount.is_finite() or amount < 0:
         return None
-    return int((amount * 100).to_integral_value())
+    cents = int((amount * 100).to_integral_value())
+    return cents if cents <= MAX_PRICE_CENTS else None
 
 
 def departments(tags: list[str]) -> list[str]:
@@ -219,12 +257,13 @@ def normalize(raw: object, domain: str, currency: str) -> FeedProduct | None:
         currency: The store's currency.
 
     Returns:
-        The product, or None when it has no usable id and cannot be stored.
+        The product, or None when it has no usable id and cannot be stored. A product with an id whose
+        other fields don't parse comes back with only its id, title and handle, so it is stored unlisted.
     """
     try:
         product = _Product.model_validate(raw)
     except ValidationError:
-        return None
+        return _unparsed(raw, domain, currency)
     tags = _tags(product.tags)
     prices = [cents for variant in product.variants if (cents := price_cents(variant.price)) is not None]
     images = sorted(product.images, key=lambda image: image.position if image.position is not None else 0)
@@ -244,4 +283,31 @@ def normalize(raw: object, domain: str, currency: str) -> FeedProduct | None:
         ],
         description=product.body_html or "",
         product_type=(product.product_type or "").strip(),
+    )
+
+
+def _text(value: object) -> str | None:
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def _unparsed(raw: object, domain: str, currency: str) -> FeedProduct | None:
+    if not isinstance(raw, dict):
+        return None
+    external_id = raw.get("id")
+    if isinstance(external_id, bool) or not isinstance(external_id, int | str) or not str(external_id).strip():
+        return None
+    handle = _text(raw.get("handle"))
+    return FeedProduct(
+        external_id=str(external_id).strip(),
+        handle=handle,
+        title=_text(raw.get("title")) or "",
+        brand=_text(raw.get("vendor")),
+        url=f"https://{domain}/products/{handle}" if handle else f"https://{domain}/",
+        price_cents=None,
+        currency=currency,
+        department=[],
+        available=False,
+        images=[],
+        description="",
+        product_type="",
     )

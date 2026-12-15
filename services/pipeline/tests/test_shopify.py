@@ -162,3 +162,56 @@ def test_fetch_currency_requires_one() -> None:
 
     with shopify.client(transport) as http, pytest.raises(ValueError, match="no currency"):
         shopify.fetch_currency(http, "shop.example.com", no_wait())
+
+
+def test_a_price_beyond_the_integer_column_is_no_price() -> None:
+    assert shopify.price_cents("21474836.47") == 2147483647
+    assert shopify.price_cents("21474836.48") is None
+    assert shopify.price_cents("150000000.00") is None
+
+
+def test_nested_nulls_and_numeric_prices_are_tolerated() -> None:
+    raw = {
+        "id": 7,
+        "title": "Tote",
+        "handle": "tote",
+        "tags": None,
+        "variants": [{"price": 45, "available": True}, {"price": 39.5, "available": None}],
+        "images": None,
+    }
+
+    product = shopify.normalize(raw, "shop.example.com", "USD")
+
+    assert product is not None
+    assert (product.price_cents, product.department, product.images, product.available) == (3950, [], [], True)
+    assert shopify.normalize({**raw, "variants": None}, "shop.example.com", "USD") is not None
+
+
+def test_a_product_that_does_not_parse_keeps_its_id_and_is_invalid() -> None:
+    raw = {"id": "8", "title": "Odd", "handle": "odd", "variants": ["not a variant"], "images": [{"src": 5}]}
+
+    product = shopify.normalize(raw, "shop.example.com", "USD")
+
+    assert product is not None
+    assert (product.external_id, product.title, product.url) == ("8", "Odd", "https://shop.example.com/products/odd")
+    assert product.problems("Example Goods") == ["image", "price"]
+
+
+@pytest.mark.parametrize("raw", [{"title": "No id", "variants": "x"}, {"id": None}, {"id": True}, "junk"])
+def test_a_product_without_an_id_is_still_dropped(raw: object) -> None:
+    assert shopify.normalize(raw, "shop.example.com", "USD") is None
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, text="<html>Password required</html>"),
+        httpx.Response(200, json=["not", "an", "object"]),
+        httpx.Response(200, json={"products": "nope"}),
+    ],
+)
+def test_fetch_products_rejects_a_malformed_page(response: httpx.Response) -> None:
+    transport = httpx.MockTransport(lambda request: response)
+
+    with shopify.client(transport) as http, pytest.raises(shopify.MalformedResponseError):
+        list(shopify.fetch_products(http, "shop.example.com", no_wait()))

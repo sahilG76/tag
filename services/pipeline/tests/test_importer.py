@@ -164,3 +164,76 @@ def test_the_cron_enqueues_each_active_shopify_source_once(db: Connection) -> No
     assert len(first) == 1
     assert db.execute("select payload ->> 'source_id' from jobs").fetchall() == [(str(active),)]
     assert enqueue_imports(db) == []
+
+
+def test_a_price_beyond_the_integer_column_is_stored_unlisted(db: Connection, store: FakeStore) -> None:
+    store.products = [
+        {**FIXTURE["products"][0], "variants": [{"price": "150000000.00", "available": True}]},
+        FIXTURE["products"][1],
+    ]
+
+    report = importer.import_source(db, add(db))
+
+    assert report is not None
+    assert report.invalid == 1
+    assert listed(db) == [("1001", False), ("1002", True)]
+
+
+def test_a_product_that_does_not_parse_is_stored_unlisted(db: Connection, store: FakeStore) -> None:
+    store.products = [{**FIXTURE["products"][0], "variants": ["garbage"]}, FIXTURE["products"][1]]
+
+    report = importer.import_source(db, add(db))
+
+    assert report is not None
+    assert report.invalid == 1
+    assert listed(db) == [("1001", False), ("1002", True)]
+
+
+def respond(store: FakeStore, monkeypatch: pytest.MonkeyPatch, path: str, response: httpx.Response) -> None:
+    real = FakeStore.__call__
+
+    def answer(self: FakeStore, request: httpx.Request) -> httpx.Response:
+        if request.url.path == path:
+            self.requests.append(request)
+            return response
+        return real(self, request)
+
+    monkeypatch.setattr(FakeStore, "__call__", answer)
+
+
+@pytest.mark.parametrize(
+    ("path", "response"),
+    [
+        ("/products.json", httpx.Response(404)),
+        ("/products.json", httpx.Response(403)),
+        ("/products.json", httpx.Response(200, text="<html>Password required</html>")),
+        ("/meta.json", httpx.Response(200, json={"name": "No currency"})),
+        ("/products.json", httpx.Response(200, json={"products": []})),
+    ],
+)
+def test_feed_failures_that_retrying_wont_fix_are_permanent(
+    db: Connection, store: FakeStore, monkeypatch: pytest.MonkeyPatch, path: str, response: httpx.Response
+) -> None:
+    respond(store, monkeypatch, path, response)
+
+    with pytest.raises(PermanentJobError):
+        importer.import_source(db, add(db))
+
+
+def test_too_many_pages_is_permanent(db: Connection, store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shopify, "PAGE_SIZE", 1)
+    monkeypatch.setattr(shopify, "MAX_PAGES", 2)
+    respond(store, monkeypatch, "/products.json", httpx.Response(200, json={"products": [{"id": 1}]}))
+
+    with pytest.raises(PermanentJobError, match="pages"):
+        importer.import_source(db, add(db))
+
+
+@pytest.mark.parametrize("status", [429, 500, 503])
+def test_rate_limits_and_server_errors_are_retried(
+    db: Connection, store: FakeStore, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    respond(store, monkeypatch, "/products.json", httpx.Response(status))
+
+    with pytest.raises(httpx.HTTPStatusError):
+        importer.import_source(db, add(db))

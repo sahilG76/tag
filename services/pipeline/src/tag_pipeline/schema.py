@@ -195,6 +195,7 @@ class Products(BaseModel):
     refreshed_at: datetime | None
     search: str | None
     source_images: JsonValue
+    images_source: JsonValue | None
 
 
 class Profiles(BaseModel):
@@ -231,6 +232,14 @@ class Sources(BaseModel):
     status: Literal["active", "paused"]
     permission_note: str | None
     last_import_at: datetime | None
+
+
+class StoredImages(BaseModel):
+    """A row of `stored_images`."""
+
+    key: str
+    created_at: datetime
+    last_used_at: datetime
 
 
 class Tags(BaseModel):

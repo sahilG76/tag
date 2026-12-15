@@ -11,6 +11,7 @@ from psycopg import Connection
 
 from tag_pipeline.admin import sources
 from tag_pipeline.config import Settings
+from tag_pipeline.images import COPY_JOB_KIND, PRUNE_JOB_KIND
 from tag_pipeline.jobs import enqueue_unless_pending
 
 log = logging.getLogger(__name__)
@@ -31,7 +32,8 @@ class Schedule:
     weekdays: frozenset[int] = EVERY_DAY
 
 
-SCHEDULES: tuple[Schedule, ...] = (Schedule("heartbeat"),)
+SCHEDULES: tuple[Schedule, ...] = (Schedule("heartbeat"), Schedule(PRUNE_JOB_KIND))
+AFTER_IMPORTS: tuple[Schedule, ...] = (Schedule(COPY_JOB_KIND),)
 
 
 def due(schedules: Iterable[Schedule], today: date) -> list[Schedule]:
@@ -99,5 +101,6 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = Settings.from_env()
     with psycopg.connect(settings.database_url, autocommit=True) as conn:
-        enqueued = enqueue_due(conn, datetime.now(UTC).date()) + enqueue_imports(conn)
+        today = datetime.now(UTC).date()
+        enqueued = enqueue_due(conn, today) + enqueue_imports(conn) + enqueue_due(conn, today, AFTER_IMPORTS)
     log.info("cron enqueued %d job(s)", len(enqueued))

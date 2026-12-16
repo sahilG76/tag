@@ -5,7 +5,7 @@ from typing import Any
 
 import streamlit as st
 
-from tag_pipeline.admin import sources_page
+from tag_pipeline.admin import import_health_page, sources_page
 from tag_pipeline.admin.access import allowed_email
 from tag_pipeline.admin.settings import AdminSettings
 
@@ -39,7 +39,12 @@ def main() -> None:
     st.sidebar.caption(f"Signed in as {email}")
     if not settings.dev_email:
         st.sidebar.button("Sign out", on_click=st.logout)
-    page = st.navigation([st.Page(sources_page.render, title="Sources", url_path="sources", default=True)])
+    page = st.navigation(
+        [
+            st.Page(sources_page.render, title="Sources", url_path="sources", default=True),
+            st.Page(import_health_page.render, title="Import health", url_path="import-health"),
+        ]
+    )
     page.run()
 
 

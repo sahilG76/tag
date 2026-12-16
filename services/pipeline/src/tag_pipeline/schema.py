@@ -89,6 +89,21 @@ class Friendships(BaseModel):
     created_at: datetime
 
 
+class ImportRuns(BaseModel):
+    """A row of `import_runs`."""
+
+    id: UUID
+    source_id: UUID
+    started_at: datetime
+    finished_at: datetime
+    seen: int
+    dropped: int
+    inserted: int
+    changed: int
+    invalid: int
+    unavailable: int
+
+
 class Impressions(BaseModel):
     """A row of `impressions`."""
 

@@ -237,3 +237,48 @@ def test_rate_limits_and_server_errors_are_retried(
 
     with pytest.raises(httpx.HTTPStatusError):
         importer.import_source(db, add(db))
+
+
+def test_each_written_run_is_recorded(db: Connection, store: FakeStore) -> None:
+    source_id = add(db)
+    importer.import_source(db, source_id)
+    store.products = FIXTURE["products"][:2]
+    importer.import_source(db, source_id)
+
+    runs = db.execute(
+        """
+        select source_id, seen, dropped, inserted, changed, invalid, unavailable, started_at <= finished_at
+        from import_runs order by finished_at
+        """
+    ).fetchall()
+    assert runs == [(source_id, 3, 1, 3, 0, 1, 0, True), (source_id, 2, 0, 0, 0, 0, 0, True)]
+
+
+def test_a_skipped_or_failed_run_is_not_recorded(db: Connection, store: FakeStore) -> None:
+    paused = add(db, name="Paused")
+    sources.set_status(db, paused, "paused")
+    importer.import_source(db, paused)
+    store.products = []
+    with pytest.raises(PermanentJobError):
+        importer.import_source(db, add(db))
+
+    assert db.execute("select count(*) from import_runs").fetchone() == (0,)
+
+
+def test_a_run_that_cannot_be_recorded_writes_nothing(db: Connection, store: FakeStore) -> None:
+    source_id = add(db)
+    db.execute(
+        """
+        create function refuse_import_run() returns trigger language plpgsql as $$
+        begin raise exception 'import_runs refused'; end $$;
+        create trigger refuse_import_run before insert on import_runs execute function refuse_import_run();
+        """
+    )
+    try:
+        with pytest.raises(Exception, match="import_runs refused"):
+            importer.import_source(db, source_id)
+    finally:
+        db.execute("drop trigger refuse_import_run on import_runs; drop function refuse_import_run()")
+
+    assert listed(db) == []
+    assert db.execute("select last_import_at from sources where id = %s", (source_id,)).fetchone() == (None,)

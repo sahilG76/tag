@@ -63,7 +63,7 @@ GIT_MESSAGE_CLUSTER = re.compile(r"-[a-zA-Z]+[mF]")
 GH_MESSAGE_ACTIONS = {"create", "comment", "edit"}
 GH_MESSAGE_FLAGS = {"--body", "-b", "--body-file", "-F", "--title", "-t"}
 ORCA_MESSAGE_ACTIONS = {"send", "reply", "ask"}
-ORCA_MESSAGE_FLAGS = {"--body", "--body-file", "--subject", "--question"}
+ORCA_MESSAGE_FLAGS = {"--body", "--body-file", "--subject", "--question", "--files-modified", "--report-path"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 SEPARATOR_CHARS = set(";&|()")

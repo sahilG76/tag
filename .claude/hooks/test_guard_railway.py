@@ -129,6 +129,7 @@ UNRELATED = [
     "orca orchestration send --type worker_done --subject x --body 'railway up is denied'",
     "orca orchestration ask --question 'may I run railway up?'",
     "orca orchestration reply --id m1 --body 'run railway logs'",
+    "orca orchestration send --type worker_done --body done --files-modified a/railway.py,b.py",
 ]
 
 REVIEWED_SHAPES = [

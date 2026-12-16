@@ -4,7 +4,11 @@ Run with ``python3 -m unittest discover -s .claude/hooks``. Every command here
 is a string the hook parses; none of them runs Railway.
 """
 
+from __future__ import annotations
+
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -155,16 +159,30 @@ class CheckoutTest(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.tmp.cleanup()
 
-    def run_hook(self, command: str, cwd: Path) -> dict | None:
-        payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd)}
+    def run_hook(
+        self,
+        command: str,
+        project: Path | None,
+        cwd: Path | None = None,
+        raw: str | None = None,
+        python: str = sys.executable,
+    ) -> dict | None:
+        payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd or project)}
+        env = {key: value for key, value in os.environ.items() if key != "CLAUDE_PROJECT_DIR"}
+        if project is not None:
+            env["CLAUDE_PROJECT_DIR"] = str(project)
         result = subprocess.run(
-            [sys.executable, str(HOOK)],
-            input=json.dumps(payload),
+            [python, str(HOOK)],
+            input=json.dumps(payload) if raw is None else raw,
             capture_output=True,
             text=True,
-            check=True,
+            env=env,
         )
+        self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout) if result.stdout.strip() else None
+
+    def decision(self, output: dict | None) -> str | None:
+        return None if output is None else output["hookSpecificOutput"]["permissionDecision"]
 
     def test_main_checkout_detection(self) -> None:
         self.assertTrue(guard_railway.in_main_checkout(str(self.main)))
@@ -188,7 +206,7 @@ class CheckoutTest(unittest.TestCase):
     def test_orchestrator_write_asks(self) -> None:
         for cwd in (self.main, self.main / "services"):
             with self.subTest(cwd=cwd):
-                output = self.run_hook("railway volume delete --volume 1234", cwd)
+                output = self.run_hook("railway volume delete --volume 1234", self.main, cwd)
                 assert output is not None
                 self.assertEqual(output["hookSpecificOutput"]["permissionDecision"], "ask")
 
@@ -199,6 +217,74 @@ class CheckoutTest(unittest.TestCase):
 
     def test_unrelated_commands_pass(self) -> None:
         self.assertIsNone(self.run_hook("git status", self.worker))
+
+    def test_mode_follows_project_dir_not_cwd(self) -> None:
+        output = self.run_hook("railway up", self.worker, cwd=self.main)
+        self.assertEqual(self.decision(output), "deny")
+        output = self.run_hook("railway up", self.main, cwd=self.worker)
+        self.assertEqual(self.decision(output), "ask")
+
+    def test_missing_project_dir_denies(self) -> None:
+        self.assertEqual(self.decision(self.run_hook("railway up", None, cwd=self.main)), "deny")
+
+    def test_unparseable_payload_fails_closed(self) -> None:
+        for raw in ("not json", '{"tool_input": null}', '{"tool_input": {"command": ["railway"]}}'):
+            with self.subTest(raw=raw):
+                self.assertEqual(self.decision(self.run_hook("", self.worker, raw=raw)), "deny")
+                self.assertEqual(self.decision(self.run_hook("", self.main, raw=raw)), "ask")
+
+    @unittest.skipUnless(shutil.which("python3.9") or Path("/usr/bin/python3").exists(), "no python 3.9")
+    def test_runs_on_system_python(self) -> None:
+        python = shutil.which("python3.9") or "/usr/bin/python3"
+        output = self.run_hook("railway up", self.worker, python=python)
+        self.assertEqual(self.decision(output), "deny")
+        self.assertIsNone(self.run_hook("railway logs", self.worker, python=python))
+
+
+class AccidentTest(unittest.TestCase):
+    def test_comment_lines_do_not_hide_calls(self) -> None:
+        for command in (
+            "# deploy the api\nrailway up",
+            "railway logs # tail it\nrailway volume delete --volume 1234",
+            "cd services/api\n# now redeploy\nrailway redeploy",
+            "echo '#' && railway up",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(guard_railway.classify(command), "write")
+        self.assertEqual(guard_railway.classify("# check the logs\nrailway logs"), "read")
+        self.assertEqual(guard_railway.classify("echo hi # railway up"), "none")
+
+    def test_here_strings_are_not_heredocs(self) -> None:
+        for command in ("cat <<< 'EOF'\nrailway up\nEOF", "grep x <<< EOF\nrailway up"):
+            with self.subTest(command=command):
+                self.assertEqual(guard_railway.classify(command), "write")
+
+    def test_piping_into_a_shell_is_a_write(self) -> None:
+        for command in (
+            "echo railway up | sh",
+            "printf 'railway volume delete --volume 1' | bash -s",
+            "cat <<'EOF' | bash\nrailway up\nEOF",
+            "cat <<'EOF' | python3 -\nrailway up\nEOF",
+            "cat deploy.txt railway | zsh",
+            "echo railway up | eval",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(guard_railway.classify(command), "write")
+
+    def test_help_only_right_after_railway_or_subcommand(self) -> None:
+        for command in (
+            "railway run node script.js --help",
+            "railway run --help",
+            "railway ssh -h",
+            "railway shell --help",
+            "railway variables --set KEY=value --help",
+            "railway up --detach -h",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(guard_railway.classify(command), "write")
+        for command in ("railway --help", "railway up --help", "railway volume delete -h", "railway -V"):
+            with self.subTest(command=command):
+                self.assertEqual(guard_railway.classify(command), "read")
 
 
 if __name__ == "__main__":

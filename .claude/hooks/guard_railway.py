@@ -1,11 +1,14 @@
 """Claude Code PreToolUse hook that keeps agents from changing Railway on their own.
 
 Inspects Bash commands that run the ``railway`` CLI. Read-only commands run
-freely. Any other Railway command is a write: workers (any checkout other than
-the main one) are denied and told to ask the orchestrator, and the orchestrator
-(the main checkout) gets a permission prompt so Sahil decides. A command the
-hook cannot parse counts as a write.
+freely. Any other Railway command is a write: workers (sessions whose
+``$CLAUDE_PROJECT_DIR`` is not the main checkout) are denied and told to ask the
+orchestrator, and the orchestrator (the main checkout) gets a permission prompt
+so Sahil decides. A command the hook cannot parse counts as a write, and any
+failure inside the hook stops the command the same way.
 """
+
+from __future__ import annotations
 
 import json
 import os
@@ -26,9 +29,11 @@ LIST_ONLY = {
 VARIABLES = {"variables", "variable", "vars", "var"}
 VARIABLE_READS = {"list", "ls"}
 HELP_FLAGS = {"-h", "--help", "-V", "--version"}
+EXEC_SUBCOMMANDS = {"run", "ssh", "shell"}
 VALUE_FLAGS = {"-s", "--service", "-e", "--environment", "-p", "--project"}
 BOOLEAN_FLAGS = {"--json", "-k", "--kv", "-y", "--yes", "-v", "--verbose"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+INTERPRETER = re.compile(r"(python|python3(\.\d+)?|node|perl|ruby)")
 PREFIX_COMMANDS = {"sudo", "command", "exec", "nohup", "time", "nice", "builtin", "noglob"}
 PACKAGE_RUNNERS = {"npx", "pnpx", "bunx"}
 PACKAGE_MANAGERS = {"npm", "pnpm", "yarn", "bun"}
@@ -59,7 +64,7 @@ NON_EXECUTING = {
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 SEPARATOR_CHARS = set(";&|()")
-HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 COMMAND_START = re.compile(r"[;&|(`]")
 
 DENY_REASON = (
@@ -72,6 +77,10 @@ DENY_REASON = (
 ASK_REASON = (
     "Railway write: `{command}`. Volume and service ids are shared across environments, so "
     "check which environment this changes before approving."
+)
+UNCHECKED_REASON = (
+    "The Railway guard hook could not check this command ({error}), so it is stopped. "
+    "Workers: ask the orchestrator with `orca orchestration ask`."
 )
 
 
@@ -121,6 +130,40 @@ def drop_inert_heredocs(command: str) -> str:
     return "\n".join(kept)
 
 
+def strip_comments(command: str) -> str:
+    """Remove shell comments: a ``#`` that starts a word outside quotes, to the end of its line.
+
+    Args:
+        command: The shell command about to run.
+
+    Returns:
+        The command without comments, or unchanged when its quotes do not
+        balance, so the tokenizer rejects it.
+    """
+    kept: list[str] = []
+    quote = ""
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if quote == "'":
+            quote = "" if char == "'" else quote
+        elif char == "\\" and index + 1 < len(command):
+            kept.append(char)
+            index += 1
+            char = command[index]
+        elif quote == '"':
+            quote = "" if char == '"' else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (not kept or kept[-1].isspace() or kept[-1] in SEPARATOR_CHARS):
+            end = command.find("\n", index)
+            index = len(command) if end == -1 else end
+            continue
+        kept.append(char)
+        index += 1
+    return command if quote else "".join(kept)
+
+
 def tokenize(command: str) -> list[str] | None:
     """Split a shell command into words and operators.
 
@@ -130,8 +173,9 @@ def tokenize(command: str) -> list[str] | None:
     Returns:
         The tokens, or None when the command cannot be parsed.
     """
-    lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(strip_comments(command).replace("\n", " ; "), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
+    lexer.commenters = ""
     try:
         return list(lexer)
     except ValueError:
@@ -222,6 +266,43 @@ def shell_script(words: list[str]) -> str | None:
     return None
 
 
+def reads_stdin(words: list[str]) -> bool:
+    """Tell whether a command is a shell or interpreter running a script from standard input.
+
+    Args:
+        words: An unwrapped simple command.
+
+    Returns:
+        True for a bare ``eval``, a shell with no ``-c`` and no script file, or
+        an interpreter given no arguments or ``-``.
+    """
+    head = os.path.basename(words[0])
+    args = words[1:]
+    if head == "eval":
+        return not args
+    if head in SHELLS:
+        return all(arg.startswith("-") and not re.fullmatch(r"-[a-z]*c[a-z]*", arg) for arg in args)
+    if INTERPRETER.fullmatch(head):
+        return not args or "-" in args
+    return False
+
+
+def help_only(args: list[str]) -> bool:
+    """Tell whether a Railway command line only asks for help or the version.
+
+    Args:
+        args: Arguments after ``railway``.
+
+    Returns:
+        True when the first flag is a help or version flag and only plain words
+        come before it, unless the subcommand runs other programs.
+    """
+    for index, arg in enumerate(args):
+        if arg.startswith("-"):
+            return arg in HELP_FLAGS and (index == 0 or args[0] not in EXEC_SUBCOMMANDS)
+    return False
+
+
 def positionals(args: list[str]) -> list[str] | None:
     """List the positional arguments of a Railway command line.
 
@@ -256,7 +337,7 @@ def railway_writes(args: list[str]) -> bool:
     Returns:
         False only for commands on the read-only list.
     """
-    if not args or any(arg in HELP_FLAGS for arg in args):
+    if not args or help_only(args):
         return False
     words = positionals(args)
     if not words:
@@ -284,8 +365,9 @@ def classify(command: str, depth: int = 0) -> str:
         ``"none"`` when it never runs Railway, ``"read"`` when every Railway call
         is read-only, ``"write"`` otherwise.
     """
+    mentions_railway = "railway" in command
     command = drop_inert_heredocs(command)
-    if "railway" not in command:
+    if not mentions_railway:
         return "none"
     tokens = tokenize(command)
     if tokens is None or depth > 5:
@@ -295,6 +377,8 @@ def classify(command: str, depth: int = 0) -> str:
     for words in [unwrap(words) for words in segments(tokens)]:
         if not words:
             continue
+        if reads_stdin(words):
+            return "write"
         script = shell_script(words)
         if script is not None:
             nested.append(script)
@@ -344,21 +428,16 @@ def in_main_checkout(cwd: str) -> bool:
     return os.path.realpath(os.path.dirname(common)) == os.path.realpath(top)
 
 
-def decide(command: str, cwd: str) -> dict | None:
-    """Build the hook's permission decision for a command.
+def verdict(orchestrator: bool, reason: str) -> dict:
+    """Build the PreToolUse output that stops a command.
 
     Args:
-        command: The shell command about to run.
-        cwd: The session's working directory.
+        orchestrator: Whether the session runs in the main checkout.
+        reason: Why the command is stopped.
 
     Returns:
-        The PreToolUse output with ``ask`` or ``deny``, or None to let the
-        command through untouched.
+        ``ask`` for the orchestrator, ``deny`` for anyone else.
     """
-    if classify(command) != "write":
-        return None
-    orchestrator = in_main_checkout(cwd)
-    reason = (ASK_REASON if orchestrator else DENY_REASON).format(command=command)
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -368,15 +447,53 @@ def decide(command: str, cwd: str) -> dict | None:
     }
 
 
+def orchestrator_session() -> bool:
+    """Tell whether this Claude session belongs to the orchestrator.
+
+    Returns:
+        True when ``$CLAUDE_PROJECT_DIR`` is the main checkout. A missing
+        variable or any git failure counts as a worker.
+    """
+    project = os.environ.get("CLAUDE_PROJECT_DIR")
+    try:
+        return bool(project) and in_main_checkout(project)
+    except Exception:
+        return False
+
+
+def decide(command: str) -> dict | None:
+    """Build the hook's permission decision for a command.
+
+    Args:
+        command: The shell command about to run.
+
+    Returns:
+        The PreToolUse output with ``ask`` or ``deny``, or None to let the
+        command through untouched.
+    """
+    if classify(command) != "write":
+        return None
+    orchestrator = orchestrator_session()
+    reason = (ASK_REASON if orchestrator else DENY_REASON).format(command=command)
+    return verdict(orchestrator, reason)
+
+
 def main() -> int:
     """Read the hook payload from stdin and print a decision for Railway writes.
+
+    Any failure to read the payload or classify the command stops the command
+    instead of letting it through.
 
     Returns:
         Always 0; the decision travels as JSON on stdout.
     """
-    payload = json.load(sys.stdin)
-    command = payload.get("tool_input", {}).get("command", "")
-    decision = decide(command, payload.get("cwd") or ".")
+    try:
+        command = json.load(sys.stdin)["tool_input"]["command"]
+        if not isinstance(command, str):
+            raise TypeError("tool_input.command is not a string")
+        decision = decide(command)
+    except Exception as error:
+        decision = verdict(orchestrator_session(), UNCHECKED_REASON.format(error=error))
     if decision is not None:
         print(json.dumps(decision))
     return 0

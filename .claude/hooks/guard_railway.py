@@ -1,0 +1,349 @@
+"""Claude Code PreToolUse hook that keeps agents from changing Railway on their own.
+
+Inspects Bash commands that run the ``railway`` CLI. Read-only commands run
+freely. Any other Railway command is a write: workers (any checkout other than
+the main one) are denied and told to ask the orchestrator, and the orchestrator
+(the main checkout) gets a permission prompt so Sahil decides. A command the
+hook cannot parse counts as a write.
+"""
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+ALWAYS_READ = {"logs", "status", "list", "whoami", "help", "link"}
+LIST_ONLY = {
+    "deployment": {"list", "ls"},
+    "deployments": {"list", "ls"},
+    "environment": {"list", "ls"},
+    "environments": {"list", "ls"},
+    "env": {"list", "ls"},
+    "config": {"plan"},
+}
+VARIABLES = {"variables", "variable", "vars", "var"}
+VARIABLE_READS = {"list", "ls"}
+HELP_FLAGS = {"-h", "--help", "-V", "--version"}
+VALUE_FLAGS = {"-s", "--service", "-e", "--environment", "-p", "--project"}
+BOOLEAN_FLAGS = {"--json", "-k", "--kv", "-y", "--yes", "-v", "--verbose"}
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+PREFIX_COMMANDS = {"sudo", "command", "exec", "nohup", "time", "nice", "builtin", "noglob"}
+PACKAGE_RUNNERS = {"npx", "pnpx", "bunx"}
+PACKAGE_MANAGERS = {"npm", "pnpm", "yarn", "bun"}
+PACKAGE_EXEC = {"exec", "dlx", "x"}
+NON_EXECUTING = {
+    "echo",
+    "printf",
+    "grep",
+    "egrep",
+    "fgrep",
+    "rg",
+    "ag",
+    "which",
+    "whereis",
+    "type",
+    "man",
+    "ls",
+    "cat",
+    "head",
+    "tail",
+    "less",
+    "wc",
+    "git",
+    "gh",
+    "orca",
+    "cd",
+}
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+SEPARATOR_CHARS = set(";&|()")
+
+DENY_REASON = (
+    "Blocked: workers never change Railway. `{command}` is a Railway write. Ask the "
+    "orchestrator with `orca orchestration ask` and end your turn; it runs Railway changes "
+    "after Sahil approves (docs/factory.md, Worker steps). Read-only commands (logs, status, "
+    "list, variables without set or delete, config plan, deployment list, environment list, "
+    "whoami, --help) run freely."
+)
+ASK_REASON = (
+    "Railway write: `{command}`. Volume and service ids are shared across environments, so "
+    "check which environment this changes before approving."
+)
+
+
+def is_railway(token: str) -> bool:
+    """Tell whether a command word names the Railway CLI.
+
+    Args:
+        token: A command word, possibly an absolute path or an npm package spec.
+
+    Returns:
+        True for ``railway`` at any path and for the ``@railway/cli`` package.
+    """
+    return os.path.basename(token) == "railway" or token.startswith("@railway/cli")
+
+
+def tokenize(command: str) -> list[str] | None:
+    """Split a shell command into words and operators.
+
+    Args:
+        command: The shell command about to run.
+
+    Returns:
+        The tokens, or None when the command cannot be parsed.
+    """
+    lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        return list(lexer)
+    except ValueError:
+        return None
+
+
+def segments(tokens: list[str]) -> list[list[str]]:
+    """Split tokens into simple commands, dropping redirections.
+
+    Args:
+        tokens: Output of :func:`tokenize`.
+
+    Returns:
+        One word list per simple command between ``;``, ``&&``, ``||``, ``|``,
+        ``&`` and parentheses.
+    """
+    result: list[list[str]] = [[]]
+    skip_next = False
+    for token in tokens:
+        if skip_next:
+            skip_next = False
+            continue
+        is_operator = bool(token) and set(token) <= SEPARATOR_CHARS | {"<", ">"}
+        if is_operator and ("<" in token or ">" in token):
+            if result[-1] and result[-1][-1].isdigit():
+                result[-1].pop()
+            skip_next = True
+        elif is_operator:
+            result.append([])
+        else:
+            result[-1].append(token)
+    return [words for words in result if words]
+
+
+def skip_flags(words: list[str]) -> list[str]:
+    """Drop leading flags and ``--``.
+
+    Args:
+        words: Words that may start with flags.
+
+    Returns:
+        The words from the first non-flag on.
+    """
+    index = 0
+    while index < len(words) and words[index].startswith("-"):
+        index += 1
+    return words[index:]
+
+
+def unwrap(words: list[str]) -> list[str]:
+    """Strip environment assignments and wrappers that run the command after them.
+
+    Args:
+        words: One simple command.
+
+    Returns:
+        The words starting at the command that actually runs.
+    """
+    while words:
+        head = os.path.basename(words[0])
+        if ASSIGNMENT.match(words[0]):
+            words = words[1:]
+        elif head == "env" or head in PREFIX_COMMANDS or head in PACKAGE_RUNNERS:
+            words = skip_flags(words[1:])
+        elif head in PACKAGE_MANAGERS and len(words) > 1 and words[1] in PACKAGE_EXEC:
+            words = skip_flags(words[2:])
+        else:
+            return words
+    return words
+
+
+def shell_script(words: list[str]) -> str | None:
+    """Return the script a shell or ``eval`` is asked to run.
+
+    Args:
+        words: An unwrapped simple command.
+
+    Returns:
+        The ``-c`` script or the ``eval`` arguments, or None for other commands.
+    """
+    head = os.path.basename(words[0])
+    if head == "eval":
+        return " ".join(words[1:])
+    if head in SHELLS:
+        for index, word in enumerate(words[1:-1], start=1):
+            if re.fullmatch(r"-[a-z]*c[a-z]*", word):
+                return words[index + 1]
+    return None
+
+
+def positionals(args: list[str]) -> list[str] | None:
+    """List the positional arguments of a Railway command line.
+
+    Args:
+        args: Arguments after ``railway``.
+
+    Returns:
+        The positionals with known flags and their values removed, or None when
+        an unknown flag appears before the subcommand.
+    """
+    result: list[str] = []
+    skip_next = False
+    for arg in args:
+        if skip_next:
+            skip_next = False
+        elif arg in VALUE_FLAGS:
+            skip_next = True
+        elif arg.startswith("-"):
+            if not result and arg.split("=")[0] not in VALUE_FLAGS | BOOLEAN_FLAGS:
+                return None
+        else:
+            result.append(arg)
+    return result
+
+
+def railway_writes(args: list[str]) -> bool:
+    """Tell whether a Railway CLI invocation can change anything.
+
+    Args:
+        args: Arguments after ``railway``.
+
+    Returns:
+        False only for commands on the read-only list.
+    """
+    if not args or any(arg in HELP_FLAGS for arg in args):
+        return False
+    words = positionals(args)
+    if not words:
+        return True
+    subcommand, rest = words[0], words[1:]
+    if subcommand in ALWAYS_READ:
+        return False
+    if subcommand in LIST_ONLY:
+        return not rest or rest[0] not in LIST_ONLY[subcommand]
+    if subcommand in VARIABLES:
+        flags = [arg for arg in args if arg.startswith("-")]
+        unknown = [flag for flag in flags if flag.split("=")[0] not in VALUE_FLAGS | BOOLEAN_FLAGS]
+        return bool(unknown) or not set(rest) <= VARIABLE_READS
+    return True
+
+
+def classify(command: str, depth: int = 0) -> str:
+    """Classify a shell command by the Railway calls it makes.
+
+    Args:
+        command: The shell command about to run.
+        depth: Nesting level of shell scripts and command substitutions.
+
+    Returns:
+        ``"none"`` when it never runs Railway, ``"read"`` when every Railway call
+        is read-only, ``"write"`` otherwise.
+    """
+    if "railway" not in command:
+        return "none"
+    tokens = tokenize(command)
+    if tokens is None or depth > 5:
+        return "write"
+    found = "none"
+    nested = [a or b for a, b in SUBSTITUTION.findall(command)]
+    for words in [unwrap(words) for words in segments(tokens)]:
+        if not words:
+            continue
+        script = shell_script(words)
+        if script is not None:
+            nested.append(script)
+        elif is_railway(words[0]):
+            if railway_writes(words[1:]):
+                return "write"
+            found = "read"
+        elif os.path.basename(words[0]) not in NON_EXECUTING and any(is_railway(w) for w in words):
+            return "write"
+    for script in nested:
+        result = classify(script, depth + 1)
+        if result == "write":
+            return "write"
+        if result == "read":
+            found = "read"
+    return found
+
+
+def git(cwd: str, *args: str) -> str:
+    """Run a git command and return its trimmed standard output.
+
+    Args:
+        cwd: Directory to run git in.
+        *args: Arguments passed to git.
+
+    Returns:
+        The command's standard output without surrounding whitespace, empty on failure.
+    """
+    result = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def in_main_checkout(cwd: str) -> bool:
+    """Tell whether a directory is inside the repository's main checkout.
+
+    Args:
+        cwd: The session's working directory.
+
+    Returns:
+        True when the directory's worktree is the one that owns the shared git
+        directory, False for linked worktrees and anything git cannot resolve.
+    """
+    common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    top = git(cwd, "rev-parse", "--show-toplevel")
+    if not common or not top or os.path.basename(common) != ".git":
+        return False
+    return os.path.realpath(os.path.dirname(common)) == os.path.realpath(top)
+
+
+def decide(command: str, cwd: str) -> dict | None:
+    """Build the hook's permission decision for a command.
+
+    Args:
+        command: The shell command about to run.
+        cwd: The session's working directory.
+
+    Returns:
+        The PreToolUse output with ``ask`` or ``deny``, or None to let the
+        command through untouched.
+    """
+    if classify(command) != "write":
+        return None
+    orchestrator = in_main_checkout(cwd)
+    reason = (ASK_REASON if orchestrator else DENY_REASON).format(command=command)
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask" if orchestrator else "deny",
+            "permissionDecisionReason": reason,
+        }
+    }
+
+
+def main() -> int:
+    """Read the hook payload from stdin and print a decision for Railway writes.
+
+    Returns:
+        Always 0; the decision travels as JSON on stdout.
+    """
+    payload = json.load(sys.stdin)
+    command = payload.get("tool_input", {}).get("command", "")
+    decision = decide(command, payload.get("cwd") or ".")
+    if decision is not None:
+        print(json.dumps(decision))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

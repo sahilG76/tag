@@ -27,6 +27,7 @@ jobs:
       ios: ${{ steps.filter.outputs.ios }}
       db: ${{ steps.filter.outputs.db }}
       pipeline: ${{ steps.filter.outputs.pipeline }}
+      hooks: ${{ steps.filter.outputs.hooks }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,6 +59,7 @@ jobs:
           area ios apps/ios/Tag.xcodeproj/project.pbxproj '^(apps/ios/|packages/contract/openapi\.yaml$|packages/tokens/generated/Theme\.swift$)'
           area db db/package.json '^(db/|services/api/src/schema\.ts|services/pipeline/src/tag_pipeline/schema\.py)'
           area pipeline services/pipeline/pyproject.toml '^(services/pipeline/|db/)'
+          area hooks .claude/hooks/guard_railway.py '^\.claude/hooks/'
 
   tokens:
     name: tokens
@@ -336,6 +338,16 @@ jobs:
       - name: Test
         run: uv run pytest
 
+  hooks:
+    name: hooks
+    needs: changes
+    if: needs.changes.outputs.hooks == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test
+        run: python3 -m unittest discover -s .claude/hooks -v
+
   gitleaks:
     name: gitleaks
     runs-on: ubuntu-latest
@@ -369,7 +381,7 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: [changes, gitleaks, tokens, api, contract, ios-api-client, ios, db, pipeline]
+    needs: [changes, gitleaks, tokens, api, contract, ios-api-client, ios, db, pipeline, hooks]
     runs-on: ubuntu-latest
     steps:
       - name: Every area that ran passed

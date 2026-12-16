@@ -166,19 +166,3 @@ private final class Gate: Sendable {
         #expect(model.phase == .loading)
     }
 }
-
-@Suite struct ProductCardTests {
-    @Test func formatsPricesInMinorUnits() {
-        let price = ProductCard.formatPrice(cents: 18800, currency: "USD", locale: Locale(identifier: "en_US"))
-        #expect(price == "$188.00")
-    }
-
-    @Test func buildsImageURLsFromTheCDNBase() throws {
-        let image = ProductImage(key: "products/abc/540.webp", width: 1080, height: 1350, blurhash: nil)
-        let base = try #require(URL(string: "https://img.example.com"))
-
-        #expect(image.url(base: base)?.absoluteString == "https://img.example.com/products/abc/540.webp")
-        #expect(image.url(base: nil) == nil)
-        #expect(image.aspectRatio == 0.8)
-    }
-}

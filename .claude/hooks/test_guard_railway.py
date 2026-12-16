@@ -26,10 +26,6 @@ READS = [
     "railway status --json",
     "railway list",
     "railway whoami",
-    "railway variables",
-    "railway variables --kv",
-    "railway variables -s api -e pr-12 --json",
-    "railway variable list",
     "railway config plan",
     "railway deployment list",
     "railway environment list",
@@ -52,6 +48,9 @@ READS = [
     "env RAILWAY_TOKEN=x railway logs",
     "bash -c 'railway logs'",
     "railway logs > out.txt",
+    "railway \\\nlogs",
+    "railway logs \\\n  --deployment abc",
+    "git commit -m 'stop railway up in workers' && railway logs",
 ]
 
 WRITES = [
@@ -60,6 +59,10 @@ WRITES = [
     "railway volume update --volume 1234 --name db",
     "railway volume detach",
     "railway volume attach",
+    "railway variables",
+    "railway variables --kv",
+    "railway variables -s api -e pr-12 --json",
+    "railway variable list",
     "railway variables --set KEY=value",
     "railway variables --set=KEY=value",
     "railway variables --remove KEY",
@@ -117,7 +120,53 @@ UNRELATED = [
     "cat <<-EOF\n\trailway up\n\tEOF",
     "cat > pr.md <<'EOF'\n- `railway volume delete` is denied\nEOF\ngh pr create --body-file pr.md",
     "git commit -m \"$(cat <<'EOF'\nBlock railway up in workers\nEOF\n)\"",
+    "git commit -am 'railway up is denied'",
+    "git commit --message='railway up is denied'",
+    "git -C repo commit -F - <<'EOF'\nrailway up is denied\nEOF",
+    "gh pr create --title t --body 'railway up is denied'",
+    "gh pr comment 26 --body-file - <<'EOF'\nrailway up\nEOF",
+    "gh issue edit 3 -b 'railway up'",
+    "orca orchestration send --type worker_done --subject x --body 'railway up is denied'",
+    "orca orchestration ask --question 'may I run railway up?'",
+    "orca orchestration reply --id m1 --body 'run railway logs'",
 ]
+
+REVIEWED_SHAPES = [
+    "timeout 30 railway up",
+    "timeout 30 railway logs",
+    "xargs railway up",
+    "echo up | xargs railway",
+    "find . -exec railway up \\;",
+    "bash -c -- 'railway up'",
+    "bash -c -- 'railway logs'",
+    "railway \\\nup",
+    "railway logs \\\n&& railway \\\nup",
+    "bash <(echo railway up)",
+    "cat <(railway up)",
+    "diff <(railway logs) >(railway up)",
+    "$(which railway) up",
+    "`which railway` up",
+    "$(command -v railway) logs",
+    "python3 -c 'import os; os.system(\"railway up\")'",
+    "python3 -c \"import subprocess; subprocess.run(['railway', 'logs'])\"",
+    "node -e \"require('child_process').execSync('railway up')\"",
+    "ssh host 'railway up'",
+    "ssh host railway logs",
+    "git grep railway",
+    "git -c alias.x='!railway up' x",
+    "git log --grep railway",
+    "orca terminal send --text 'railway up'",
+    "gh api repos/x --jq railway",
+    "git commit -m ok railway",
+    "make railway",
+]
+
+
+class FailClosedTest(unittest.TestCase):
+    def test_reviewed_bypass_shapes_are_writes(self) -> None:
+        for command in REVIEWED_SHAPES:
+            with self.subTest(command=command):
+                self.assertEqual(guard_railway.classify(command), "write")
 
 
 class ClassifyTest(unittest.TestCase):

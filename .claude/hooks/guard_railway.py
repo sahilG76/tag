@@ -1,7 +1,9 @@
 """Claude Code PreToolUse hook that keeps agents from changing Railway on their own.
 
-Inspects Bash commands that run the ``railway`` CLI. Read-only commands run
-freely. Any other Railway command is a write: workers (sessions whose
+Inspects Bash commands that mention ``railway``. A command runs freely only
+when every mention is a parsed read-only ``railway`` call, an argument of a
+command that never executes its arguments, or message text. Anything else is a
+write: workers (sessions whose
 ``$CLAUDE_PROJECT_DIR`` is not the main checkout) are denied and told to ask the
 orchestrator, and the orchestrator (the main checkout) gets a permission prompt
 so Sahil decides. A command the hook cannot parse counts as a write, and any
@@ -26,8 +28,6 @@ LIST_ONLY = {
     "env": {"list", "ls"},
     "config": {"plan"},
 }
-VARIABLES = {"variables", "variable", "vars", "var"}
-VARIABLE_READS = {"list", "ls"}
 HELP_FLAGS = {"-h", "--help", "-V", "--version"}
 EXEC_SUBCOMMANDS = {"run", "ssh", "shell"}
 VALUE_FLAGS = {"-s", "--service", "-e", "--environment", "-p", "--project"}
@@ -56,11 +56,14 @@ NON_EXECUTING = {
     "tail",
     "less",
     "wc",
-    "git",
-    "gh",
-    "orca",
     "cd",
 }
+GIT_MESSAGE_FLAGS = {"-m", "--message", "-F", "--file"}
+GIT_MESSAGE_CLUSTER = re.compile(r"-[a-zA-Z]+[mF]")
+GH_MESSAGE_ACTIONS = {"create", "comment", "edit"}
+GH_MESSAGE_FLAGS = {"--body", "-b", "--body-file", "-F", "--title", "-t"}
+ORCA_MESSAGE_ACTIONS = {"send", "reply", "ask"}
+ORCA_MESSAGE_FLAGS = {"--body", "--body-file", "--subject", "--question"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 SEPARATOR_CHARS = set(";&|()")
@@ -70,9 +73,9 @@ COMMAND_START = re.compile(r"[;&|(`]")
 DENY_REASON = (
     "Blocked: workers never change Railway. `{command}` is a Railway write. Ask the "
     "orchestrator with `orca orchestration ask` and end your turn; it runs Railway changes "
-    "after Sahil approves (docs/factory.md, Worker steps). Read-only commands (logs, status, "
-    "list, variables without set or delete, config plan, deployment list, environment list, "
-    "whoami, --help) run freely."
+    "after Sahil approves (docs/factory.md, Worker steps). Only plain read-only calls run "
+    "freely: logs, status, list, whoami, link, config plan, deployment list, environment list "
+    "and --help. Listing variables counts as a write because it prints secret values."
 )
 ASK_REASON = (
     "Railway write: `{command}`. Volume and service ids are shared across environments, so "
@@ -103,9 +106,10 @@ def drop_inert_heredocs(command: str) -> str:
         command: The shell command about to run.
 
     Returns:
-        The command without bodies of heredocs whose command is on the
-        non-executing list, such as ``cat`` or ``git``. Bodies fed to shells or
-        any other command stay, so they are still inspected.
+        The command without bodies of heredocs fed to a command on the
+        non-executing list, such as ``cat``, or to a message command such as
+        ``git commit -F -``. Bodies fed to shells or any other command stay, so
+        they are still inspected.
     """
     lines = command.split("\n")
     kept: list[str] = []
@@ -117,8 +121,8 @@ def drop_inert_heredocs(command: str) -> str:
         match = HEREDOC.search(line)
         if not match:
             continue
-        words = COMMAND_START.split(line[: match.start()])[-1].split()
-        if not words or os.path.basename(words[0].strip("\"'")) not in NON_EXECUTING:
+        words = [word.strip("\"'") for word in COMMAND_START.split(line[: match.start()])[-1].split()]
+        if not words or (os.path.basename(words[0]) not in NON_EXECUTING and message_values(words) is None):
             continue
         strip_tabs, delimiter = match.group(1), match.group(3)
         while index < len(lines):
@@ -173,41 +177,13 @@ def tokenize(command: str) -> list[str] | None:
     Returns:
         The tokens, or None when the command cannot be parsed.
     """
-    lexer = shlex.shlex(strip_comments(command).replace("\n", " ; "), posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""
     try:
         return list(lexer)
     except ValueError:
         return None
-
-
-def segments(tokens: list[str]) -> list[list[str]]:
-    """Split tokens into simple commands, dropping redirections.
-
-    Args:
-        tokens: Output of :func:`tokenize`.
-
-    Returns:
-        One word list per simple command between ``;``, ``&&``, ``||``, ``|``,
-        ``&`` and parentheses.
-    """
-    result: list[list[str]] = [[]]
-    skip_next = False
-    for token in tokens:
-        if skip_next:
-            skip_next = False
-            continue
-        is_operator = bool(token) and set(token) <= SEPARATOR_CHARS | {"<", ">"}
-        if is_operator and ("<" in token or ">" in token):
-            if result[-1] and result[-1][-1].isdigit():
-                result[-1].pop()
-            skip_next = True
-        elif is_operator:
-            result.append([])
-        else:
-            result[-1].append(token)
-    return [words for words in result if words]
 
 
 def skip_flags(words: list[str]) -> list[str]:
@@ -238,6 +214,8 @@ def unwrap(words: list[str]) -> list[str]:
         head = os.path.basename(words[0])
         if ASSIGNMENT.match(words[0]):
             words = words[1:]
+        elif head == "command" and len(words) > 1 and words[1] in {"-v", "-V"}:
+            return words
         elif head == "env" or head in PREFIX_COMMANDS or head in PACKAGE_RUNNERS:
             words = skip_flags(words[1:])
         elif head in PACKAGE_MANAGERS and len(words) > 1 and words[1] in PACKAGE_EXEC:
@@ -347,15 +325,105 @@ def railway_writes(args: list[str]) -> bool:
         return False
     if subcommand in LIST_ONLY:
         return not rest or rest[0] not in LIST_ONLY[subcommand]
-    if subcommand in VARIABLES:
-        flags = [arg for arg in args if arg.startswith("-")]
-        unknown = [flag for flag in flags if flag.split("=")[0] not in VALUE_FLAGS | BOOLEAN_FLAGS]
-        return bool(unknown) or not set(rest) <= VARIABLE_READS
     return True
+
+
+def segments(tokens: list[str]) -> list[tuple[list[str], list[str]]]:
+    """Split tokens into simple commands, setting redirection targets aside.
+
+    Args:
+        tokens: Output of :func:`tokenize`.
+
+    Returns:
+        One ``(words, redirection targets)`` pair per simple command between
+        ``;``, ``&&``, ``||``, ``|``, ``&`` and parentheses. Process
+        substitutions such as ``<(`` split commands like parentheses do.
+    """
+    result: list[tuple[list[str], list[str]]] = [([], [])]
+    target_next = False
+    for token in tokens:
+        if target_next:
+            target_next = False
+            result[-1][1].append(token)
+            continue
+        is_operator = bool(token) and set(token) <= SEPARATOR_CHARS | {"<", ">"}
+        if is_operator and ("(" in token or ")" in token or not ("<" in token or ">" in token)):
+            result.append(([], []))
+        elif is_operator:
+            words = result[-1][0]
+            if words and words[-1].isdigit():
+                words.pop()
+            target_next = True
+        else:
+            result[-1][0].append(token)
+    return [(words, targets) for words, targets in result if words or targets]
+
+
+def flag_values(args: list[str], flags: set[str], cluster: re.Pattern[str] | None = None) -> list[str]:
+    """Collect the values given to message flags.
+
+    Args:
+        args: Command arguments.
+        flags: Flags that take a message or a message file as their value.
+        cluster: Pattern for short flag clusters that end in a message flag, such
+            as ``-am``.
+
+    Returns:
+        Every value passed as ``--flag value``, ``--flag=value`` or a cluster.
+    """
+    values: list[str] = []
+    for index, arg in enumerate(args):
+        name = arg.split("=", 1)[0]
+        if name in flags and "=" in arg:
+            values.append(arg)
+        elif (arg in flags or (cluster and cluster.fullmatch(arg))) and index + 1 < len(args):
+            values.append(args[index + 1])
+    return values
+
+
+def message_values(words: list[str]) -> list[str] | None:
+    """Return the message text of a command that only records a message.
+
+    Args:
+        words: An unwrapped simple command.
+
+    Returns:
+        The message values of ``git commit``, ``gh pr|issue create|comment|edit``
+        and ``orca orchestration send|reply|ask``, or None for any other command.
+    """
+    head = os.path.basename(words[0])
+    if head == "git":
+        index = 1
+        while index < len(words) and words[index].startswith("-"):
+            index += 2 if words[index] in {"-C", "-c"} else 1
+        if index < len(words) and words[index] == "commit":
+            return flag_values(words[index + 1 :], GIT_MESSAGE_FLAGS, GIT_MESSAGE_CLUSTER)
+    if head == "gh" and len(words) > 2 and words[1] in {"pr", "issue"} and words[2] in GH_MESSAGE_ACTIONS:
+        return flag_values(words[3:], GH_MESSAGE_FLAGS)
+    if head == "orca" and len(words) > 2 and words[1] == "orchestration" and words[2] in ORCA_MESSAGE_ACTIONS:
+        return flag_values(words[3:], ORCA_MESSAGE_FLAGS)
+    return None
+
+
+def mentions(tokens: list[str]) -> int:
+    """Count the mentions of ``railway`` in tokens.
+
+    Args:
+        tokens: Words of a command.
+
+    Returns:
+        How many times ``railway`` appears across them.
+    """
+    return sum(token.count("railway") for token in tokens)
 
 
 def classify(command: str, depth: int = 0) -> str:
     """Classify a shell command by the Railway calls it makes.
+
+    Every mention of ``railway`` must be accounted for: as part of a parsed
+    read-only ``railway`` call, as an argument of a command that never executes
+    its arguments, as message text of a commit, PR or orchestration message, or
+    as a redirection target. Any mention left over makes the command a write.
 
     Args:
         command: The shell command about to run.
@@ -363,38 +431,47 @@ def classify(command: str, depth: int = 0) -> str:
 
     Returns:
         ``"none"`` when it never runs Railway, ``"read"`` when every Railway call
-        is read-only, ``"write"`` otherwise.
+        is a parsed read-only call, ``"write"`` otherwise.
     """
-    mentions_railway = "railway" in command
-    command = drop_inert_heredocs(command)
-    if not mentions_railway:
+    if "railway" not in command:
         return "none"
-    tokens = tokenize(command)
+    text = strip_comments(drop_inert_heredocs(command).replace("\\\n", ""))
+    tokens = tokenize(text)
     if tokens is None or depth > 5:
         return "write"
+    for a, b in SUBSTITUTION.findall(text):
+        nested = a or b
+        if "railway" in nested and classify(nested, depth + 1) != "read":
+            return "write"
     found = "none"
-    nested = [a or b for a, b in SUBSTITUTION.findall(command)]
-    for words in [unwrap(words) for words in segments(tokens)]:
+    accounted = 0
+    for raw, targets in segments(tokens):
+        accounted += mentions(targets)
+        words = unwrap(raw)
         if not words:
             continue
         if reads_stdin(words):
             return "write"
+        head = os.path.basename(words[0])
         script = shell_script(words)
+        messages = message_values(words)
         if script is not None:
-            nested.append(script)
+            result = classify(script, depth + 1)
+            if result == "write":
+                return "write"
+            if result == "read":
+                found = "read"
+            accounted += mentions([script])
         elif is_railway(words[0]):
             if railway_writes(words[1:]):
                 return "write"
             found = "read"
-        elif os.path.basename(words[0]) not in NON_EXECUTING and any(is_railway(w) for w in words):
-            return "write"
-    for script in nested:
-        result = classify(script, depth + 1)
-        if result == "write":
-            return "write"
-        if result == "read":
-            found = "read"
-    return found
+            accounted += mentions(raw)
+        elif head in NON_EXECUTING:
+            accounted += mentions(raw)
+        elif messages is not None:
+            accounted += mentions(messages)
+    return "write" if accounted < mentions(tokens) else found
 
 
 def git(cwd: str, *args: str) -> str:

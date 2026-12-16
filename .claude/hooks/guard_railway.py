@@ -59,6 +59,8 @@ NON_EXECUTING = {
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 SEPARATOR_CHARS = set(";&|()")
+HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+COMMAND_START = re.compile(r"[;&|(`]")
 
 DENY_REASON = (
     "Blocked: workers never change Railway. `{command}` is a Railway write. Ask the "
@@ -83,6 +85,40 @@ def is_railway(token: str) -> bool:
         True for ``railway`` at any path and for the ``@railway/cli`` package.
     """
     return os.path.basename(token) == "railway" or token.startswith("@railway/cli")
+
+
+def drop_inert_heredocs(command: str) -> str:
+    """Remove heredoc bodies fed to commands that never execute their input.
+
+    Args:
+        command: The shell command about to run.
+
+    Returns:
+        The command without bodies of heredocs whose command is on the
+        non-executing list, such as ``cat`` or ``git``. Bodies fed to shells or
+        any other command stay, so they are still inspected.
+    """
+    lines = command.split("\n")
+    kept: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        kept.append(line)
+        index += 1
+        match = HEREDOC.search(line)
+        if not match:
+            continue
+        words = COMMAND_START.split(line[: match.start()])[-1].split()
+        if not words or os.path.basename(words[0].strip("\"'")) not in NON_EXECUTING:
+            continue
+        strip_tabs, delimiter = match.group(1), match.group(3)
+        while index < len(lines):
+            body = lines[index].lstrip("\t") if strip_tabs else lines[index]
+            index += 1
+            if body.strip() == delimiter or body.startswith(delimiter + ")"):
+                kept.append(body[len(delimiter) :])
+                break
+    return "\n".join(kept)
 
 
 def tokenize(command: str) -> list[str] | None:
@@ -248,6 +284,7 @@ def classify(command: str, depth: int = 0) -> str:
         ``"none"`` when it never runs Railway, ``"read"`` when every Railway call
         is read-only, ``"write"`` otherwise.
     """
+    command = drop_inert_heredocs(command)
     if "railway" not in command:
         return "none"
     tokens = tokenize(command)

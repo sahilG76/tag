@@ -87,7 +87,7 @@ WRITES = [
     "~/.railway/bin/railway up",
     "sudo railway up",
     "bash -c 'railway volume delete --volume 1234'",
-    "sh -lc \"cd x && railway up\"",
+    'sh -lc "cd x && railway up"',
     'eval "railway up"',
     "echo $(railway up)",
     'echo "$(railway volume delete --volume 1234)"',
@@ -95,7 +95,9 @@ WRITES = [
     "(cd services/api; railway up)",
     "xargs railway volume delete --volume",
     "timeout 30 railway up",
-    "cat <<EOF\nrailway up\nEOF",
+    "bash <<EOF\nrailway up\nEOF",
+    "python3 - <<'EOF'\nrailway up\nEOF",
+    "cat > notes.md <<'EOF'\nrailway logs\nEOF\nrailway up",
     "railway up 'unterminated",
 ]
 
@@ -107,6 +109,10 @@ UNRELATED = [
     "git commit -m 'railway volume delete guard'",
     "cat docs/railway.md",
     "ls services/railway-config",
+    "cat <<EOF\nrailway up\nEOF",
+    "cat <<-EOF\n\trailway up\n\tEOF",
+    "cat > pr.md <<'EOF'\n- `railway volume delete` is denied\nEOF\ngh pr create --body-file pr.md",
+    "git commit -m \"$(cat <<'EOF'\nBlock railway up in workers\nEOF\n)\"",
 ]
 
 

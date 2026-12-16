@@ -41,6 +41,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the signed-in user */
+        get: operations["getMe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/apple-authorization": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Store Apple's refresh token after Sign in with Apple
+         * @description Call right after signing in with Apple on iOS. The API exchanges the authorization code for Apple's refresh token and keeps it, encrypted, to revoke it when the account is deleted.
+         */
+        post: operations["postAppleAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/products/{id}": {
         parameters: {
             query?: never;
@@ -65,6 +102,14 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AppleAuthorization: {
+            /** @description The one-time code from `ASAuthorizationAppleIDCredential.authorizationCode`, as UTF-8 text. */
+            authorizationCode: string;
+        };
+        AppleAuthorizationError: {
+            /** @enum {string} */
+            error: "no_apple_account" | "invalid_authorization_code" | "apple_account_mismatch" | "apple_unavailable";
+        };
         BadRequest: components["schemas"]["InvalidAppVersion"] | components["schemas"]["InvalidRequest"];
         DevProducts: {
             products: components["schemas"]["ProductCard"][];
@@ -103,6 +148,13 @@ export interface components {
                  */
                 path: string;
             }[];
+        };
+        Me: {
+            /**
+             * Format: uuid
+             * @description The signed-in user's id.
+             */
+            id: string;
         };
         NotFound: {
             /** @enum {string} */
@@ -189,6 +241,10 @@ export interface components {
             /** @example Minimal */
             name: string;
         } | null;
+        Unauthorized: {
+            /** @enum {string} */
+            error: "unauthorized";
+        };
         UpgradeRequired: {
             /** @enum {string} */
             error: "upgrade_required";
@@ -288,6 +344,129 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    getMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The signed-in user. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    postAppleAuthorization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppleAuthorization"];
+            };
+        };
+        responses: {
+            /** @description The refresh token is stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The user didn't sign in with Apple. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppleAuthorizationError"];
+                };
+            };
+            /** @description Apple refused the code (it expired, was used already, or is for another app), or the code belongs to a different Apple account than the signed-in user's. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppleAuthorizationError"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+            /** @description Sign in with Apple isn't configured, Apple refused our credentials, or Apple didn't answer in time. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppleAuthorizationError"];
                 };
             };
         };

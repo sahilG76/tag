@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { createApp } from "../src/app.js";
 import { APP_VERSION_HEADER } from "../src/middleware/app-version.js";
+import { plainApp } from "./auth.js";
 import { testDb } from "./db.js";
 
 describe("X-App-Version middleware", () => {
   const db = testDb();
-  const app = createApp({ db, minAppVersion: "1.2.0", devRoutes: false });
+  const app = plainApp(db, { minAppVersion: "1.2.0", devRoutes: false });
   const health = (version?: string) =>
     app.request("/v1/health", {
       headers: version === undefined ? {} : { [APP_VERSION_HEADER]: version },
@@ -46,7 +46,7 @@ describe("X-App-Version middleware", () => {
   );
 
   it("refuses to start with an invalid minimum", () => {
-    expect(() => createApp({ db, minAppVersion: "latest", devRoutes: false })).toThrow(
+    expect(() => plainApp(db, { minAppVersion: "latest", devRoutes: false })).toThrow(
       /MIN_APP_VERSION/,
     );
   });

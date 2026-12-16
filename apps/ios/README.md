@@ -5,7 +5,7 @@ SwiftUI, iOS 26+, with Observation. See [MVP Tech Spec §7](https://linear.app/s
 | Path | What |
 |---|---|
 | `Tag.xcodeproj` | The app (`Tag`) and its unit tests (`TagTests`), scheme `Tag`. Folders are synchronized: add files on disk, not in the project |
-| `Tag/` | App sources: `App/` (entry, floating tab bar), one folder per tab, `Networking/` (API environment and client), `Dev/` (debug-only screens) |
+| `Tag/` | App sources: `App/` (entry, floating tab bar), one folder per tab, `Shared/` (product card, masonry grid, Tag detail), `Networking/` (API environment and client), `Dev/` (debug-only screens) |
 | `TagTests/` | Swift Testing unit tests |
 | [`Packages/APIClient`](Packages/APIClient) | Client generated from `packages/contract/openapi.yaml` |
 | `Packages/DesignTokens` | The generated `Theme` from `packages/tokens` (symlinked) |
@@ -36,7 +36,11 @@ Release builds always use production. Debug builds use production unless told ot
 
 ## Developer-only Explore
 
-Debug builds show seed products from `GET /v1/dev/products` on the Explore tab, without signing in. The screen and its sheet sit in `#if DEBUG`, so release builds leave them out, and the route answers `404` in production. Product photos load once the `TAG_IMAGE_BASE_URL` build setting names the image CDN; until then cards show the placeholder.
+Debug builds show seed products from `GET /v1/dev/products` on the Explore tab, without signing in. The screen and its sheet sit in `#if DEBUG`, so release builds leave them out, and the route answers `404` in production. Products show in a masonry grid with a Compact / Default / Wide switch, remembered on the device, and a tap opens Tag detail.
+
+## Product photos
+
+Photos load from `<TAG_IMAGE_BASE_URL>/<key>/<width>.webp`: 360, 540 and 1080 px for Compact, Default and Wide, and 1440 px on Tag detail. Until the `TAG_IMAGE_BASE_URL` build setting names the image CDN, or when a product has no photo yet, cards show the blurhash or a neutral placeholder at the photo's size.
 
 ## Crash and error reporting
 

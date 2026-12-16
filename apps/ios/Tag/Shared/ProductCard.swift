@@ -1,9 +1,8 @@
-#if DEBUG
 import APIClient
 import Foundation
 
-/// What the developer-only Explore screen shows for one product.
-struct ProductCard: Identifiable, Equatable, Sendable {
+/// What a product card shows for one product.
+struct ProductCard: Identifiable, Hashable, Sendable {
     let id: String
     let title: String
     let store: String
@@ -12,8 +11,8 @@ struct ProductCard: Identifiable, Equatable, Sendable {
     let available: Bool
 }
 
-/// A product's main photo: its CDN key, size and blurhash placeholder.
-struct ProductImage: Equatable, Sendable {
+/// A product photo on the image CDN: its key, size and blurhash placeholder.
+struct ProductImage: Hashable, Sendable {
     let key: String
     let width: Int
     let height: Int
@@ -22,12 +21,14 @@ struct ProductImage: Equatable, Sendable {
     /// Width over height, for sizing a card before the photo loads.
     var aspectRatio: CGFloat { CGFloat(width) / CGFloat(height) }
 
-    /// The photo's URL on the image CDN, or `nil` when the build has no CDN configured.
+    /// The URL of one of the photo's fixed widths on the image CDN, or `nil` when the build has no CDN configured.
     ///
-    /// - Parameter base: The CDN origin, from the `TagImageBaseURL` Info.plist key by default.
-    /// - Returns: `base` with the key appended.
-    func url(base: URL? = ProductImage.cdnBaseURL) -> URL? {
-        base?.appending(path: key)
+    /// - Parameters:
+    ///   - cdnWidth: One of the widths the pipeline makes, e.g. ``CDNWidth/default``.
+    ///   - base: The CDN origin, from the `TagImageBaseURL` Info.plist key by default.
+    /// - Returns: `<base>/<key>/<width>.webp`.
+    func url(_ cdnWidth: CDNWidth, base: URL? = ProductImage.cdnBaseURL) -> URL? {
+        base?.appending(path: key).appending(path: "\(cdnWidth.rawValue).webp")
     }
 
     /// The image CDN origin from the `TagImageBaseURL` Info.plist key, set by the `TAG_IMAGE_BASE_URL` build setting.
@@ -35,10 +36,20 @@ struct ProductImage: Equatable, Sendable {
         .flatMap { $0.isEmpty ? nil : URL(string: $0) }
 }
 
+/// The fixed widths, in pixels, the pipeline makes of each photo.
+///
+/// The main photo comes in all four; extra photos only in ``default`` and ``detail``.
+enum CDNWidth: Int, Sendable {
+    case compact = 360
+    case `default` = 540
+    case wide = 1080
+    case detail = 1440
+}
+
 extension ProductCard {
-    /// Builds a card from the API's developer-only product.
+    /// Builds a card from the API's product card.
     ///
-    /// - Parameter product: One product from `GET /v1/dev/products`.
+    /// - Parameter product: A product card from the API.
     init(_ product: Components.Schemas.ProductCard) {
         self.init(
             id: product.id,
@@ -63,4 +74,3 @@ extension ProductCard {
         (Decimal(cents) / 100).formatted(.currency(code: currency).locale(locale))
     }
 }
-#endif

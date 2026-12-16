@@ -1,4 +1,5 @@
 import { createRoute, OpenAPIHono, type RouteConfig, z } from "@hono/zod-openapi";
+import type { Env } from "hono";
 
 /** Body of a `426 Upgrade Required` response. */
 export const UpgradeRequiredSchema = z
@@ -33,6 +34,27 @@ export const InvalidRequestSchema = z
       .openapi({ description: "One entry per field that failed validation." }),
   })
   .openapi("InvalidRequest");
+
+/** Body of a `401` response to a request without a valid session. */
+export const UnauthorizedSchema = z
+  .object({
+    error: z.literal("unauthorized"),
+  })
+  .openapi("Unauthorized");
+
+/** Name of the bearer security scheme in `openapi.yaml`. */
+export const BEARER_AUTH = "bearerAuth";
+
+/** Security requirement of a route that needs a session. */
+export const sessionSecurity = [{ [BEARER_AUTH]: [] }];
+
+/** The `401` response of a route that needs a session. Spread into its `responses`. */
+export const sessionResponses = {
+  401: {
+    description: "No valid session: sign in again.",
+    content: { "application/json": { schema: UnauthorizedSchema } },
+  },
+} as const;
 
 /** Body of any `400` response, told apart by `error`. */
 export const BadRequestSchema = z
@@ -79,10 +101,11 @@ export function defineRoute<const R extends RouteConfig>(config: R) {
  * Creates a router whose request validation failures answer with the
  * documented `InvalidRequest` body. Register every route on one of these.
  *
+ * @typeParam E - The Hono environment, such as `SessionEnv` for routes behind a session.
  * @returns An empty router.
  */
-export function createRouter() {
-  return new OpenAPIHono({
+export function createRouter<E extends Env = Env>() {
+  return new OpenAPIHono<E>({
     defaultHook: (result, c) => {
       if (!result.success) {
         const issues = result.error.issues.map((issue) => ({

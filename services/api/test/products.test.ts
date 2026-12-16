@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createApp } from "../src/app.js";
 import { devRoutesEnabled, loadEnv } from "../src/env.js";
 import { topVisibleStyleLabel } from "../src/routes/products.js";
+import { plainApp } from "./auth.js";
 import { testDb } from "./db.js";
 
 const sourceId = "01900000-0000-7000-8000-0000000fa101";
@@ -16,7 +16,7 @@ const labelIds = [visibleStyleId, strongerHiddenStyleId, strongerCategoryId, wea
 
 describe("GET /v1/products/{id}", () => {
   const db = testDb();
-  const app = createApp({ db, minAppVersion: "0.0.0", devRoutes: true });
+  const app = plainApp(db, { minAppVersion: "0.0.0", devRoutes: true });
 
   beforeAll(async () => {
     await db
@@ -183,7 +183,7 @@ describe("GET /v1/products/{id}", () => {
       RAILWAY_ENVIRONMENT_ID: "prod-env-id",
       PRODUCTION_ENVIRONMENT_ID: "prod-env-id",
     });
-    const prodApp = createApp({ db, minAppVersion: "0.0.0", devRoutes: devRoutesEnabled(env) });
+    const prodApp = plainApp(db, { minAppVersion: "0.0.0", devRoutes: devRoutesEnabled(env) });
 
     const res = await prodApp.request(`/v1/products/${productId}`);
 

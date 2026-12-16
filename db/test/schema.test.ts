@@ -14,7 +14,11 @@ describe("profiles.username", () => {
 
   const insert = (username: string) =>
     database.client.query(
-      "insert into profiles (user_id, username, name) values (uuidv7(), $1, 'Test')",
+      `with created as (
+         insert into "user" ("name", "email", "emailVerified")
+         values ('Test', uuidv7() || '@schema-test.invalid', true) returning "id"
+       )
+       insert into profiles (user_id, username, name) select "id", $1, 'Test' from created`,
       [username],
     );
 

@@ -1,6 +1,7 @@
 """The `import_source` job: fetch one source's feed and write it to the catalog."""
 
 import logging
+from datetime import UTC, datetime
 from uuid import UUID
 
 import httpx
@@ -18,7 +19,7 @@ log = logging.getLogger(__name__)
 def import_source(
     conn: Connection, source_id: UUID, transport: httpx.BaseTransport | None = None
 ) -> ImportReport | None:
-    """Import one source, unless it is paused.
+    """Import one source, unless it is paused, and record the run's counts in `import_runs`.
 
     The source's status is checked before fetching and again when the feed is written, so a source
     paused while its job was queued or running is not imported.
@@ -46,6 +47,7 @@ def import_source(
     if source.kind != "shopify":
         raise PermanentJobError(f"source {source.id} is {source.kind}; only shopify sources can be imported")
 
+    started_at = datetime.now(UTC)
     throttle = shopify.Throttle(shopify.MIN_REQUEST_INTERVAL)
     try:
         with shopify.client(transport) as http:
@@ -61,7 +63,9 @@ def import_source(
     products = [p for raw in raw_products if (p := shopify.normalize(raw, source.domain, currency)) is not None]
 
     try:
-        report = catalog.write_feed(conn, source.id, products)
+        report = catalog.write_feed(
+            conn, source.id, products, dropped=len(raw_products) - len(products), fetch_started_at=started_at
+        )
     except catalog.SourceGoneError as error:
         raise PermanentJobError(f"source {source_id} was deleted during its import") from error
     except catalog.EmptyFeedError as error:

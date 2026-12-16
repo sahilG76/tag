@@ -7,6 +7,22 @@ export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 export type Json = ColumnType<JsonValue, string, string>;
 
+export interface Account {
+  id: Generated<string>;
+  accountId: string;
+  providerId: string;
+  userId: string;
+  accessToken: string | null;
+  refreshToken: string | null;
+  idToken: string | null;
+  accessTokenExpiresAt: Timestamp | null;
+  refreshTokenExpiresAt: Timestamp | null;
+  scope: string | null;
+  password: string | null;
+  createdAt: Generated<Timestamp>;
+  updatedAt: Timestamp;
+}
+
 export interface BoardItems {
   board_id: string;
   tag_id: string;
@@ -52,6 +68,19 @@ export interface Friendships {
   user_a: string;
   user_b: string;
   created_at: Generated<Timestamp>;
+}
+
+export interface ImportRuns {
+  id: Generated<string>;
+  source_id: string;
+  started_at: Timestamp;
+  finished_at: Generated<Timestamp>;
+  seen: number;
+  dropped: number;
+  inserted: number;
+  changed: number;
+  invalid: number;
+  unavailable: number;
 }
 
 export interface Impressions {
@@ -205,6 +234,17 @@ export interface PushTokens {
   updated_at: Generated<Timestamp>;
 }
 
+export interface Session {
+  id: Generated<string>;
+  expiresAt: Timestamp;
+  token: string;
+  createdAt: Generated<Timestamp>;
+  updatedAt: Timestamp;
+  ipAddress: string | null;
+  userAgent: string | null;
+  userId: string;
+}
+
 export interface Sources {
   id: Generated<string>;
   kind: "shopify" | "affiliate";
@@ -238,6 +278,16 @@ export interface TastePicks {
   created_at: Generated<Timestamp>;
 }
 
+export interface User {
+  id: Generated<string>;
+  name: string;
+  email: string;
+  emailVerified: boolean;
+  image: string | null;
+  createdAt: Generated<Timestamp>;
+  updatedAt: Generated<Timestamp>;
+}
+
 export interface UserTaste {
   user_id: string;
   dim: "label" | "brand";
@@ -246,13 +296,24 @@ export interface UserTaste {
   updated_at: Generated<Timestamp>;
 }
 
+export interface Verification {
+  id: Generated<string>;
+  identifier: string;
+  value: string;
+  expiresAt: Timestamp;
+  createdAt: Generated<Timestamp>;
+  updatedAt: Generated<Timestamp>;
+}
+
 export interface Database {
+  account: Account;
   board_items: BoardItems;
   boards: Boards;
   clicks: Clicks;
   feed_snapshots: FeedSnapshots;
   friend_requests: FriendRequests;
   friendships: Friendships;
+  import_runs: ImportRuns;
   impressions: Impressions;
   jobs: Jobs;
   label_batches: LabelBatches;
@@ -266,9 +327,12 @@ export interface Database {
   products: Products;
   profiles: Profiles;
   push_tokens: PushTokens;
+  session: Session;
   sources: Sources;
   stored_images: StoredImages;
   tags: Tags;
   taste_picks: TastePicks;
+  user: User;
   user_taste: UserTaste;
+  verification: Verification;
 }

@@ -42,14 +42,14 @@ async function fixture(name: string): Promise<string> {
   return readFile(new URL(`fixtures/${name}.sql`, import.meta.url), "utf8");
 }
 
-async function refuseRealProfiles(client: pg.ClientBase): Promise<void> {
+async function refuseRealUsers(client: pg.ClientBase): Promise<void> {
   const result = await client.query<{ count: number }>(
-    "select count(*)::int as count from profiles where user_id <> all ($1::uuid[])",
+    'select count(*)::int as count from "user" where "id" <> all ($1::uuid[])',
     [fixtureUserIds],
   );
   const count = result.rows[0]?.count ?? 0;
   if (count > 0)
-    throw new Error(`refusing to seed: the database has ${count} profiles the seed did not create`);
+    throw new Error(`refusing to seed: the database has ${count} users the seed did not create`);
 }
 
 async function productCount(client: pg.ClientBase): Promise<number> {
@@ -68,7 +68,7 @@ async function productCount(client: pg.ClientBase): Promise<number> {
  * @param target - A connection to the database to seed.
  * @param catalogSource - A connection to copy catalog tables from, usually production.
  * @returns What was seeded.
- * @throws Error when the database has profiles other than the fixture ones; nothing is written then.
+ * @throws Error when the database has users other than the fixture ones, signed up or not; nothing is written then.
  */
 export async function seed(
   target: pg.ClientBase,
@@ -76,7 +76,7 @@ export async function seed(
 ): Promise<SeedReport> {
   await target.query("begin");
   try {
-    await refuseRealProfiles(target);
+    await refuseRealUsers(target);
     const copied = catalogSource ? await copyCatalog(catalogSource, target) : null;
     let catalog: CatalogOrigin = copied && copied.products > 0 ? "copied" : "existing";
     await insertLabels(target);

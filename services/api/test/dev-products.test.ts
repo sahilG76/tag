@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createApp } from "../src/app.js";
 import { devRoutesEnabled, loadEnv } from "../src/env.js";
+import { plainApp } from "./auth.js";
 import { testDb } from "./db.js";
 
 const sourceId = "01900000-0000-7000-8000-0000000fa001";
@@ -71,7 +71,7 @@ describe("GET /v1/dev/products", () => {
   });
 
   it("lists listed products as cards", async () => {
-    const app = createApp({ db, minAppVersion: "0.0.0", devRoutes: true });
+    const app = plainApp(db, { minAppVersion: "0.0.0", devRoutes: true });
 
     const res = await app.request("/v1/dev/products");
 
@@ -116,7 +116,7 @@ describe("GET /v1/dev/products", () => {
 
   it("answers 404 when the environment is unknown", async () => {
     const env = loadEnv({ DATABASE_URL: "postgres://localhost:5432/tag_test" });
-    const app = createApp({ db, minAppVersion: "0.0.0", devRoutes: devRoutesEnabled(env) });
+    const app = plainApp(db, { minAppVersion: "0.0.0", devRoutes: devRoutesEnabled(env) });
 
     const res = await app.request("/v1/dev/products");
 
@@ -129,7 +129,7 @@ describe("GET /v1/dev/products", () => {
       RAILWAY_ENVIRONMENT_ID: "prod-env-id",
       PRODUCTION_ENVIRONMENT_ID: "prod-env-id",
     });
-    const app = createApp({ db, minAppVersion: "0.0.0", devRoutes: devRoutesEnabled(env) });
+    const app = plainApp(db, { minAppVersion: "0.0.0", devRoutes: devRoutesEnabled(env) });
 
     const res = await app.request("/v1/dev/products");
 

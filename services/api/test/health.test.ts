@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { createApp } from "../src/app.js";
 import { createDb } from "../src/db.js";
+import { plainApp } from "./auth.js";
 import { startBlackhole } from "./blackhole.js";
 import { testDb } from "./db.js";
 
@@ -14,7 +14,7 @@ describe("GET /v1/health", () => {
   });
 
   it("answers 200 when Postgres answers", async () => {
-    const app = createApp({ db, minAppVersion: "0.0.0", devRoutes: false });
+    const app = plainApp(db, { minAppVersion: "0.0.0", devRoutes: false });
 
     const res = await app.request("/v1/health");
 
@@ -24,7 +24,7 @@ describe("GET /v1/health", () => {
 
   it("answers 503 and logs the cause when Postgres is unreachable", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    const app = createApp({ db: unreachableDb, minAppVersion: "0.0.0", devRoutes: false });
+    const app = plainApp(unreachableDb, { minAppVersion: "0.0.0", devRoutes: false });
 
     const res = await app.request("/v1/health");
 
@@ -42,7 +42,7 @@ describe("GET /v1/health", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const blackhole = await startBlackhole();
     const silentDb = createDb(blackhole.url, { connectMs: 200, queryMs: 200 });
-    const app = createApp({ db: silentDb, minAppVersion: "0.0.0", devRoutes: false });
+    const app = plainApp(silentDb, { minAppVersion: "0.0.0", devRoutes: false });
 
     const res = await app.request("/v1/health");
 

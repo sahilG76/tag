@@ -4,7 +4,7 @@ Everything Tag runs on Railway is declared in [`railway.ts`](railway.ts) (Railwa
 
 | Resource | What | Source |
 |---|---|---|
-| `api` | Hono API, health check `GET /v1/health`. Pre-deploy runs migrations, and the seed outside production (`PRODUCTION_ENVIRONMENT_ID`) | `services/api`, `db` |
+| `api` | Hono API, health check `GET /v1/health`. Pre-deploy runs migrations, and the seed outside production (`PRODUCTION_ENVIRONMENT_ID`). Sign-in variables (`BETTER_AUTH_*`, `APPLE_*`, `GOOGLE_*`, `WEB_ORIGINS`) are listed in [`services/api/README.md`](../services/api/README.md#environment) | `services/api`, `db` |
 | `web` | Placeholder until SAH-64 | `placeholder.Dockerfile` |
 | `pipeline-worker` | Jobs worker, health check `GET /health` on the private network | `services/pipeline/Dockerfile` |
 | `img` | Read-only image proxy in front of the `images` bucket (buckets can't be public), health check `GET /health`. Cloudflare's free CDN fronts it on `img.<domain>`. Uses the bucket's read-only credentials | `services/pipeline/Dockerfile` |
@@ -29,7 +29,7 @@ railway config apply
 
 `plan` is read-only. Review it in the PR, then run `apply` after merge. Applies that delete anything need `--confirm-destructive`.
 
-Variables are managed by this file. Values come from Railway references (such as `db.env.DATABASE_URL`) or `preserve()`; secret values are never written here. Set secrets in Railway → service → Variables, and declare them as `preserve()` so `apply` keeps them.
+Variables are managed by this file. Values come from Railway references (such as `db.env.DATABASE_URL`), `preserve()`, or a Railway generator such as `api.BETTER_AUTH_SECRET`'s `${{secret(48)}}` with `preserveExisting` (generated on the first apply, then kept); secret values are never written here. Set secrets in Railway → service → Variables, and declare them as `preserve()` so `apply` keeps them.
 
 ## Set outside this file
 

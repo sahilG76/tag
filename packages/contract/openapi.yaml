@@ -2,6 +2,28 @@
 components:
   parameters: {}
   schemas:
+    AppleAuthorization:
+      properties:
+        authorizationCode:
+          description: The one-time code from
+            `ASAuthorizationAppleIDCredential.authorizationCode`, as UTF-8 text.
+          minLength: 1
+          type: string
+      required:
+        - authorizationCode
+      type: object
+    AppleAuthorizationError:
+      properties:
+        error:
+          enum:
+            - no_apple_account
+            - invalid_authorization_code
+            - apple_account_mismatch
+            - apple_unavailable
+          type: string
+      required:
+        - error
+      type: object
     BadRequest:
       discriminator:
         mapping:
@@ -71,6 +93,15 @@ components:
       required:
         - error
         - issues
+      type: object
+    Me:
+      properties:
+        id:
+          description: The signed-in user's id.
+          format: uuid
+          type: string
+      required:
+        - id
       type: object
     NotFound:
       properties:
@@ -220,6 +251,15 @@ components:
       type:
         - object
         - "null"
+    Unauthorized:
+      properties:
+        error:
+          enum:
+            - unauthorized
+          type: string
+      required:
+        - error
+      type: object
     UpgradeRequired:
       properties:
         error:
@@ -234,6 +274,12 @@ components:
         - error
         - minVersion
       type: object
+  securitySchemes:
+    bearerAuth:
+      description: The `set-auth-token` header from `POST /api/auth/sign-in/social`.
+        Web sends the session cookie instead.
+      scheme: bearer
+      type: http
 info:
   title: Tag API
   version: 1.0.0
@@ -299,6 +345,100 @@ paths:
       summary: Report API and database health
       tags:
         - health
+  /v1/me:
+    get:
+      operationId: getMe
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+          description: The signed-in user.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Get the signed-in user
+      tags:
+        - me
+  /v1/me/apple-authorization:
+    post:
+      description: Call right after signing in with Apple on iOS. The API exchanges
+        the authorization code for Apple's refresh token and keeps it,
+        encrypted, to revoke it when the account is deleted.
+      operationId: postAppleAuthorization
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppleAuthorization"
+        required: true
+      responses:
+        "204":
+          description: The refresh token is stored.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppleAuthorizationError"
+          description: The user didn't sign in with Apple.
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppleAuthorizationError"
+          description: Apple refused the code (it expired, was used already, or is for
+            another app), or the code belongs to a different Apple account than
+            the signed-in user's.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppleAuthorizationError"
+          description: Sign in with Apple isn't configured, Apple refused our credentials,
+            or Apple didn't answer in time.
+      security:
+        - bearerAuth: []
+      summary: Store Apple's refresh token after Sign in with Apple
+      tags:
+        - me
   /v1/products/{id}:
     get:
       description: Unlisted products stay readable, so existing Tags keep working.

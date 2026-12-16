@@ -54,6 +54,17 @@ export default defineRailway(() => {
       MIN_APP_VERSION: preserve(),
       CATALOG_SOURCE_URL: preserve(),
       PRODUCTION_ENVIRONMENT_ID: productionEnvironmentId,
+      BETTER_AUTH_SECRET: { value: "${{secret(48)}}", preserveExisting: true },
+      BETTER_AUTH_URL: preserve(),
+      WEB_ORIGINS: preserve(),
+      APPLE_BUNDLE_ID: preserve(),
+      APPLE_SERVICE_ID: preserve(),
+      APPLE_TEAM_ID: preserve(),
+      APPLE_KEY_ID: preserve(),
+      APPLE_PRIVATE_KEY: preserve(),
+      GOOGLE_IOS_CLIENT_ID: preserve(),
+      GOOGLE_WEB_CLIENT_ID: preserve(),
+      GOOGLE_WEB_CLIENT_SECRET: preserve(),
     },
   });
 

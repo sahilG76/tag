@@ -7,6 +7,22 @@ export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 export type Json = ColumnType<JsonValue, string, string>;
 
+export interface Account {
+  id: Generated<string>;
+  accountId: string;
+  providerId: string;
+  userId: string;
+  accessToken: string | null;
+  refreshToken: string | null;
+  idToken: string | null;
+  accessTokenExpiresAt: Timestamp | null;
+  refreshTokenExpiresAt: Timestamp | null;
+  scope: string | null;
+  password: string | null;
+  createdAt: Generated<Timestamp>;
+  updatedAt: Timestamp;
+}
+
 export interface BoardItems {
   board_id: string;
   tag_id: string;
@@ -54,6 +70,19 @@ export interface Friendships {
   created_at: Generated<Timestamp>;
 }
 
+export interface ImportRuns {
+  id: Generated<string>;
+  source_id: string;
+  started_at: Timestamp;
+  finished_at: Generated<Timestamp>;
+  seen: number;
+  dropped: number;
+  inserted: number;
+  changed: number;
+  invalid: number;
+  unavailable: number;
+}
+
 export interface Impressions {
   user_id: string;
   product_id: string;
@@ -74,6 +103,23 @@ export interface Jobs {
   locked_at: Timestamp | null;
   error: string | null;
   created_at: Generated<Timestamp>;
+}
+
+export interface LabelBatches {
+  id: Generated<string>;
+  provider_batch_id: string | null;
+  label_version: number;
+  items: Json;
+  product_count: number;
+  estimated_cost_usd: string;
+  status: Generated<"pending" | "submitted" | "ended">;
+  labeled: number | null;
+  failed: number | null;
+  input_tokens: string | null;
+  output_tokens: string | null;
+  cost_usd: string | null;
+  created_at: Generated<Timestamp>;
+  ended_at: Timestamp | null;
 }
 
 export interface LabelCandidates {
@@ -160,6 +206,13 @@ export interface Products {
   search: string | null;
   source_images: Generated<Json>;
   images_source: Json | null;
+  description: Generated<string>;
+  product_type: Generated<string>;
+  retailer_tags: Generated<string[]>;
+  labeled_content_hash: string | null;
+  label_failures: Generated<number>;
+  label_failed_at: Timestamp | null;
+  text_imported_at: Timestamp | null;
 }
 
 export interface Profiles {
@@ -179,6 +232,17 @@ export interface PushTokens {
   user_id: string;
   env: "sandbox" | "production";
   updated_at: Generated<Timestamp>;
+}
+
+export interface Session {
+  id: Generated<string>;
+  expiresAt: Timestamp;
+  token: string;
+  createdAt: Generated<Timestamp>;
+  updatedAt: Timestamp;
+  ipAddress: string | null;
+  userAgent: string | null;
+  userId: string;
 }
 
 export interface Sources {
@@ -214,6 +278,16 @@ export interface TastePicks {
   created_at: Generated<Timestamp>;
 }
 
+export interface User {
+  id: Generated<string>;
+  name: string;
+  email: string;
+  emailVerified: boolean;
+  image: string | null;
+  createdAt: Generated<Timestamp>;
+  updatedAt: Generated<Timestamp>;
+}
+
 export interface UserTaste {
   user_id: string;
   dim: "label" | "brand";
@@ -222,15 +296,27 @@ export interface UserTaste {
   updated_at: Generated<Timestamp>;
 }
 
+export interface Verification {
+  id: Generated<string>;
+  identifier: string;
+  value: string;
+  expiresAt: Timestamp;
+  createdAt: Generated<Timestamp>;
+  updatedAt: Generated<Timestamp>;
+}
+
 export interface Database {
+  account: Account;
   board_items: BoardItems;
   boards: Boards;
   clicks: Clicks;
   feed_snapshots: FeedSnapshots;
   friend_requests: FriendRequests;
   friendships: Friendships;
+  import_runs: ImportRuns;
   impressions: Impressions;
   jobs: Jobs;
+  label_batches: LabelBatches;
   label_candidates: LabelCandidates;
   label_suggestions: LabelSuggestions;
   labels: Labels;
@@ -241,9 +327,12 @@ export interface Database {
   products: Products;
   profiles: Profiles;
   push_tokens: PushTokens;
+  session: Session;
   sources: Sources;
   stored_images: StoredImages;
   tags: Tags;
   taste_picks: TastePicks;
+  user: User;
   user_taste: UserTaste;
+  verification: Verification;
 }

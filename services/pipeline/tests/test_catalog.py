@@ -54,7 +54,7 @@ def without_last_seen(products: dict[str, dict[str, Any]]) -> dict[str, dict[str
 
 
 def test_inserts_new_products(db: Connection, source_id: UUID) -> None:
-    report = write_feed(db, source_id, [product("1"), product("2", department=["women"])])
+    report = write_feed(db, source_id, [product("1", tags=["Linen", "Summer"]), product("2", department=["women"])])
 
     assert report is not None
     assert (report.seen, report.inserted, report.changed, report.invalid, report.unavailable) == (2, 2, 0, 0, 0)
@@ -64,6 +64,9 @@ def test_inserts_new_products(db: Connection, source_id: UUID) -> None:
     assert stored["1"]["availability"] == "available"
     assert stored["1"]["source_images"] == [{"url": "https://cdn.example.com/1.jpg", "width": 800, "height": 1000}]
     assert stored["1"]["content_hash"] == product("1").content_hash()
+    assert (stored["1"]["description"], stored["1"]["product_type"]) == ("<p>Nice.</p>", "Shirts")
+    assert stored["1"]["retailer_tags"] == ["Linen", "Summer"]
+    assert stored["1"]["text_imported_at"] is not None
     assert stored["2"]["department"] == ["women"]
     last_import = db.execute("select last_import_at from sources").fetchone()
     assert last_import == (report.started_at,)

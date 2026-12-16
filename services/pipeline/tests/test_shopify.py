@@ -63,6 +63,8 @@ def test_normalizes_a_product() -> None:
     assert product.price_cents == 12850
     assert product.currency == "USD"
     assert product.department == ["men"]
+    assert product.product_type == "Shirts"
+    assert product.tags == ["gender:Men", "outerwear", "FW26"]
     assert product.available
     assert product.images == [
         FeedImage(url="https://cdn.shopify.com/s/files/overshirt-front.jpg?v=1", width=1600, height=2000),
@@ -75,6 +77,7 @@ def test_normalizes_comma_separated_tags_and_sold_out_products() -> None:
 
     assert product is not None
     assert product.department == ["women"]
+    assert product.tags == ["Womens", "summer"]
     assert not product.available
 
 

@@ -50,6 +50,7 @@ class FeedProduct(BaseModel):
         images: Photos in the store's order, main photo first.
         description: Description HTML.
         product_type: The store's product type.
+        tags: The store's tags on the product, for labeling. Not part of `content_hash`.
     """
 
     external_id: str
@@ -64,6 +65,7 @@ class FeedProduct(BaseModel):
     images: list[FeedImage]
     description: str
     product_type: str
+    tags: list[str] = []
 
     def content_hash(self) -> str:
         """SHA-256 over title, description, images and product type: what image copying and labeling read.
@@ -124,11 +126,13 @@ class ImportReport:
 _UPSERT = """
 insert into products (
   source_id, external_id, handle, title, brand, store_name, url, price_cents, currency, department,
-  availability, listed, content_hash, source_images, last_seen_at
+  availability, listed, content_hash, source_images, description, product_type, retailer_tags, text_imported_at,
+  last_seen_at
 )
 values (
   %(source_id)s, %(external_id)s, %(handle)s, %(title)s, %(brand)s, %(store_name)s, %(url)s, %(price_cents)s,
-  %(currency)s, %(department)s, %(availability)s, %(listed)s, %(content_hash)s, %(source_images)s, now()
+  %(currency)s, %(department)s, %(availability)s, %(listed)s, %(content_hash)s, %(source_images)s,
+  %(description)s, %(product_type)s, %(retailer_tags)s, now(), now()
 )
 on conflict (source_id, external_id) do update set
   handle = excluded.handle,
@@ -143,6 +147,10 @@ on conflict (source_id, external_id) do update set
   listed = excluded.listed,
   content_hash = excluded.content_hash,
   source_images = excluded.source_images,
+  description = excluded.description,
+  product_type = excluded.product_type,
+  retailer_tags = excluded.retailer_tags,
+  text_imported_at = coalesce(products.text_imported_at, excluded.text_imported_at),
   last_seen_at = excluded.last_seen_at
 returning old.id is null, old.content_hash is distinct from new.content_hash
 """
@@ -155,18 +163,28 @@ def _unique(products: Iterable[FeedProduct]) -> list[FeedProduct]:
     return list(by_id.values())
 
 
-def write_feed(conn: Connection, source_id: UUID, products: Iterable[FeedProduct]) -> ImportReport | None:
+def write_feed(
+    conn: Connection,
+    source_id: UUID,
+    products: Iterable[FeedProduct],
+    *,
+    dropped: int = 0,
+    fetch_started_at: datetime | None = None,
+) -> ImportReport | None:
     """Write a source's complete feed in one transaction, unless the source is paused by then.
 
     Every product is upserted with `last_seen_at` at the run's time, and listed only when valid. Price,
     availability and listing update every run; a department the feed doesn't give keeps its stored value.
     An available product missing from this run and the one before it becomes unavailable. The run's time
     then becomes `sources.last_import_at`, which is how the next run knows what the previous run saw.
+    The run's counts are added to `import_runs` in the same transaction, so a written feed always has its run.
 
     Args:
         conn: Database connection in autocommit mode.
         source_id: The source the feed belongs to.
         products: Every product in the feed. The first of any repeated `external_id` wins.
+        dropped: Products in the feed dropped before writing for having no id.
+        fetch_started_at: When the run started fetching the feed; the transaction's start when None.
 
     Returns:
         What was written, or None when the source is paused and nothing was written.
@@ -206,6 +224,9 @@ def write_feed(conn: Connection, source_id: UUID, products: Iterable[FeedProduct
                     "listed": not problems,
                     "content_hash": product.content_hash(),
                     "source_images": Jsonb([image.model_dump() for image in product.images]),
+                    "description": product.description,
+                    "product_type": product.product_type,
+                    "retailer_tags": product.tags,
                 }
             )
         inserted = changed = 0
@@ -227,11 +248,28 @@ def write_feed(conn: Connection, source_id: UUID, products: Iterable[FeedProduct
                 (source_id, previous_run),
             ).rowcount
         conn.execute("update sources set last_import_at = %s where id = %s", (started_at, source_id))
-    return ImportReport(
-        seen=len(feed),
-        inserted=inserted,
-        changed=changed,
-        invalid=sum(not row["listed"] for row in rows),
-        unavailable=unavailable,
-        started_at=started_at,
-    )
+        report = ImportReport(
+            seen=len(feed),
+            inserted=inserted,
+            changed=changed,
+            invalid=sum(not row["listed"] for row in rows),
+            unavailable=unavailable,
+            started_at=started_at,
+        )
+        conn.execute(
+            """
+            insert into import_runs (source_id, started_at, seen, dropped, inserted, changed, invalid, unavailable)
+            values (%s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                source_id,
+                fetch_started_at or started_at,
+                report.seen,
+                dropped,
+                report.inserted,
+                report.changed,
+                report.invalid,
+                report.unavailable,
+            ),
+        )
+    return report

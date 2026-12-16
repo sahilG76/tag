@@ -24,9 +24,10 @@ def test_enqueue_due_enqueues_the_heartbeat_and_image_pruning(conn: Connection) 
     assert enqueued == [row[0] for row in rows]
 
 
-def test_image_copying_is_enqueued_after_the_imports(conn: Connection) -> None:
-    assert (Schedule("copy_images"),) == AFTER_IMPORTS
+def test_image_copying_and_labeling_are_enqueued_after_the_imports(conn: Connection) -> None:
+    assert (Schedule("copy_images"), Schedule("label_products")) == AFTER_IMPORTS
     assert Schedule("copy_images") not in SCHEDULES
+    assert Schedule("label_products") not in SCHEDULES
 
 
 def test_enqueue_due_skips_a_kind_already_pending(conn: Connection) -> None:

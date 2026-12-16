@@ -5,10 +5,29 @@ Do not edit; run `pnpm --filter @tag/db types`.
 """
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, JsonValue
+
+
+class Account(BaseModel):
+    """A row of `account`."""
+
+    id: UUID
+    accountId: str
+    providerId: str
+    userId: UUID
+    accessToken: str | None
+    refreshToken: str | None
+    idToken: str | None
+    accessTokenExpiresAt: datetime | None
+    refreshTokenExpiresAt: datetime | None
+    scope: str | None
+    password: str | None
+    createdAt: datetime
+    updatedAt: datetime
 
 
 class BoardItems(BaseModel):
@@ -70,6 +89,21 @@ class Friendships(BaseModel):
     created_at: datetime
 
 
+class ImportRuns(BaseModel):
+    """A row of `import_runs`."""
+
+    id: UUID
+    source_id: UUID
+    started_at: datetime
+    finished_at: datetime
+    seen: int
+    dropped: int
+    inserted: int
+    changed: int
+    invalid: int
+    unavailable: int
+
+
 class Impressions(BaseModel):
     """A row of `impressions`."""
 
@@ -94,6 +128,25 @@ class Jobs(BaseModel):
     locked_at: datetime | None
     error: str | None
     created_at: datetime
+
+
+class LabelBatches(BaseModel):
+    """A row of `label_batches`."""
+
+    id: UUID
+    provider_batch_id: str | None
+    label_version: int
+    items: JsonValue
+    product_count: int
+    estimated_cost_usd: Decimal
+    status: Literal["pending", "submitted", "ended"]
+    labeled: int | None
+    failed: int | None
+    input_tokens: int | None
+    output_tokens: int | None
+    cost_usd: Decimal | None
+    created_at: datetime
+    ended_at: datetime | None
 
 
 class LabelCandidates(BaseModel):
@@ -196,6 +249,13 @@ class Products(BaseModel):
     search: str | None
     source_images: JsonValue
     images_source: JsonValue | None
+    description: str
+    product_type: str
+    retailer_tags: list[str]
+    labeled_content_hash: str | None
+    label_failures: int
+    label_failed_at: datetime | None
+    text_imported_at: datetime | None
 
 
 class Profiles(BaseModel):
@@ -219,6 +279,19 @@ class PushTokens(BaseModel):
     user_id: UUID
     env: Literal["sandbox", "production"]
     updated_at: datetime
+
+
+class Session(BaseModel):
+    """A row of `session`."""
+
+    id: UUID
+    expiresAt: datetime
+    token: str
+    createdAt: datetime
+    updatedAt: datetime
+    ipAddress: str | None
+    userAgent: str | None
+    userId: UUID
 
 
 class Sources(BaseModel):
@@ -262,6 +335,18 @@ class TastePicks(BaseModel):
     created_at: datetime
 
 
+class User(BaseModel):
+    """A row of `user`."""
+
+    id: UUID
+    name: str
+    email: str
+    emailVerified: bool
+    image: str | None
+    createdAt: datetime
+    updatedAt: datetime
+
+
 class UserTaste(BaseModel):
     """A row of `user_taste`."""
 
@@ -270,3 +355,14 @@ class UserTaste(BaseModel):
     dim_id: str
     score: float
     updated_at: datetime
+
+
+class Verification(BaseModel):
+    """A row of `verification`."""
+
+    id: UUID
+    identifier: str
+    value: str
+    expiresAt: datetime
+    createdAt: datetime
+    updatedAt: datetime

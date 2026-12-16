@@ -1,3 +1,10 @@
+insert into "user" ("id", "name", "email", "emailVerified") values
+  ('01900000-0000-7000-8000-00000000a001', 'Ava Fixture', 'ava@fixtures.invalid', true),
+  ('01900000-0000-7000-8000-00000000a002', 'Ben Fixture', 'ben@fixtures.invalid', true),
+  ('01900000-0000-7000-8000-00000000a003', 'Cleo Fixture', 'cleo@fixtures.invalid', true),
+  ('01900000-0000-7000-8000-00000000a004', 'Dev Fixture', 'dev@fixtures.invalid', true)
+on conflict do nothing;
+
 insert into profiles (user_id, username, name, pronouns, onboarding_step) values
   ('01900000-0000-7000-8000-00000000a001', 'ava', 'Ava Fixture', 'she/her', 'done'),
   ('01900000-0000-7000-8000-00000000a002', 'ben.k', 'Ben Fixture', 'he/him', 'done'),

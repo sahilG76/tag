@@ -139,7 +139,7 @@ class LabelBatches(BaseModel):
     items: JsonValue
     product_count: int
     estimated_cost_usd: Decimal
-    status: Literal["pending", "submitted", "ended"]
+    status: Literal["pending", "submitted", "ended", "abandoned"]
     labeled: int | None
     failed: int | None
     input_tokens: int | None

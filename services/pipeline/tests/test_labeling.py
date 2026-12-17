@@ -193,14 +193,22 @@ def pending_ids(db: Connection) -> set[UUID]:
     return {product.id for product in labeling.pending_products(db, 100)}
 
 
-def add_sent_batch(db: Connection, count: int, *, created_at: str = "now()", status: str = "ended") -> None:
+def add_sent_batch(
+    db: Connection,
+    count: int,
+    *,
+    created_at: str = "now()",
+    status: str = "ended",
+    estimated: Decimal = Decimal("0.5"),
+    cost: Decimal | None = None,
+) -> None:
     db.execute(
         f"""
         insert into label_batches (provider_batch_id, label_version, items, product_count, estimated_cost_usd,
-          status, created_at)
-        values (gen_random_uuid()::text, 1, '[]', %s, 0.5, %s, {created_at})
+          cost_usd, status, created_at)
+        values (gen_random_uuid()::text, 1, '[]', %s, %s, %s, %s, {created_at})
         """,
-        (count, status),
+        (count, estimated, cost, status),
     )
 
 
@@ -328,7 +336,7 @@ def test_a_batch_over_the_cost_cap_is_refused(
     assert db.execute("select count(*) from label_batches").fetchone() == (0,)
 
 
-def test_a_full_day_of_products_is_estimated_under_the_cost_cap() -> None:
+def test_a_full_day_of_products_spans_batches_within_the_monthly_cap() -> None:
     menu = labeling.LabelMenu(
         styles=tuple(
             labeling.Label(label.id, label.slug, label.name, label.definition) for label in labels.load().styles
@@ -355,7 +363,60 @@ def test_a_full_day_of_products_is_estimated_under_the_cost_cap() -> None:
     estimate = labeling.estimate_cost([product] * labeling.DAILY_PRODUCT_CAP, system, schema)
 
     assert estimate.output_tokens == labeling.DAILY_PRODUCT_CAP * labeling.MAX_OUTPUT_TOKENS
-    assert Decimal(1) < estimate.usd < labeling.MAX_BATCH_COST_USD
+    assert labeling.MAX_BATCH_COST_USD < estimate.usd < labeling.MONTHLY_COST_CAP_USD
+
+
+MONTH_START = "date_trunc('month', now() at time zone 'utc') at time zone 'utc'"
+
+
+def test_spent_this_month_counts_actual_cost_else_the_estimate(db: Connection) -> None:
+    add_sent_batch(db, 10, estimated=Decimal("0.9"), cost=Decimal("0.4"))
+    add_sent_batch(db, 10, estimated=Decimal("0.7"))
+    add_sent_batch(db, 10, created_at=MONTH_START, estimated=Decimal("0.2"))
+    add_sent_batch(db, 10, created_at=f"{MONTH_START} - interval '1 second'", estimated=Decimal("3"))
+
+    assert labeling.spent_this_month(db) == Decimal("1.3")
+
+
+def test_a_batch_that_would_pass_the_monthly_cap_is_refused(
+    db: Connection, source_id: UUID, api: FakeBatches, caplog: pytest.LogCaptureFixture
+) -> None:
+    add_product(db, source_id, "shirt")
+    add_sent_batch(db, 10, created_at=MONTH_START, estimated=labeling.MONTHLY_COST_CAP_USD)
+
+    with caplog.at_level(logging.INFO, logger="tag_pipeline.labeling"):
+        assert labeling.submit_batch(db, api.client()) is None
+
+    assert api.created == []
+    assert "monthly labeling cap" in caplog.text
+    assert db.execute("select count(*) from label_batches where status = 'pending'").fetchone() == (0,)
+    assert pending_ids(db) != set()
+
+
+def test_a_batch_is_cut_to_what_the_monthly_cap_leaves(db: Connection, source_id: UUID, api: FakeBatches) -> None:
+    for index in range(3):
+        add_product(db, source_id, f"product-{index}")
+    menu = labeling.load_menu(db)
+    one = labeling.estimate_cost(
+        labeling.pending_products(db, 1), labeling.system_prompt(menu), labeling.output_schema(menu)
+    )
+    add_sent_batch(db, 10, estimated=labeling.MONTHLY_COST_CAP_USD - one.usd * Decimal("1.5"))
+
+    assert labeling.submit_batch(db, api.client()) is not None
+
+    [body] = api.created
+    assert len(body["requests"]) == 1
+    assert labeling.spent_this_month(db) <= labeling.MONTHLY_COST_CAP_USD
+
+
+def test_last_months_spend_does_not_count_against_the_monthly_cap(
+    db: Connection, source_id: UUID, api: FakeBatches
+) -> None:
+    add_product(db, source_id, "shirt")
+    add_sent_batch(db, 10, created_at=f"{MONTH_START} - interval '1 second'", estimated=labeling.MONTHLY_COST_CAP_USD)
+
+    assert labeling.submit_batch(db, api.client()) is not None
+    assert len(api.created) == 1
 
 
 def test_image_tokens_scale_large_photos_down() -> None:
@@ -646,7 +707,7 @@ def test_reconcile_never_adopts_or_cancels_another_environments_batch(
     labeling.submit_batch(db, api.client())
 
     assert api.canceled == []
-    assert db.execute("select count(*) from label_batches where id = %s", (pending,)).fetchone() == (0,)
+    assert db.execute("select status from label_batches where id = %s", (pending,)).fetchone() == ("abandoned",)
     assert db.execute(
         "select count(*) from label_batches where provider_batch_id = 'msgbatch_other_env'"
     ).fetchone() == (0,)
@@ -684,7 +745,7 @@ def test_reconcile_skips_rows_another_job_is_settling(
     assert api.created == []
 
 
-def test_reconcile_drops_a_pending_row_whose_batch_never_landed(
+def test_reconcile_abandons_a_pending_row_whose_batch_never_landed(
     db: Connection, source_id: UUID, api: FakeBatches
 ) -> None:
     shirt = add_product(db, source_id, "shirt")
@@ -692,10 +753,22 @@ def test_reconcile_drops_a_pending_row_whose_batch_never_landed(
 
     labeling.submit_batch(db, api.client())
 
-    assert db.execute("select count(*) from label_batches where id = %s", (pending,)).fetchone() == (0,)
+    assert db.execute("select status from label_batches where id = %s", (pending,)).fetchone() == ("abandoned",)
     [body] = api.created
     assert len(body["requests"]) == 1
     assert body["requests"][0]["custom_id"] != str(shirt)
+
+
+def test_an_abandoned_batch_still_counts_toward_the_month(db: Connection, source_id: UUID, api: FakeBatches) -> None:
+    shirt = add_product(db, source_id, "shirt")
+    pending = add_pending_batch(db, [shirt], "20 minutes")
+    estimated = db.execute("select estimated_cost_usd from label_batches where id = %s", (pending,)).fetchone()
+    assert estimated is not None
+
+    labeling.reconcile_pending(db, api.client())
+
+    assert labeling.spent_this_month(db) == estimated[0]
+    assert pending_ids(db) == {shirt}
 
 
 def test_reconcile_leaves_a_young_pending_row(db: Connection, source_id: UUID, api: FakeBatches) -> None:
@@ -833,11 +906,13 @@ def test_a_batch_whose_row_was_settled_meanwhile_is_canceled(
     add_product(db, source_id, "shirt")
 
     def settled_by_another_job() -> None:
-        lock_conn.execute("delete from label_batches")
+        lock_conn.execute("update label_batches set status = 'abandoned'")
 
     api.on_create = settled_by_another_job
 
     assert labeling.submit_batch(db, api.client()) is None
 
     assert api.canceled == [BATCH_ID]
+    assert db.execute("select status from label_batches").fetchall() == [("abandoned",)]
+    assert labeling.spent_this_month(db) > 0
     assert db.execute("select count(*) from jobs where kind = 'poll_label_batch'").fetchone() == (0,)

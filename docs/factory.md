@@ -46,7 +46,7 @@ The orchestrator controls **only the workers it started**, meaning the dispatche
 
 The orchestrator's default is to **act, not ask**. It runs the loop below without waiting on Sahil, and stops only at a decision gate or a Sahil verification.
 
-1. **Pick work.** Issues whose blockers are all Done and that no workspace has claimed, in milestone order, then priority.
+1. **Pick work.** Issues whose blockers are all Done and that no workspace has claimed, in milestone order, then priority. If an issue looks too big for one worker's context, split it into smaller issues before starting work.
 2. **Start workers** as supervised Orca workers, so they report back. **At most 2 at once until M0 is done** (CI, lint, type checks and the test setup in place), then at most 4:
 
    ```
@@ -60,7 +60,7 @@ The orchestrator's default is to **act, not ask**. It runs the loop below withou
 
    Then move the issue to In Progress.
 3. **Answer workers itself.** Questions go to the orchestrator, and it answers from the specs in Linear, CLAUDE.md, the code and its own judgment. It edits spec documents in Linear when Sahil approves or the change doesn't cross a decision gate, and asks the project tech agent only for open design questions. It escalates to Sahil only when the answer crosses a decision gate.
-4. **Review.** On `worker_done`: run `/code-review` on the PR, check CI and the Done-when evidence (demo steps included), and send fixes back to the same worker with `orca orchestration send`.
+4. **Review.** On `worker_done`: run `/code-review` on the PR, check CI and the Done-when evidence (demo steps included), and send fixes back to the same worker with `orca orchestration send`. After two review-fix rounds on one PR, start a fresh worker on the branch instead, briefed from the issue's Handoff comment and the PR.
 5. **Merge.**
    - **Sahil verifies first** when the PR has anything he can see or run: an iOS change he can build in Xcode or the simulator, or a web change he can open in a browser (PR environment or localhost). The orchestrator sends him a verification brief (below) and merges only after he approves.
    - **The orchestrator merges on its own** only when the PR has nothing to verify by hand (API, pipeline, migrations, internal code) **and** CI is green, the review found nothing open, the Done-when steps are shown in the PR, no decision gate is crossed, and the area it touches already has M0's checks in place. Before M0 is done, nothing merges without Sahil.
@@ -153,6 +153,12 @@ Reply "done" and I'll continue.
 
 **Telling Sahil:** a short message when a PR is ready for him to verify, when a setup brief needs him, when a milestone demo is ready, when a gate or learning is waiting on him, or when something failed that the orchestrator couldn't fix. No running commentary.
 
+**Stay on Sahil's list.** Once the orchestrator has given Sahil a to-do list, it keeps the conversation on that list:
+
+- New side topics (follow-ups, proposals, small decisions within its authority) go to a worker or become issues. They are not new questions for Sahil.
+- Anything that crosses a decision gate is added to the list, not raised mid-conversation, unless it's urgent: production down, security or money.
+- Its end-of-message question is about the current list item.
+
 ## Orca setup
 
 - This repo is an Orca git project with base ref `origin/main`. The main checkout only tracks `main`: pull there, never edit.
@@ -171,17 +177,18 @@ Reply "done" and I'll continue.
 2. Read the spec sections the issue links, in Linear, through the Linear plugin. To change a spec, propose it to the orchestrator; never edit spec documents yourself.
 3. Build only what the issue scopes. Note anything out of scope for the orchestrator instead of doing it. Delete code you replace; leave no workarounds, deprecated paths, TODOs or explanatory comments (see CLAUDE.md, Comments and docstrings).
 4. If unsure, ask the orchestrator (`ask`), then end your turn; Orca wakes you with the answer. Never change billing, limits, secrets, CI or Claude docs without an approved decision. Railway changes go through the orchestrator: ask it, never run a `railway` write yourself.
-5. Run the checks for every area you touched (see CLAUDE.md, Build, test, run).
-6. Run the issue's **Done when** steps, including its demo step in the simulator when it has one. Use the verification scripts in `scripts/` (`scripts/verify-ios` for iOS). Keep evidence that fits the change: test output for logic, screenshots for UI, and a short recording only when a flow's transitions are the point and a screenshot can't show them.
-7. Push the branch and open a PR with `gh pr create`:
+5. When your context runs low, post a **Handoff** comment on the issue (branch, PR, done, left, decisions) before you continue.
+6. Run the checks for every area you touched (see CLAUDE.md, Build, test, run).
+7. Run the issue's **Done when** steps, including its demo step in the simulator when it has one. Use the verification scripts in `scripts/` (`scripts/verify-ios` for iOS). Keep evidence that fits the change: test output for logic, screenshots for UI, and a short recording only when a flow's transitions are the point and a screenshot can't show them.
+8. Push the branch and open a PR with `gh pr create`:
    - title: `SAH-<n>: <issue title>`
    - body: what changed, how it was tested, the Done-when evidence, the Railway PR environment URL, and `Fixes SAH-<n>`.
    - for anything Sahil can see or run, a **How to verify** section: how to run it (Xcode scheme, PR environment URL or localhost command) and 2–5 numbered checks, each an action and its expected result, naming screens as in `docs/feature-map.md`. The orchestrator turns this into the verification brief.
-8. Report to Linear with Orca's completion flow:
+9. Report to Linear with Orca's completion flow:
    - `orca linear attach --current --url <pr-url> --title "PR" --json`
    - one comment with the PR link and a 2-4 sentence summary: `orca linear comment add --current --body-file <file> --json`
    - move to In Review: `orca linear status set --current --to "In Review" --json`. If that state doesn't exist, leave the status and say so in the comment.
-9. Report to the orchestrator with `worker_done`: PR URL, checks run, Done-when evidence, open questions. Fixes come back to the same worker.
+10. Report to the orchestrator with `worker_done`: PR URL, checks run, Done-when evidence, open questions. Fixes come back to the same worker.
 
 ## Cleanup
 
@@ -193,5 +200,5 @@ Reply "done" and I'll continue.
 
 `/session-recap` (`.claude/skills/session-recap/`) writes the handoff for the next session:
 
-- **Orchestrator:** a file in `docs/session-recaps/`, committed straight to `main` as a docs-only commit so the next `/go` always reads a current one. This is the only commit the orchestrator makes on `main`.
-- **Worker:** a **Handoff** comment on its Linear issue (branch, PR, done, left, blockers, how to resume), not a file. A new session in that worktree reads it in Worker step 1.
+- **Orchestrator:** a file in `docs/session-recaps/`, committed straight to `main` as a docs-only commit so the next `/go` always reads a current one. This is the only commit the orchestrator makes on `main`. When its context runs low, the orchestrator writes this recap on its own, without asking.
+- **Worker:** a **Handoff** comment on its Linear issue (branch, PR, done, left, decisions, blockers, how to resume), not a file. A worker posts one whenever its context runs low, then continues. A new session in that worktree reads it in Worker step 1.

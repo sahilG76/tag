@@ -53,4 +53,9 @@ Send Sahil one short status:
 - what you restarted or reset;
 - what's waiting on him (verifications, gates, learnings).
 
-Then continue the loop in `docs/factory.md` (Orchestrator autonomy).
+Then continue the loop in `docs/factory.md` (Orchestrator autonomy). While it runs:
+
+- **Split big issues.** If an issue looks too big for one worker's context, split it before starting work.
+- **Fresh worker after 2 fix rounds.** After two review-fix rounds on one PR, start a fresh worker on the branch, briefed from the issue's Handoff comment and the PR.
+- **Recap before you run out.** When your context runs low, write your session recap (`/session-recap`, orchestrator mode) on your own, without asking.
+- **Stay on Sahil's list.** Once you've given Sahil a to-do list, keep the conversation on it. Hand side topics to a worker or file them as issues. Add anything that crosses a gate to the list instead of raising it mid-conversation, unless it's urgent (production down, security, money). End with a question about the current list item.

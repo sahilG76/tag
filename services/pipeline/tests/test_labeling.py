@@ -393,6 +393,22 @@ def test_a_batch_that_would_pass_the_monthly_cap_is_refused(
     assert pending_ids(db) != set()
 
 
+def test_a_batch_is_cut_to_what_the_monthly_cap_leaves(db: Connection, source_id: UUID, api: FakeBatches) -> None:
+    for index in range(3):
+        add_product(db, source_id, f"product-{index}")
+    menu = labeling.load_menu(db)
+    one = labeling.estimate_cost(
+        labeling.pending_products(db, 1), labeling.system_prompt(menu), labeling.output_schema(menu)
+    )
+    add_sent_batch(db, 10, estimated=labeling.MONTHLY_COST_CAP_USD - one.usd * Decimal("1.5"))
+
+    assert labeling.submit_batch(db, api.client()) is not None
+
+    [body] = api.created
+    assert len(body["requests"]) == 1
+    assert labeling.spent_this_month(db) <= labeling.MONTHLY_COST_CAP_USD
+
+
 def test_last_months_spend_does_not_count_against_the_monthly_cap(
     db: Connection, source_id: UUID, api: FakeBatches
 ) -> None:
@@ -691,7 +707,7 @@ def test_reconcile_never_adopts_or_cancels_another_environments_batch(
     labeling.submit_batch(db, api.client())
 
     assert api.canceled == []
-    assert db.execute("select count(*) from label_batches where id = %s", (pending,)).fetchone() == (0,)
+    assert db.execute("select status from label_batches where id = %s", (pending,)).fetchone() == ("abandoned",)
     assert db.execute(
         "select count(*) from label_batches where provider_batch_id = 'msgbatch_other_env'"
     ).fetchone() == (0,)
@@ -729,7 +745,7 @@ def test_reconcile_skips_rows_another_job_is_settling(
     assert api.created == []
 
 
-def test_reconcile_drops_a_pending_row_whose_batch_never_landed(
+def test_reconcile_abandons_a_pending_row_whose_batch_never_landed(
     db: Connection, source_id: UUID, api: FakeBatches
 ) -> None:
     shirt = add_product(db, source_id, "shirt")
@@ -737,10 +753,22 @@ def test_reconcile_drops_a_pending_row_whose_batch_never_landed(
 
     labeling.submit_batch(db, api.client())
 
-    assert db.execute("select count(*) from label_batches where id = %s", (pending,)).fetchone() == (0,)
+    assert db.execute("select status from label_batches where id = %s", (pending,)).fetchone() == ("abandoned",)
     [body] = api.created
     assert len(body["requests"]) == 1
     assert body["requests"][0]["custom_id"] != str(shirt)
+
+
+def test_an_abandoned_batch_still_counts_toward_the_month(db: Connection, source_id: UUID, api: FakeBatches) -> None:
+    shirt = add_product(db, source_id, "shirt")
+    pending = add_pending_batch(db, [shirt], "20 minutes")
+    estimated = db.execute("select estimated_cost_usd from label_batches where id = %s", (pending,)).fetchone()
+    assert estimated is not None
+
+    labeling.reconcile_pending(db, api.client())
+
+    assert labeling.spent_this_month(db) == estimated[0]
+    assert pending_ids(db) == {shirt}
 
 
 def test_reconcile_leaves_a_young_pending_row(db: Connection, source_id: UUID, api: FakeBatches) -> None:
@@ -878,11 +906,13 @@ def test_a_batch_whose_row_was_settled_meanwhile_is_canceled(
     add_product(db, source_id, "shirt")
 
     def settled_by_another_job() -> None:
-        lock_conn.execute("delete from label_batches")
+        lock_conn.execute("update label_batches set status = 'abandoned'")
 
     api.on_create = settled_by_another_job
 
     assert labeling.submit_batch(db, api.client()) is None
 
     assert api.canceled == [BATCH_ID]
+    assert db.execute("select status from label_batches").fetchall() == [("abandoned",)]
+    assert labeling.spent_this_month(db) > 0
     assert db.execute("select count(*) from jobs where kind = 'poll_label_batch'").fetchone() == (0,)

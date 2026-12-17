@@ -3,9 +3,10 @@
 Per Tech Spec §4.3. Products are found from state, never queued by the import: a listed product needs labels when
 it has none, was labeled under an older `LABEL_VERSION`, or its `content_hash` changed since it was labeled.
 At most `DAILY_PRODUCT_CAP` products are sent per UTC day, and every batch's cost is estimated, cut to fit
-`MAX_BATCH_COST_USD` and logged before it is sent. A batch that would take the UTC month's spend past
-`MONTHLY_COST_CAP_USD` is refused until the next run. A batch is recorded before it is sent and sent once, so a
-failed send can be matched to the provider's batches instead of billing twice.
+the smaller of `MAX_BATCH_COST_USD` and what `MONTHLY_COST_CAP_USD` leaves of the UTC month's spend, and logged
+before it is sent. When not even one product fits the month's remainder, nothing is sent until the next run.
+A batch is recorded before it is sent and sent once, so a failed send can be matched to the provider's batches
+instead of billing twice.
 """
 
 import html
@@ -260,7 +261,8 @@ def spent_this_month(conn: Connection) -> Decimal:
         conn: Database connection.
 
     Returns:
-        The spend that `MONTHLY_COST_CAP_USD` limits, counting pending and submitted batches at their estimate.
+        The spend that `MONTHLY_COST_CAP_USD` limits, counting pending, submitted and abandoned batches at their
+        estimate.
     """
     row = conn.execute(
         """
@@ -652,8 +654,8 @@ def reserve_batch(conn: Connection) -> Reservation | None:
     """Pick, estimate and log the next batch, and commit it as a `pending` row before anything is sent.
 
     Runs while `label_batches` is locked, so two jobs can't both reserve. Products are taken in order while the
-    running estimate stays within `MAX_BATCH_COST_USD`, and the batch is refused when it would take the month's
-    spend past `MONTHLY_COST_CAP_USD`.
+    running estimate stays within `MAX_BATCH_COST_USD` and what `MONTHLY_COST_CAP_USD` leaves of the month's
+    spend.
 
     Args:
         conn: Database connection in autocommit mode.
@@ -689,24 +691,29 @@ def reserve_batch(conn: Connection) -> Reservation | None:
             raise PermanentJobError("no visible or hidden labels to choose from; run sync_labels first")
         system = system_prompt(menu)
         schema = output_schema(menu)
-        products, estimate = fit_cost_cap(candidates, system, schema)
+        spent = spent_this_month(conn)
+        cap = min(MAX_BATCH_COST_USD, MONTHLY_COST_CAP_USD - spent)
+        products, estimate = fit_cost_cap(candidates, system, schema, cap)
+        if not products:
+            if cap < MAX_BATCH_COST_USD:
+                log.info(
+                    "monthly labeling cap of $%s leaves $%s ($%s spent), too little for one product; nothing sent",
+                    MONTHLY_COST_CAP_USD,
+                    max(cap, Decimal(0)),
+                    spent,
+                )
+                return None
+            raise PermanentJobError(
+                f"product {candidates[0].id} alone is estimated over the ${MAX_BATCH_COST_USD} batch cap; nothing sent"
+            )
         log.info(
             "label batch estimate: %d products, ~%d input and at most %d output tokens, at most $%s (cap $%s)",
             len(products),
             estimate.input_tokens,
             estimate.output_tokens,
             estimate.usd,
-            MAX_BATCH_COST_USD,
+            cap,
         )
-        spent = spent_this_month(conn)
-        if spent + estimate.usd > MONTHLY_COST_CAP_USD:
-            log.info(
-                "monthly labeling cap of $%s would be passed ($%s spent, $%s estimated); nothing sent",
-                MONTHLY_COST_CAP_USD,
-                spent,
-                estimate.usd,
-            )
-            return None
         items = [
             {
                 "product_id": str(product.id),
@@ -732,36 +739,30 @@ def reserve_batch(conn: Connection) -> Reservation | None:
 
 
 def fit_cost_cap(
-    products: list[PendingProduct], system: str, schema: dict[str, Any]
+    products: list[PendingProduct], system: str, schema: dict[str, Any], cap: Decimal
 ) -> tuple[list[PendingProduct], CostEstimate]:
-    """The longest leading run of products whose estimate stays within `MAX_BATCH_COST_USD`.
+    """The longest leading run of products whose estimate stays within `cap`.
 
     Args:
         products: Candidates in send order.
         system: The batch's system prompt.
         schema: The batch's output schema.
+        cap: The most the batch may cost, in USD.
 
     Returns:
-        The products that fit and their combined estimate.
-
-    Raises:
-        PermanentJobError: The first product alone is estimated over the cap.
+        The products that fit, empty when the first alone is over `cap`, and their combined estimate.
     """
     kept: list[PendingProduct] = []
     input_tokens = output_tokens = 0
     for product in products:
         one = estimate_cost([product], system, schema)
-        if cost_usd(input_tokens + one.input_tokens, output_tokens + one.output_tokens) > MAX_BATCH_COST_USD:
+        if cost_usd(input_tokens + one.input_tokens, output_tokens + one.output_tokens) > cap:
             break
         kept.append(product)
         input_tokens += one.input_tokens
         output_tokens += one.output_tokens
-    if not kept:
-        raise PermanentJobError(
-            f"product {products[0].id} alone is estimated over the ${MAX_BATCH_COST_USD} batch cap; nothing sent"
-        )
-    if len(kept) < len(products):
-        log.info("cost cap of $%s fits %d of %d products", MAX_BATCH_COST_USD, len(kept), len(products))
+    if kept and len(kept) < len(products):
+        log.info("cost cap of $%s fits %d of %d products", cap, len(kept), len(products))
     return kept, CostEstimate(input_tokens, output_tokens, cost_usd(input_tokens, output_tokens))
 
 
@@ -773,7 +774,8 @@ def reconcile_pending(conn: Connection, client: Anthropic) -> None:
     as the row has products. A candidate is adopted only once it has ended and its first result's `custom_id`
     carries the row's prefix (see `request_id`): the row becomes `submitted` and is polled. While a candidate is
     still processing it can't be checked, so the row stays pending. With no candidate, the send never landed
-    and the row is deleted, so its products are picked again. A batch that can't be tied to the row is never
+    and the row is marked `abandoned`, so its products are picked again while its estimate still counts toward
+    the month's spend. A batch that can't be tied to the row is never
     adopted or canceled.
 
     Args:
@@ -840,7 +842,10 @@ def reconcile_pending(conn: Connection, client: Anthropic) -> None:
                 log.warning(
                     "label batch %s never reached the provider; its products will be picked again", label_batch_id
                 )
-                drop_pending(conn, label_batch_id)
+                conn.execute(
+                    "update label_batches set status = 'abandoned' where id = %s and status = 'pending'",
+                    (label_batch_id,),
+                )
 
 
 def _sent_by(client: Anthropic, batch: MessageBatch, label_batch_id: UUID) -> bool:

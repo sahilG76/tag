@@ -112,7 +112,7 @@ export interface LabelBatches {
   items: Json;
   product_count: number;
   estimated_cost_usd: string;
-  status: Generated<"pending" | "submitted" | "ended">;
+  status: Generated<"pending" | "submitted" | "ended" | "abandoned">;
   labeled: number | null;
   failed: number | null;
   input_tokens: string | null;

@@ -193,14 +193,22 @@ def pending_ids(db: Connection) -> set[UUID]:
     return {product.id for product in labeling.pending_products(db, 100)}
 
 
-def add_sent_batch(db: Connection, count: int, *, created_at: str = "now()", status: str = "ended") -> None:
+def add_sent_batch(
+    db: Connection,
+    count: int,
+    *,
+    created_at: str = "now()",
+    status: str = "ended",
+    estimated: Decimal = Decimal("0.5"),
+    cost: Decimal | None = None,
+) -> None:
     db.execute(
         f"""
         insert into label_batches (provider_batch_id, label_version, items, product_count, estimated_cost_usd,
-          status, created_at)
-        values (gen_random_uuid()::text, 1, '[]', %s, 0.5, %s, {created_at})
+          cost_usd, status, created_at)
+        values (gen_random_uuid()::text, 1, '[]', %s, %s, %s, %s, {created_at})
         """,
-        (count, status),
+        (count, estimated, cost, status),
     )
 
 
@@ -328,7 +336,7 @@ def test_a_batch_over_the_cost_cap_is_refused(
     assert db.execute("select count(*) from label_batches").fetchone() == (0,)
 
 
-def test_a_full_day_of_products_is_estimated_under_the_cost_cap() -> None:
+def test_a_full_day_of_products_spans_batches_within_the_monthly_cap() -> None:
     menu = labeling.LabelMenu(
         styles=tuple(
             labeling.Label(label.id, label.slug, label.name, label.definition) for label in labels.load().styles
@@ -355,7 +363,44 @@ def test_a_full_day_of_products_is_estimated_under_the_cost_cap() -> None:
     estimate = labeling.estimate_cost([product] * labeling.DAILY_PRODUCT_CAP, system, schema)
 
     assert estimate.output_tokens == labeling.DAILY_PRODUCT_CAP * labeling.MAX_OUTPUT_TOKENS
-    assert Decimal(1) < estimate.usd < labeling.MAX_BATCH_COST_USD
+    assert labeling.MAX_BATCH_COST_USD < estimate.usd < labeling.MONTHLY_COST_CAP_USD
+
+
+MONTH_START = "date_trunc('month', now() at time zone 'utc') at time zone 'utc'"
+
+
+def test_spent_this_month_counts_actual_cost_else_the_estimate(db: Connection) -> None:
+    add_sent_batch(db, 10, estimated=Decimal("0.9"), cost=Decimal("0.4"))
+    add_sent_batch(db, 10, estimated=Decimal("0.7"))
+    add_sent_batch(db, 10, created_at=MONTH_START, estimated=Decimal("0.2"))
+    add_sent_batch(db, 10, created_at=f"{MONTH_START} - interval '1 second'", estimated=Decimal("3"))
+
+    assert labeling.spent_this_month(db) == Decimal("1.3")
+
+
+def test_a_batch_that_would_pass_the_monthly_cap_is_refused(
+    db: Connection, source_id: UUID, api: FakeBatches, caplog: pytest.LogCaptureFixture
+) -> None:
+    add_product(db, source_id, "shirt")
+    add_sent_batch(db, 10, created_at=MONTH_START, estimated=labeling.MONTHLY_COST_CAP_USD)
+
+    with caplog.at_level(logging.INFO, logger="tag_pipeline.labeling"):
+        assert labeling.submit_batch(db, api.client()) is None
+
+    assert api.created == []
+    assert "monthly labeling cap" in caplog.text
+    assert db.execute("select count(*) from label_batches where status = 'pending'").fetchone() == (0,)
+    assert pending_ids(db) != set()
+
+
+def test_last_months_spend_does_not_count_against_the_monthly_cap(
+    db: Connection, source_id: UUID, api: FakeBatches
+) -> None:
+    add_product(db, source_id, "shirt")
+    add_sent_batch(db, 10, created_at=f"{MONTH_START} - interval '1 second'", estimated=labeling.MONTHLY_COST_CAP_USD)
+
+    assert labeling.submit_batch(db, api.client()) is not None
+    assert len(api.created) == 1
 
 
 def test_image_tokens_scale_large_photos_down() -> None:

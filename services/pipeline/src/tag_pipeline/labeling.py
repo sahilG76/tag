@@ -3,7 +3,8 @@
 Per Tech Spec §4.3. Products are found from state, never queued by the import: a listed product needs labels when
 it has none, was labeled under an older `LABEL_VERSION`, or its `content_hash` changed since it was labeled.
 At most `DAILY_PRODUCT_CAP` products are sent per UTC day, and every batch's cost is estimated, cut to fit
-`MAX_BATCH_COST_USD` and logged before it is sent. A batch is recorded before it is sent and sent once, so a
+`MAX_BATCH_COST_USD` and logged before it is sent. A batch that would take the UTC month's spend past
+`MONTHLY_COST_CAP_USD` is refused until the next run. A batch is recorded before it is sent and sent once, so a
 failed send can be matched to the provider's batches instead of billing twice.
 """
 
@@ -36,7 +37,8 @@ log = logging.getLogger(__name__)
 MODEL = "claude-haiku-5-5"
 LABEL_VERSION = 1
 DAILY_PRODUCT_CAP = 5_000
-MAX_BATCH_COST_USD = Decimal("5.00")
+MAX_BATCH_COST_USD = Decimal("1.00")
+MONTHLY_COST_CAP_USD = Decimal("4.00")
 INPUT_USD_PER_MTOK = Decimal("0.05")
 OUTPUT_USD_PER_MTOK = Decimal("0.25")
 MAX_OUTPUT_TOKENS = 1024
@@ -249,6 +251,26 @@ def sent_today(conn: Connection) -> int:
     assert row is not None
     count: int = row[0]
     return count
+
+
+def spent_this_month(conn: Connection) -> Decimal:
+    """Labeling cost since the start of the UTC calendar month: actual where known, else the estimate.
+
+    Args:
+        conn: Database connection.
+
+    Returns:
+        The spend that `MONTHLY_COST_CAP_USD` limits, counting pending and submitted batches at their estimate.
+    """
+    row = conn.execute(
+        """
+        select coalesce(sum(coalesce(cost_usd, estimated_cost_usd)), 0) from label_batches
+        where created_at >= date_trunc('month', now() at time zone 'utc') at time zone 'utc'
+        """
+    ).fetchone()
+    assert row is not None
+    spent: Decimal = row[0]
+    return spent
 
 
 def pending_products(conn: Connection, limit: int) -> list[PendingProduct]:
@@ -630,13 +652,15 @@ def reserve_batch(conn: Connection) -> Reservation | None:
     """Pick, estimate and log the next batch, and commit it as a `pending` row before anything is sent.
 
     Runs while `label_batches` is locked, so two jobs can't both reserve. Products are taken in order while the
-    running estimate stays within `MAX_BATCH_COST_USD`.
+    running estimate stays within `MAX_BATCH_COST_USD`, and the batch is refused when it would take the month's
+    spend past `MONTHLY_COST_CAP_USD`.
 
     Args:
         conn: Database connection in autocommit mode.
 
     Returns:
-        The reservation, or None when a batch is in flight, the day's cap is reached, or nothing needs labels.
+        The reservation, or None when a batch is in flight, the day's or month's cap is reached, or nothing
+        needs labels.
 
     Raises:
         PermanentJobError: The first product alone is estimated over `MAX_BATCH_COST_USD`, or there are no
@@ -674,6 +698,15 @@ def reserve_batch(conn: Connection) -> Reservation | None:
             estimate.usd,
             MAX_BATCH_COST_USD,
         )
+        spent = spent_this_month(conn)
+        if spent + estimate.usd > MONTHLY_COST_CAP_USD:
+            log.info(
+                "monthly labeling cap of $%s would be passed ($%s spent, $%s estimated); nothing sent",
+                MONTHLY_COST_CAP_USD,
+                spent,
+                estimate.usd,
+            )
+            return None
         items = [
             {
                 "product_id": str(product.id),

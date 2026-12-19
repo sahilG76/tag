@@ -1,10 +1,12 @@
 from collections.abc import Callable, Iterator
+from uuid import UUID
 
 import httpx
 import pytest
 from psycopg import Connection
+from pydantic import JsonValue
 
-from tag_pipeline import shopify
+from tag_pipeline import jobs, shopify
 from tag_pipeline.admin import bulk_add, sources
 from tag_pipeline.admin.bulk_add import Line, Outcome, Result, TooManyDomainsError
 from tag_pipeline.admin.sources import NewSource
@@ -147,7 +149,7 @@ def test_adds_working_stores_and_queues_their_imports(db: Connection, http: http
     )
     seen: list[tuple[int, str]] = []
 
-    results = bulk_add.bulk_add(db, http, lines, lambda done, line: seen.append((done, line.text)), interval=0)
+    results = list(bulk_add.bulk_add(db, http, lines, lambda done, line: seen.append((done, line.text)), interval=0))
 
     assert results == [
         Result("named.example.com", Outcome.ALREADY_A_SOURCE),
@@ -169,8 +171,47 @@ def test_adds_working_stores_and_queues_their_imports(db: Connection, http: http
 
 def test_a_second_run_finds_the_stores_already_added(db: Connection, http: httpx.Client) -> None:
     lines = bulk_add.parse("plain.example.com")
-    bulk_add.bulk_add(db, http, lines, interval=0)
+    list(bulk_add.bulk_add(db, http, lines, interval=0))
 
-    assert bulk_add.bulk_add(db, http, lines, interval=0) == [Result("plain.example.com", Outcome.ALREADY_A_SOURCE)]
+    assert list(bulk_add.bulk_add(db, http, lines, interval=0)) == [
+        Result("plain.example.com", Outcome.ALREADY_A_SOURCE)
+    ]
     assert len(sources.list_sources(db)) == 1
+    assert db.execute("select count(*) from jobs").fetchone() == (1,)
+
+
+def test_a_source_added_during_the_run_is_reported_as_already_a_source(db: Connection, http: httpx.Client) -> None:
+    lines = bulk_add.parse("plain.example.com\ntitled.example.com")
+    run = bulk_add.bulk_add(db, http, lines, interval=0)
+
+    assert next(run) == Result("plain.example.com", Outcome.ADDED, "plain.example.com")
+    sources.add_source(db, NewSource(kind="shopify", name="Elsewhere", domain="TITLED.example.com"))
+
+    assert list(run) == [Result("titled.example.com", Outcome.ALREADY_A_SOURCE)]
+    assert sorted(s.name for s in sources.list_sources(db)) == ["Elsewhere", "plain.example.com"]
+    assert db.execute("select count(*) from jobs").fetchone() == (1,)
+
+
+def test_a_failing_line_is_rolled_back_and_the_run_goes_on(
+    db: Connection, http: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_enqueue = jobs.enqueue
+    failures = [RuntimeError("queue is down\nsecond line")]
+
+    def enqueue(conn: Connection, kind: str, payload: JsonValue = None) -> UUID:
+        if failures:
+            raise failures.pop()
+        return real_enqueue(conn, kind, payload)
+
+    monkeypatch.setattr(jobs, "enqueue", enqueue)
+    lines = bulk_add.parse("plain.example.com\ntitled.example.com")
+
+    results = list(bulk_add.bulk_add(db, http, lines, interval=0))
+
+    assert results == [
+        Result("plain.example.com", Outcome.ERROR, reason="RuntimeError: queue is down"),
+        Result("titled.example.com", Outcome.ADDED, "Titled & Co"),
+    ]
+    assert results[0].label == "Error: RuntimeError: queue is down"
+    assert [s.domain for s in sources.list_sources(db)] == ["titled.example.com"]
     assert db.execute("select count(*) from jobs").fetchone() == (1,)

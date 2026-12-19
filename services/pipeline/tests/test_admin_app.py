@@ -7,7 +7,7 @@ from psycopg import Connection
 from streamlit.testing.v1 import AppTest
 
 from tag_pipeline import jobs, shopify
-from tag_pipeline.admin import sources
+from tag_pipeline.admin import bulk_add, sources
 from tag_pipeline.admin.main import APP_SCRIPT
 from tag_pipeline.admin.sources import NewSource
 
@@ -231,3 +231,33 @@ def test_bulk_adds_brands_and_shows_each_result(db: Connection, monkeypatch: pyt
         {"Domain": "nope", "Result": "Not a domain", "Name": ""},
     ]
     assert app.button(key=f"import-{added.id}").label == "Import queued"
+
+
+def test_a_bulk_add_stopped_midway_keeps_the_lines_already_done(db: Connection) -> None:
+    app = AppTest.from_file(str(APP_SCRIPT), default_timeout=10)
+    app.user = ADMIN
+    app.session_state["bulk_lines"] = bulk_add.parse("shop.example.com\nblog.example.com\nnope")
+    app.session_state["bulk_results"] = [bulk_add.Result("shop.example.com", bulk_add.Outcome.ADDED, "Shop Co")]
+    app.session_state["bulk_running"] = True
+    app.session_state["bulk_started"] = True
+
+    app.run()
+
+    assert not app.exception
+    assert "Stopped after 1 of 3. The rest weren't checked; paste them again." in _texts(app)
+    assert app.dataframe[0].value.to_dict("records") == [
+        {"Domain": "shop.example.com", "Result": "Added", "Name": "Shop Co"}
+    ]
+    assert not _button(app, "Check and add").disabled
+
+
+def test_add_form_refuses_a_second_source_with_the_same_domain(db: Connection) -> None:
+    sources.add_source(db, NewSource(kind="shopify", name="Brand", domain="brand.example.com"))
+    app = _run(ADMIN)
+
+    app.text_input(key="add_name").input("Copy")
+    app.text_input(key="add_domain").input("https://www.brand.example.com/")
+    _button(app, "Add source").click().run()
+
+    assert "brand.example.com is already a source" in _texts(app)
+    assert [s.name for s in sources.list_sources(db)] == ["Brand"]

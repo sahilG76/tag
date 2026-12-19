@@ -47,9 +47,9 @@ def store(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
     return fake
 
 
-def add(db: Connection, kind: str = "shopify", name: str = "Example Goods") -> UUID:
+def add(db: Connection, kind: str = "shopify", name: str = "Example Goods", domain: str = "shop.example.com") -> UUID:
     feed_url = "https://feeds.example.com/x.csv" if kind == "affiliate" else None
-    source = NewSource.model_validate({"kind": kind, "name": name, "domain": "shop.example.com", "feed_url": feed_url})
+    source = NewSource.model_validate({"kind": kind, "name": name, "domain": domain, "feed_url": feed_url})
     return sources.add_source(db, source).id
 
 
@@ -154,10 +154,10 @@ def test_import_source_is_a_registered_handler() -> None:
 
 
 def test_the_cron_enqueues_each_active_shopify_source_once(db: Connection) -> None:
-    active = add(db, name="Active")
-    paused = add(db, name="Paused")
+    active = add(db, name="Active", domain="active.example.com")
+    paused = add(db, name="Paused", domain="paused.example.com")
     sources.set_status(db, paused, "paused")
-    add(db, kind="affiliate", name="Affiliate")
+    add(db, kind="affiliate", name="Affiliate", domain="affiliate.example.com")
 
     first = enqueue_imports(db)
 
@@ -255,7 +255,7 @@ def test_each_written_run_is_recorded(db: Connection, store: FakeStore) -> None:
 
 
 def test_a_skipped_or_failed_run_is_not_recorded(db: Connection, store: FakeStore) -> None:
-    paused = add(db, name="Paused")
+    paused = add(db, name="Paused", domain="paused.example.com")
     sources.set_status(db, paused, "paused")
     importer.import_source(db, paused)
     store.products = []

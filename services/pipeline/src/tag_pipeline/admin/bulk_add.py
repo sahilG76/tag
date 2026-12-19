@@ -2,7 +2,7 @@
 
 import html
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -27,6 +27,7 @@ class Outcome(StrEnum):
     NO_FEED = "Not Shopify / no feed"
     LOCKED = "Locked (password or 401)"
     NOT_A_DOMAIN = "Not a domain"
+    ERROR = "Error"
 
 
 @dataclass(frozen=True)
@@ -50,11 +51,18 @@ class Result:
         entry: The domain, or the line as pasted when it isn't one.
         outcome: What happened.
         name: The new source's name, when added.
+        reason: Why it failed, for `ERROR`.
     """
 
     entry: str
     outcome: Outcome
     name: str | None = None
+    reason: str | None = None
+
+    @property
+    def label(self) -> str:
+        """The outcome as shown in the admin app, with the reason for an error."""
+        return f"{self.outcome.value}: {self.reason}" if self.reason else self.outcome.value
 
 
 class TooManyDomainsError(ValueError):
@@ -165,8 +173,11 @@ def bulk_add(
     lines: list[Line],
     progress: Callable[[int, Line], None] = lambda _done, _line: None,
     interval: float = shopify.MIN_REQUEST_INTERVAL,
-) -> list[Result]:
+) -> Iterator[Result]:
     """Check each domain's feed and add the working ones as active Shopify sources, queuing one import each.
+
+    Each line is added and its import queued in one transaction. A line that fails is reported as an
+    `ERROR` and the run goes on.
 
     Args:
         conn: Database connection in autocommit mode.
@@ -175,33 +186,39 @@ def bulk_add(
         progress: Called before each entry with how many are done and the entry.
         interval: Minimum seconds between two requests to one domain.
 
-    Returns:
-        One result per entry, in order.
+    Yields:
+        One result per entry, in order, as each finishes.
     """
     existing = _existing_domains(conn)
-    results: list[Result] = []
     for done, line in enumerate(lines):
         progress(done, line)
         if line.domain is None:
-            results.append(Result(line.text, Outcome.NOT_A_DOMAIN))
+            yield Result(line.text, Outcome.NOT_A_DOMAIN)
             continue
-        if line.domain in existing:
-            results.append(Result(line.domain, Outcome.ALREADY_A_SOURCE))
-            continue
-        check = check_feed(http, line.domain, Throttle(interval))
-        if check.outcome is not Outcome.ADDED:
-            results.append(Result(line.domain, check.outcome))
-            continue
-        source = sources.add_source(
-            conn,
-            sources.NewSource(
-                kind="shopify",
-                name=check.name or line.domain,
-                domain=line.domain,
-                permission_note=PERMISSION_NOTE,
-            ),
-        )
-        sources.import_now(conn, source.id)
-        existing.add(line.domain)
-        results.append(Result(line.domain, Outcome.ADDED, source.name))
-    return results
+        try:
+            result = _add_line(conn, http, line.domain, existing, interval)
+        except Exception as error:
+            result = Result(line.domain, Outcome.ERROR, reason=_short_reason(error))
+        yield result
+
+
+def _add_line(conn: Connection, http: httpx.Client, domain: str, existing: set[str], interval: float) -> Result:
+    if domain in existing:
+        return Result(domain, Outcome.ALREADY_A_SOURCE)
+    check = check_feed(http, domain, Throttle(interval))
+    if check.outcome is not Outcome.ADDED:
+        return Result(domain, check.outcome)
+    new = sources.NewSource(kind="shopify", name=check.name or domain, domain=domain, permission_note=PERMISSION_NOTE)
+    try:
+        with conn.transaction():
+            source = sources.add_source(conn, new)
+            sources.import_now(conn, source.id)
+    except sources.SourceExistsError:
+        return Result(domain, Outcome.ALREADY_A_SOURCE)
+    return Result(domain, Outcome.ADDED, source.name)
+
+
+def _short_reason(error: Exception) -> str:
+    detail = str(error).strip().splitlines()[0] if str(error).strip() else ""
+    reason = f"{type(error).__name__}: {detail}" if detail else type(error).__name__
+    return reason if len(reason) <= 100 else f"{reason[:99]}…"

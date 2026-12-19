@@ -1,7 +1,9 @@
 """Claude Code PreToolUse hook that keeps agents from changing Railway on their own.
 
-Inspects Bash commands that mention ``railway``. A command runs freely only
-when every mention is a parsed read-only ``railway`` call, an argument of a
+Inspects Bash commands that mention ``railway`` as a word that could run the
+Railway CLI. Hostnames of deployed services (``*.railway.app``,
+``*.railway.internal``), ``.railway/`` directories and file names such as
+``railway.ts`` are not mentions. A command runs freely only when every mention is a parsed read-only ``railway`` call, an argument of a
 command that never executes its arguments, or message text. Anything else is a
 write: workers (sessions whose
 ``$CLAUDE_PROJECT_DIR`` is not the main checkout) are denied and told to ask the
@@ -69,6 +71,8 @@ SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 SEPARATOR_CHARS = set(";&|()")
 HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 COMMAND_START = re.compile(r"[;&|(`]")
+SERVICE_HOST = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.railway\.(?:app|internal)(?![\w.-])")
+NOT_COMMANDS = re.compile(r"\.railway/|(?<![\w.-])railway(?:\.(?!(?:app|com|internal)(?![\w-]))[A-Za-z0-9]+)+(?![\w-])")
 
 DENY_REASON = (
     "Blocked: workers never change Railway. `{command}` is a Railway write. Ask the "
@@ -405,16 +409,33 @@ def message_values(words: list[str]) -> list[str] | None:
     return None
 
 
+def command_text(token: str) -> str:
+    """Remove the parts of a word where ``railway`` can never be a command.
+
+    Args:
+        token: A word or a whole script.
+
+    Returns:
+        The text without service hostnames such as ``api.up.railway.app`` or
+        ``postgres.railway.internal``, ``.railway/`` directories and file names
+        such as ``railway.ts``. Hosts of Railway's own API, such as
+        ``backboard.railway.app``, stay.
+    """
+    without_hosts = SERVICE_HOST.sub(lambda match: match[0] if "backboard" in match[0] else "", token)
+    return NOT_COMMANDS.sub("", without_hosts)
+
+
 def mentions(tokens: list[str]) -> int:
-    """Count the mentions of ``railway`` in tokens.
+    """Count the mentions of ``railway`` that could run the Railway CLI.
 
     Args:
         tokens: Words of a command.
 
     Returns:
-        How many times ``railway`` appears across them.
+        How many times ``railway`` appears across them outside the parts
+        :func:`command_text` removes.
     """
-    return sum(token.count("railway") for token in tokens)
+    return sum(command_text(token).count("railway") for token in tokens)
 
 
 def classify(command: str, depth: int = 0) -> str:
@@ -433,7 +454,7 @@ def classify(command: str, depth: int = 0) -> str:
         ``"none"`` when it never runs Railway, ``"read"`` when every Railway call
         is a parsed read-only call, ``"write"`` otherwise.
     """
-    if "railway" not in command:
+    if not mentions([command]):
         return "none"
     text = strip_comments(drop_inert_heredocs(command).replace("\\\n", ""))
     tokens = tokenize(text)
@@ -441,7 +462,7 @@ def classify(command: str, depth: int = 0) -> str:
         return "write"
     for a, b in SUBSTITUTION.findall(text):
         nested = a or b
-        if "railway" in nested and classify(nested, depth + 1) != "read":
+        if mentions([nested]) and classify(nested, depth + 1) != "read":
             return "write"
     found = "none"
     accounted = 0

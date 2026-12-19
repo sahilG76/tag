@@ -1,4 +1,5 @@
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from uuid import UUID
 
 import httpx
@@ -12,6 +13,7 @@ from tag_pipeline.admin.bulk_add import Line, Outcome, Result, TooManyDomainsErr
 from tag_pipeline.admin.sources import NewSource
 from tag_pipeline.shopify import Throttle
 
+PASSWORD_PAGE = (Path(__file__).parent / "fixtures" / "shopify_password_page.html").read_text()
 PRODUCTS = {"products": [{"id": 1, "title": "Tee"}]}
 
 Handler = Callable[[httpx.Request], httpx.Response]
@@ -53,6 +55,11 @@ STORES: dict[str, Handler] = {
         httpx.Response(200, json=PRODUCTS),
         httpx.Response(200, json={"name": "Prelaunch"}),
         httpx.Response(302, headers={"Location": "https://prelaunch.example.com/password"}),
+    ),
+    "inplace.example.com": _store(
+        httpx.Response(200, json=PRODUCTS),
+        httpx.Response(200, json={"name": "In Place"}),
+        httpx.Response(200, html=PASSWORD_PAGE),
     ),
     "password.example.com": _store(httpx.Response(302, headers={"Location": "https://password.example.com/password"})),
 }
@@ -113,6 +120,7 @@ def test_parse_refuses_more_than_the_limit() -> None:
         ("auth.example.com", Outcome.LOCKED, None),
         ("password.example.com", Outcome.LOCKED, None),
         ("prelaunch.example.com", Outcome.LOCKED, None),
+        ("inplace.example.com", Outcome.LOCKED, None),
     ],
 )
 def test_checks_a_feed(http: httpx.Client, domain: str, outcome: Outcome, name: str | None) -> None:

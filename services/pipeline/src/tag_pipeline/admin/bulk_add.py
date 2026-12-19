@@ -16,6 +16,9 @@ from tag_pipeline.shopify import Throttle
 MAX_DOMAINS = 100
 CHECK_TIMEOUT = httpx.Timeout(10.0)
 PERMISSION_NOTE = "Public Shopify feed (products.json). No permission from the brand yet; internal testing only."
+_PASSWORD_PAGE = re.compile(
+    r"""<body[^>]*\bclass=["'][^"']*\btemplate-password\b|<form[^>]*\baction=["']/password["']""", re.IGNORECASE
+)
 _TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 
 
@@ -116,8 +119,8 @@ class FeedCheck:
 def check_feed(http: httpx.Client, domain: str, throttle: Throttle) -> FeedCheck:
     """Check whether a domain serves a public Shopify `products.json` with products, and find the store's name.
 
-    A store whose feed is public but whose homepage redirects to its password page isn't launched yet, so it
-    counts as locked.
+    A store whose feed is public but whose homepage is its password page (a redirect to `/password`, or
+    Shopify's password template served in place) isn't launched yet, so it counts as locked.
 
     Args:
         http: Client from `shopify.client`.
@@ -156,7 +159,9 @@ def check_feed(http: httpx.Client, domain: str, throttle: Throttle) -> FeedCheck
 
 
 def _is_password_page(response: httpx.Response) -> bool:
-    return response.status_code == 401 or response.url.path.rstrip("/").endswith("/password")
+    if response.status_code == 401 or response.url.path.rstrip("/").endswith("/password"):
+        return True
+    return "html" in response.headers.get("content-type", "") and bool(_PASSWORD_PAGE.search(response.text))
 
 
 def _meta_name(http: httpx.Client, domain: str, throttle: Throttle) -> str | None:

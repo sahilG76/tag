@@ -78,6 +78,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/out/{productId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open a product's store page
+         * @description The View at [store] link. Logs a click, with the user when a session is present, then redirects to the product's store page. Public.
+         */
+        get: operations["getOut"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/products/{id}": {
         parameters: {
             query?: never;
@@ -160,6 +180,10 @@ export interface components {
             /** @enum {string} */
             error: "not_found";
         };
+        OutNotFound: {
+            /** @enum {string} */
+            error: "not_found";
+        };
         ProductCard: {
             /** @description False once the store stops listing it. */
             available: boolean;
@@ -198,7 +222,7 @@ export interface components {
             fitNote: string | null;
             /**
              * @description Path of the View at [store] link, relative to the API origin.
-             * @example /v1/out/01900000-0000-7000-8000-00000000e001
+             * @example /v1/out/01900000-0000-7000-8000-00000000e001?s=detail
              */
             outPath: string;
             styleLabel: components["schemas"]["StyleLabel"];
@@ -467,6 +491,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppleAuthorizationError"];
+                };
+            };
+        };
+    };
+    getOut: {
+        parameters: {
+            query?: {
+                /** @description Where the link was tapped: detail, explore, search, feed, friend_board, unknown. Missing or other values log `unknown`. */
+                s?: string;
+            };
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the product's store page. */
+            302: {
+                headers: {
+                    /** @description The product's https store URL. */
+                    Location: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No product has this id, or its store URL is not https. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutNotFound"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
                 };
             };
         };

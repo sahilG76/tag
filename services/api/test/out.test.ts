@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { mockProviders, type ProviderMock, testApp } from "./auth.js";
 import { testDb } from "./db.js";
 
@@ -117,6 +117,29 @@ describe("GET /v1/out/{productId}", () => {
 
     expect(res.status).toBe(302);
     expect(await clicksFor(productId)).toEqual([{ user_id: null, surface: "feed" }]);
+  });
+
+  it("still redirects when logging the click fails", async () => {
+    await db.deleteFrom("clicks").where("product_id", "=", productId).execute();
+    const failure = Object.assign(new Error("connection lost"), { code: "57P01" });
+    const insertInto = vi.spyOn(db, "insertInto").mockImplementationOnce(() => {
+      throw failure;
+    });
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await app.request(`/v1/out/${productId}?s=search`);
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("https://out.example/products/tote?variant=1");
+    expect(consoleError).toHaveBeenCalledWith("out click not logged", {
+      productId,
+      surface: "search",
+      name: "Error",
+      code: "57P01",
+    });
+    insertInto.mockRestore();
+    consoleError.mockRestore();
+    expect(await clicksFor(productId)).toEqual([]);
   });
 
   it.each([

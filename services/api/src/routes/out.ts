@@ -57,6 +57,11 @@ function toSurface(value: string | undefined): Surface {
   return surfaces.find((surface) => surface === value) ?? "unknown";
 }
 
+function errorSummary(error: unknown) {
+  if (!(error instanceof Error)) return { name: typeof error };
+  return { name: error.name, code: "code" in error ? error.code : undefined };
+}
+
 function httpsUrl(value: string): string | null {
   if (!URL.canParse(value)) return null;
   const url = new URL(value);
@@ -81,11 +86,15 @@ export function outRoutes({ db, auth }: { db: Db; auth: Auth }) {
     const location = product ? httpsUrl(product.url) : null;
     if (!location) return c.json({ error: "not_found" as const }, 404);
 
-    const session = await auth.api.getSession({ headers: c.req.raw.headers });
-    await db
-      .insertInto("clicks")
-      .values({ user_id: session?.user.id ?? null, product_id: productId, surface })
-      .execute();
+    try {
+      const session = await auth.api.getSession({ headers: c.req.raw.headers });
+      await db
+        .insertInto("clicks")
+        .values({ user_id: session?.user.id ?? null, product_id: productId, surface })
+        .execute();
+    } catch (error) {
+      console.error("out click not logged", { productId, surface, ...errorSummary(error) });
+    }
     return c.redirect(location, 302);
   });
 }

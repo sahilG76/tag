@@ -75,7 +75,7 @@ Both return the `ProductCard` shape (`src/routes/product-card.ts`): `id`, `title
 
 ### Out route
 
-`GET /v1/out/{productId}?s=<surface>` is public and always mounted. It logs a row in `clicks` (the user when a bearer token or session cookie is valid, otherwise null; the product; the surface, `unknown` when `s` is missing or not one of `detail`, `explore`, `search`, `feed`, `friend_board`) and answers `302` to the product's stored store URL. Only an `https` URL is followed: an unknown product or a stored URL that is not `https` answers `404` and logs nothing. Unlisted products still redirect, so existing Tags keep working.
+`GET /v1/out/{productId}?s=<surface>` is public and always mounted. It logs a row in `clicks` (the user when a bearer token or session cookie is valid, otherwise null; the product; the surface, `unknown` when `s` is missing or not one of `detail`, `explore`, `search`, `feed`, `friend_board`) and answers `302` to the product's stored store URL. Only an `https` URL is followed: an unknown product or a stored URL that is not `https` answers `404` and logs nothing. Unlisted products still redirect, so existing Tags keep working. If the session lookup or the click insert fails, the error is logged (name and code only) and the redirect still happens.
 
 ### Developer-only routes
 

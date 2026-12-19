@@ -1,6 +1,7 @@
 """The Spot-check page: random listed, labeled products with their photos and labels, read only."""
 
 import secrets
+import string
 from uuid import UUID
 
 import psycopg
@@ -13,6 +14,20 @@ from tag_pipeline.spot_check import SampledProduct
 SAMPLE_SIZE = 30
 COLUMNS = 3
 ALL_BRANDS = None
+_MARKDOWN_ESCAPES = str.maketrans({char: f"\\{char}" for char in string.punctuation})
+
+
+def plain(text: str) -> str:
+    """Escape store-feed text so Streamlit's Markdown shows it as written.
+
+    Args:
+        text: Text from a store's feed or the labeling model, such as a title.
+
+    Returns:
+        The text with every ASCII punctuation character backslash-escaped, so `$`, `**`, links and
+        `:color[...]` directives stay literal.
+    """
+    return text.translate(_MARKDOWN_ESCAPES)
 
 
 def _new_sample() -> None:
@@ -30,14 +45,14 @@ def _photo(product: SampledProduct) -> None:
 def _card(product: SampledProduct) -> None:
     with st.container(border=True):
         _photo(product)
-        st.markdown(f"**{product.title}**")
-        st.caption(product.brand)
+        st.markdown(f"**{plain(product.title)}**")
+        st.caption(plain(product.brand))
         styles = " ".join(f":blue-badge[{style.name} {style.weight:.2f}]" for style in product.styles)
         st.markdown(styles or ":gray-badge[No styles]")
         category = product.category or "none"
         department = ", ".join(product.department) or "none"
         st.markdown(f"Category: **{category}** · Department: **{department}**")
-        st.caption(f"Fit note: {product.fit_note}" if product.fit_note else "No fit note")
+        st.caption(f"Fit note: {plain(product.fit_note)}" if product.fit_note else "No fit note")
         st.link_button("Product page", product.url, icon=":material/open_in_new:")
 
 

@@ -7,6 +7,7 @@ from psycopg import Connection
 from streamlit.testing.v1 import AppTest
 
 from tag_pipeline import labels, spot_check
+from tag_pipeline.admin.spot_check_page import plain
 from tag_pipeline.spot_check import StyleWeight
 
 
@@ -143,7 +144,7 @@ def test_page_shows_a_card_per_product_and_draws_a_new_sample(db: Connection) ->
 
     assert not app.exception
     assert app.title[0].value == "Spot-check"
-    shown = [m.value for m in app.markdown if str(m.value).startswith("**Item-")]
+    shown = [m.value for m in app.markdown if str(m.value).startswith("**Item")]
     assert len(shown) == 30
     assert ":blue-badge[Vintage 0.75]" in [m.value for m in app.markdown]
     assert "Category: **Tops** · Department: **none**" in [m.value for m in app.markdown]
@@ -151,7 +152,7 @@ def test_page_shows_a_card_per_product_and_draws_a_new_sample(db: Connection) ->
     app.button[0].click().run()
 
     assert not app.exception
-    assert [m.value for m in app.markdown if str(m.value).startswith("**Item-")] != shown
+    assert [m.value for m in app.markdown if str(m.value).startswith("**Item")] != shown
 
 
 def test_page_filters_by_brand(db: Connection) -> None:
@@ -170,3 +171,27 @@ def test_page_without_labeled_products_says_so(db: Connection) -> None:
 
     assert not app.exception
     assert app.info[0].value == "No labeled products yet."
+
+
+def test_plain_escapes_markdown_in_feed_text() -> None:
+    assert plain("$5 **Bold** [x](y) :red[z]") == r"\$5 \*\*Bold\*\* \[x\]\(y\) \:red\[z\]"
+    assert plain("Plain Tee") == "Plain Tee"
+
+
+def test_page_shows_feed_text_escaped(db: Connection) -> None:
+    _product(
+        db,
+        _source(db, "Example Goods"),
+        "tricky",
+        title="$5 **Tee** :red[sale]",
+        brand="[Maker](https://evil.example)",
+        fit_note="Runs *small*",
+    )
+
+    app = AppTest.from_function(_render_spot_check, default_timeout=10).run()
+
+    assert not app.exception
+    assert r"**\$5 \*\*Tee\*\* \:red\[sale\]**" in [m.value for m in app.markdown]
+    captions = [c.value for c in app.caption]
+    assert r"\[Maker\]\(https\:\/\/evil\.example\)" in captions
+    assert r"Fit note: Runs \*small\*" in captions

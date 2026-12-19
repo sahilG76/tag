@@ -49,6 +49,11 @@ STORES: dict[str, Handler] = {
     "html.example.com": _store(httpx.Response(200, text="<html>not a feed</html>")),
     "missing.example.com": _store(httpx.Response(404)),
     "auth.example.com": _store(httpx.Response(401)),
+    "prelaunch.example.com": _store(
+        httpx.Response(200, json=PRODUCTS),
+        httpx.Response(200, json={"name": "Prelaunch"}),
+        httpx.Response(302, headers={"Location": "https://prelaunch.example.com/password"}),
+    ),
     "password.example.com": _store(httpx.Response(302, headers={"Location": "https://password.example.com/password"})),
 }
 
@@ -107,6 +112,7 @@ def test_parse_refuses_more_than_the_limit() -> None:
         ("down.example.com", Outcome.NO_FEED, None),
         ("auth.example.com", Outcome.LOCKED, None),
         ("password.example.com", Outcome.LOCKED, None),
+        ("prelaunch.example.com", Outcome.LOCKED, None),
     ],
 )
 def test_checks_a_feed(http: httpx.Client, domain: str, outcome: Outcome, name: str | None) -> None:

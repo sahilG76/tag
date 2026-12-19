@@ -116,6 +116,9 @@ class FeedCheck:
 def check_feed(http: httpx.Client, domain: str, throttle: Throttle) -> FeedCheck:
     """Check whether a domain serves a public Shopify `products.json` with products, and find the store's name.
 
+    A store whose feed is public but whose homepage redirects to its password page isn't launched yet, so it
+    counts as locked.
+
     Args:
         http: Client from `shopify.client`.
         domain: The bare domain.
@@ -129,7 +132,7 @@ def check_feed(http: httpx.Client, domain: str, throttle: Throttle) -> FeedCheck
         response = http.get(f"https://{domain}/products.json", params={"limit": 1}, timeout=CHECK_TIMEOUT)
     except httpx.HTTPError:
         return FeedCheck(Outcome.NO_FEED)
-    if response.status_code == 401 or response.url.path.rstrip("/").endswith("/password"):
+    if _is_password_page(response):
         return FeedCheck(Outcome.LOCKED)
     if not response.is_success:
         return FeedCheck(Outcome.NO_FEED)
@@ -140,10 +143,23 @@ def check_feed(http: httpx.Client, domain: str, throttle: Throttle) -> FeedCheck
     products = body.get("products") if isinstance(body, dict) else None
     if not isinstance(products, list) or not products:
         return FeedCheck(Outcome.NO_FEED)
-    return FeedCheck(Outcome.ADDED, _store_name(http, domain, throttle))
+    throttle.wait()
+    try:
+        home: httpx.Response | None = http.get(
+            f"https://{domain}/", headers={"Accept": "text/html"}, timeout=CHECK_TIMEOUT
+        )
+    except httpx.HTTPError:
+        home = None
+    if home is not None and _is_password_page(home):
+        return FeedCheck(Outcome.LOCKED)
+    return FeedCheck(Outcome.ADDED, _meta_name(http, domain, throttle) or _title(home))
 
 
-def _store_name(http: httpx.Client, domain: str, throttle: Throttle) -> str | None:
+def _is_password_page(response: httpx.Response) -> bool:
+    return response.status_code == 401 or response.url.path.rstrip("/").endswith("/password")
+
+
+def _meta_name(http: httpx.Client, domain: str, throttle: Throttle) -> str | None:
     throttle.wait()
     try:
         meta = http.get(f"https://{domain}/meta.json", timeout=CHECK_TIMEOUT)
@@ -151,14 +167,11 @@ def _store_name(http: httpx.Client, domain: str, throttle: Throttle) -> str | No
     except httpx.HTTPError, ValueError:
         body = None
     name = body.get("name") if isinstance(body, dict) else None
-    if isinstance(name, str) and name.strip():
-        return name.strip()
-    throttle.wait()
-    try:
-        home = http.get(f"https://{domain}/", headers={"Accept": "text/html"}, timeout=CHECK_TIMEOUT)
-    except httpx.HTTPError:
-        return None
-    match = _TITLE.search(home.text) if home.is_success else None
+    return name.strip() if isinstance(name, str) and name.strip() else None
+
+
+def _title(home: httpx.Response | None) -> str | None:
+    match = _TITLE.search(home.text) if home is not None and home.is_success else None
     title = " ".join(html.unescape(match[1]).split()) if match else ""
     return title or None
 

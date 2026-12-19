@@ -522,8 +522,9 @@ paths:
         - me
   /v1/me/taste:
     put:
-      description: Saves Pick your taste. Each newly picked label is seeded at 1 in
-        the taste vector; labels already in it keep their score.
+      description: Saves Pick your taste. Each newly picked label adds 1 to its score
+        in the taste vector, and each label no longer picked loses 1; labels
+        picked both times keep their score.
       operationId: putTaste
       requestBody:
         content:

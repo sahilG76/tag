@@ -1,5 +1,6 @@
+import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { SEED_SCORE } from "../src/routes/taste.js";
+import { SEED_SCORE, tasteRoutes } from "../src/routes/taste.js";
 import { mockProviders, type ProviderMock, testApp } from "./auth.js";
 import { testDb } from "./db.js";
 
@@ -23,6 +24,7 @@ describe("taste routes", () => {
   const db = testDb();
   let mock: ProviderMock;
   let app: ReturnType<typeof testApp>["app"];
+  let auth: ReturnType<typeof testApp>["auth"];
   const emails: string[] = [];
   let bearer: string;
   let userId: string;
@@ -82,7 +84,7 @@ describe("taste routes", () => {
 
   beforeAll(async () => {
     mock = await mockProviders();
-    app = testApp(db, mock).app;
+    ({ app, auth } = testApp(db, mock));
     const label = (id: string, kind: "style" | "category", status: "visible" | "hidden") => ({
       id,
       slug: `taste-test-${id.slice(-4)}`,
@@ -216,6 +218,33 @@ describe("taste routes", () => {
       expect(scores[c2]).toBe(SEED_SCORE);
     });
 
+    it("takes the seed off dropped picks, keeping their rows, and puts it back when re-picked", async () => {
+      await putTaste({ labelIds: fivePicks });
+      await db
+        .updateTable("user_taste")
+        .set({ score: 2.5 })
+        .where("user_id", "=", userId)
+        .where("dim_id", "=", s2)
+        .execute();
+
+      await putTaste({ labelIds: [s1, s4, s5, s6, c1] });
+      const afterDrop = Object.fromEntries(
+        (await tasteFor(userId)).map((row) => [row.dim_id, row.score]),
+      );
+      expect(afterDrop[s2]).toBe(2.5 - SEED_SCORE);
+      expect(afterDrop[s3]).toBe(0);
+      expect(afterDrop[s1]).toBe(SEED_SCORE);
+      expect(afterDrop[s5]).toBe(SEED_SCORE);
+
+      await putTaste({ labelIds: fivePicks });
+      const afterRepick = Object.fromEntries(
+        (await tasteFor(userId)).map((row) => [row.dim_id, row.score]),
+      );
+      expect(afterRepick[s2]).toBe(2.5);
+      expect(afterRepick[s3]).toBe(SEED_SCORE);
+      expect(afterRepick[s5]).toBe(0);
+    });
+
     it.each([
       ["fewer than the minimum picks", fivePicks.slice(1), "too_few_picks"],
       ["the minimum only by repeating a pick", [...fivePicks.slice(1), s2], "too_few_picks"],
@@ -279,6 +308,19 @@ describe("taste routes", () => {
       expect(await res.json()).toEqual({ error: "profile_required" });
       expect(await picksFor(other.id)).toEqual([]);
       expect(await tasteFor(other.id)).toEqual([]);
+    });
+
+    it("needs a session even when mounted without the other /me routes", async () => {
+      const alone = new Hono().route("/v1", tasteRoutes({ db, auth }));
+
+      const res = await alone.request("/v1/me/taste", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ labelIds: fivePicks }),
+      });
+
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ error: "unauthorized" });
     });
 
     it("needs a session", async () => {

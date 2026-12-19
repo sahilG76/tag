@@ -78,7 +78,7 @@ const putTasteRoute = defineRoute({
   operationId: "putTaste",
   tags: ["onboarding"],
   summary: "Save taste picks and the browse lean",
-  description: `Saves Pick your taste. Each newly picked label is seeded at ${SEED_SCORE} in the taste vector; labels already in it keep their score.`,
+  description: `Saves Pick your taste. Each newly picked label adds ${SEED_SCORE} to its score in the taste vector, and each label no longer picked loses ${SEED_SCORE}; labels picked both times keep their score.`,
   security: sessionSecurity,
   request: {
     body: { required: true, content: { "application/json": { schema: TasteSchema } } },
@@ -134,6 +134,7 @@ export interface TasteRoutesDeps {
 export function tasteRoutes({ db, auth }: TasteRoutesDeps) {
   const router = createRouter<SessionEnv>();
   router.use("/onboarding/*", requireSession(auth));
+  router.use("/me/taste", requireSession(auth));
 
   return router
     .openapi(getOnboardingLabelsRoute, async (c) => {
@@ -168,28 +169,49 @@ export function tasteRoutes({ db, auth }: TasteRoutesDeps) {
           .executeTakeFirst();
         if (!profile) return false;
 
-        await trx
+        const dropped = await trx
           .deleteFrom("taste_picks")
           .where("user_id", "=", userId)
           .where("label_id", "not in", labelIds)
+          .returning("label_id")
           .execute();
-        await trx
+        const added = await trx
           .insertInto("taste_picks")
           .values(labelIds.map((label_id) => ({ user_id: userId, label_id })))
           .onConflict((oc) => oc.columns(["user_id", "label_id"]).doNothing())
+          .returning("label_id")
           .execute();
-        await trx
-          .insertInto("user_taste")
-          .values(
-            labelIds.map((dim_id) => ({
-              user_id: userId,
-              dim: "label" as const,
-              dim_id,
-              score: SEED_SCORE,
-            })),
-          )
-          .onConflict((oc) => oc.columns(["user_id", "dim", "dim_id"]).doNothing())
-          .execute();
+        if (dropped.length > 0) {
+          await trx
+            .updateTable("user_taste")
+            .set((eb) => ({ score: eb("score", "-", SEED_SCORE) }))
+            .where("user_id", "=", userId)
+            .where("dim", "=", "label")
+            .where(
+              "dim_id",
+              "in",
+              dropped.map((pick) => pick.label_id),
+            )
+            .execute();
+        }
+        if (added.length > 0) {
+          await trx
+            .insertInto("user_taste")
+            .values(
+              added.map((pick) => ({
+                user_id: userId,
+                dim: "label" as const,
+                dim_id: pick.label_id,
+                score: SEED_SCORE,
+              })),
+            )
+            .onConflict((oc) =>
+              oc
+                .columns(["user_id", "dim", "dim_id"])
+                .doUpdateSet((eb) => ({ score: eb("user_taste.score", "+", SEED_SCORE) })),
+            )
+            .execute();
+        }
         return true;
       });
       if (!saved) return c.json({ error: "profile_required" as const }, 409);

@@ -28,7 +28,7 @@ const listDevProductsRoute = defineRoute({
 const limit = 100;
 
 /**
- * Routes for `GET /v1/dev/products`. Mount only outside production; see {@link devRoutesEnabled}.
+ * Routes for `GET /v1/dev/products`. Mount only outside production, or in production with `DEV_ROUTES_IN_PRODUCTION=1`; see {@link devRoutesEnabled}.
  *
  * @param db - The database to read products from.
  * @returns A router to mount under `/v1`.

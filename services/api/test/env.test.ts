@@ -33,7 +33,7 @@ describe("devRoutesEnabled", () => {
     ).toBe(true);
   });
 
-  it("never mounts dev routes in production", () => {
+  it("does not mount dev routes in production without DEV_ROUTES_IN_PRODUCTION", () => {
     expect(
       devRoutesEnabled({
         RAILWAY_ENVIRONMENT_ID: production,
@@ -41,6 +41,49 @@ describe("devRoutesEnabled", () => {
         DEV_ROUTES: "1",
       }),
     ).toBe(false);
+  });
+
+  it.each(["0", "", "true", "yes"])(
+    "does not mount dev routes in production when DEV_ROUTES_IN_PRODUCTION is %j",
+    (value) => {
+      expect(
+        devRoutesEnabled({
+          RAILWAY_ENVIRONMENT_ID: production,
+          PRODUCTION_ENVIRONMENT_ID: production,
+          DEV_ROUTES_IN_PRODUCTION: value,
+        }),
+      ).toBe(false);
+    },
+  );
+
+  it("mounts dev routes in production with DEV_ROUTES_IN_PRODUCTION=1", () => {
+    expect(
+      devRoutesEnabled({
+        RAILWAY_ENVIRONMENT_ID: production,
+        PRODUCTION_ENVIRONMENT_ID: production,
+        DEV_ROUTES_IN_PRODUCTION: "1",
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps PR environments mounted regardless of DEV_ROUTES_IN_PRODUCTION", () => {
+    expect(
+      devRoutesEnabled({
+        RAILWAY_ENVIRONMENT_ID: "pr-env-id",
+        PRODUCTION_ENVIRONMENT_ID: production,
+        DEV_ROUTES_IN_PRODUCTION: "0",
+      }),
+    ).toBe(true);
+  });
+
+  it("fails closed when DEV_ROUTES_IN_PRODUCTION is set but PRODUCTION_ENVIRONMENT_ID is missing", () => {
+    expect(
+      devRoutesEnabled({ RAILWAY_ENVIRONMENT_ID: production, DEV_ROUTES_IN_PRODUCTION: "1" }),
+    ).toBe(false);
+  });
+
+  it("ignores DEV_ROUTES_IN_PRODUCTION locally", () => {
+    expect(devRoutesEnabled({ DEV_ROUTES_IN_PRODUCTION: "1" })).toBe(false);
   });
 
   it("fails closed on Railway when PRODUCTION_ENVIRONMENT_ID is missing", () => {

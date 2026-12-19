@@ -112,6 +112,15 @@ components:
       required:
         - error
       type: object
+    OutNotFound:
+      properties:
+        error:
+          enum:
+            - not_found
+          type: string
+      required:
+        - error
+      type: object
     ProductCard:
       properties:
         available:
@@ -179,7 +188,7 @@ components:
                 - "null"
             outPath:
               description: Path of the View at [store] link, relative to the API origin.
-              example: /v1/out/01900000-0000-7000-8000-00000000e001
+              example: /v1/out/01900000-0000-7000-8000-00000000e001?s=detail
               type: string
             styleLabel:
               $ref: "#/components/schemas/StyleLabel"
@@ -439,6 +448,61 @@ paths:
       summary: Store Apple's refresh token after Sign in with Apple
       tags:
         - me
+  /v1/out/{productId}:
+    get:
+      description: The View at [store] link. Logs a click, with the user when a
+        session is present, then redirects to the product's store page. Public.
+      operationId: getOut
+      parameters:
+        - in: path
+          name: productId
+          required: true
+          schema:
+            format: uuid
+            type: string
+        - description: "Where the link was tapped: detail, explore, search, feed,
+            friend_board, unknown. Missing or other values log `unknown`."
+          in: query
+          name: s
+          required: false
+          schema:
+            description: "Where the link was tapped: detail, explore, search, feed,
+              friend_board, unknown. Missing or other values log `unknown`."
+            example: detail
+            type: string
+      responses:
+        "302":
+          description: Redirect to the product's store page.
+          headers:
+            Location:
+              description: The product's https store URL.
+              required: true
+              schema:
+                description: The product's https store URL.
+                format: uri
+                type: string
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OutNotFound"
+          description: No product has this id, or its store URL is not https.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      summary: Open a product's store page
+      tags:
+        - signals
   /v1/products/{id}:
     get:
       description: Unlisted products stay readable, so existing Tags keep working.

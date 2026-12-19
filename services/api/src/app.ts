@@ -7,6 +7,7 @@ import { BEARER_AUTH } from "./routes/define-route.js";
 import { devProductRoutes } from "./routes/dev-products.js";
 import { healthRoutes } from "./routes/health.js";
 import { meRoutes } from "./routes/me.js";
+import { outRoutes } from "./routes/out.js";
 import { productRoutes } from "./routes/products.js";
 
 /** Dependencies the API is built from. */
@@ -39,6 +40,7 @@ export function createApp({ db, auth, apple, webOrigins, minAppVersion, devRoute
   v1.use("*", appVersion(minAppVersion));
   v1.route("/", healthRoutes(db));
   v1.route("/", meRoutes({ db, auth, apple }));
+  v1.route("/", outRoutes({ db, auth }));
   if (devRoutes) {
     v1.route("/", devProductRoutes(db));
     v1.route("/", productRoutes(db));

@@ -141,7 +141,7 @@ describe("GET /v1/products/{id}", () => {
       ],
       department: ["men", "women"],
       fitNote: "Runs large; size down",
-      outPath: `/v1/out/${productId}`,
+      outPath: `/v1/out/${productId}?s=detail`,
       styleLabel: null,
     });
   });

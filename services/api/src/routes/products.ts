@@ -31,7 +31,7 @@ const ProductDetailSchema = ProductCardSchema.extend({
     .openapi({ description: "A short note on fit, at most 60 characters." }),
   outPath: z.string().openapi({
     description: "Path of the View at [store] link, relative to the API origin.",
-    example: "/v1/out/01900000-0000-7000-8000-00000000e001",
+    example: "/v1/out/01900000-0000-7000-8000-00000000e001?s=detail",
   }),
   styleLabel: StyleLabelSchema.nullable().openapi({
     description:
@@ -122,7 +122,7 @@ export function productRoutes(db: Db) {
         })),
         department: row.department,
         fitNote: row.fit_note,
-        outPath: `/v1/out/${row.id}`,
+        outPath: `/v1/out/${row.id}?s=detail`,
         styleLabel: card.tagged ? await topVisibleStyleLabel(db, row.id) : null,
       },
       200,

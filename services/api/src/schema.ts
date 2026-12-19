@@ -42,9 +42,9 @@ export interface Boards {
 }
 
 export interface Clicks {
-  user_id: string;
+  user_id: string | null;
   product_id: string;
-  surface: string;
+  surface: "detail" | "explore" | "search" | "feed" | "friend_board" | "unknown";
   at: Generated<Timestamp>;
 }
 

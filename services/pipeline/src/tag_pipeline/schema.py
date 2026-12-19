@@ -269,7 +269,7 @@ class Profiles(BaseModel):
     browse_lean: list[str] | None
     username_changed_at: datetime | None
     feed_seen_at: datetime | None
-    onboarding_step: str | None
+    onboarding_step: Literal["profile", "phone", "taste", "friends", "done"] | None
 
 
 class PushTokens(BaseModel):

@@ -4,10 +4,12 @@ import { createAuth, loadAuthConfig } from "./auth/auth.js";
 import { loadAuthEnv } from "./auth/env.js";
 import { createDb } from "./db.js";
 import { devRoutesEnabled, loadEnv } from "./env.js";
+import { loadBucketConfig, S3PhotoStore } from "./photos.js";
 
 const env = loadEnv(process.env);
 const authConfig = loadAuthConfig(loadAuthEnv(process.env));
 const db = createDb(env.DATABASE_URL);
+const bucket = loadBucketConfig(process.env);
 const app = createApp({
   db,
   auth: createAuth(db, authConfig),
@@ -15,6 +17,7 @@ const app = createApp({
   webOrigins: authConfig.trustedOrigins,
   minAppVersion: env.MIN_APP_VERSION,
   devRoutes: devRoutesEnabled(env),
+  photos: bucket ? new S3PhotoStore(bucket) : null,
 });
 
 serve({ fetch: app.fetch, port: env.PORT }, (info) => {

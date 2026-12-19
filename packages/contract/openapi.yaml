@@ -100,8 +100,39 @@ components:
           description: The signed-in user's id.
           format: uuid
           type: string
+        name:
+          description: The display name. Before the profile is made, the name from Apple
+            or Google (possibly empty), to prefill Make your profile.
+          example: Alex Kim
+          type: string
+        onboardingStep:
+          $ref: "#/components/schemas/OnboardingStep"
+        photoKey:
+          description: The profile photo's key in the images bucket, or null.
+          example: u/0193b0a0-0000-7000-8000-000000000000/3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b.jpg
+          type:
+            - string
+            - "null"
+        pronouns:
+          description: Display only.
+          example: she/her
+          type:
+            - string
+            - "null"
+        username:
+          description: The username, or null until the profile is made with `PUT
+            /v1/me/username`.
+          example: alex
+          type:
+            - string
+            - "null"
       required:
         - id
+        - username
+        - name
+        - pronouns
+        - photoKey
+        - onboardingStep
       type: object
     NotFound:
       properties:
@@ -112,6 +143,16 @@ components:
       required:
         - error
       type: object
+    OnboardingStep:
+      description: "Where onboarding resumes: `profile` (Make your profile), `phone`,
+        `taste` (Pick your taste), `friends` (Add friends), or `done`."
+      enum:
+        - profile
+        - phone
+        - taste
+        - friends
+        - done
+      type: string
     OutNotFound:
       properties:
         error:
@@ -120,6 +161,85 @@ components:
           type: string
       required:
         - error
+      type: object
+    PatchMe:
+      properties:
+        name:
+          description: 1–50 characters after trimming.
+          maxLength: 50
+          minLength: 1
+          type: string
+        onboardingStep:
+          $ref: "#/components/schemas/OnboardingStep"
+        photoKey:
+          description: The `key` from `POST /v1/me/photo`, once the upload has finished,
+            or null to remove the photo.
+          maxLength: 200
+          type:
+            - string
+            - "null"
+        pronouns:
+          description: 1–30 characters after trimming, or null to clear.
+          maxLength: 30
+          minLength: 1
+          type:
+            - string
+            - "null"
+      type: object
+    PhotoUnavailable:
+      properties:
+        error:
+          enum:
+            - photo_unavailable
+          type: string
+      required:
+        - error
+      type: object
+    PhotoUpload:
+      properties:
+        expiresAt:
+          description: When `uploadUrl` stops working.
+          format: date-time
+          type: string
+        headers:
+          additionalProperties:
+            type: string
+          description: Headers to send with the upload exactly as given; they are signed.
+          type: object
+        key:
+          description: Send this to `PATCH /v1/me` as `photoKey` after uploading.
+          type: string
+        method:
+          enum:
+            - PUT
+          type: string
+        uploadUrl:
+          description: Upload the file here.
+          format: uri
+          type: string
+      required:
+        - key
+        - uploadUrl
+        - method
+        - headers
+        - expiresAt
+      type: object
+    PostPhoto:
+      properties:
+        contentLength:
+          description: The file's exact size in bytes, at most 5242880.
+          maximum: 5242880
+          minimum: 1
+          type: integer
+        contentType:
+          enum:
+            - image/jpeg
+            - image/png
+            - image/heic
+          type: string
+      required:
+        - contentType
+        - contentLength
       type: object
     ProductCard:
       properties:
@@ -244,6 +364,40 @@ components:
       type:
         - object
         - "null"
+    ProfileError:
+      properties:
+        error:
+          enum:
+            - profile_required
+            - photo_not_found
+          type: string
+      required:
+        - error
+      type: object
+    PutUsername:
+      properties:
+        username:
+          description: 3–20 characters from `a–z 0–9 . _`. Trimmed, a leading `@` dropped
+            and lowercased before checking.
+          example: alex
+          maxLength: 64
+          type: string
+      required:
+        - username
+      type: object
+    RateLimited:
+      properties:
+        error:
+          enum:
+            - rate_limited
+          type: string
+        retryAfter:
+          description: Seconds until checks work again.
+          type: integer
+      required:
+        - error
+        - retryAfter
+      type: object
     StyleLabel:
       description: The product's highest-weight visible style label. Null unless the
         viewer has tagged it.
@@ -282,6 +436,51 @@ components:
       required:
         - error
         - minVersion
+      type: object
+    UsernameAvailability:
+      properties:
+        available:
+          type: boolean
+        reason:
+          description: "Why it isn't available: `invalid` breaks the 3–20 `a–z 0–9 . _`
+            rule, `taken` belongs to someone else. Null when available."
+          enum:
+            - invalid
+            - taken
+            - null
+          type:
+            - string
+            - "null"
+        suggestions:
+          description: Up to 3 free usernames when this one isn't available; empty
+            otherwise.
+          items:
+            type: string
+          type: array
+        username:
+          description: "The username as checked: trimmed and lowercased."
+          type: string
+      required:
+        - username
+        - available
+        - reason
+        - suggestions
+      type: object
+    UsernameError:
+      properties:
+        error:
+          enum:
+            - username_invalid
+            - username_taken
+          type: string
+        suggestions:
+          description: Up to 3 free usernames.
+          items:
+            type: string
+          type: array
+      required:
+        - error
+        - suggestions
       type: object
   securitySchemes:
     bearerAuth:
@@ -388,6 +587,59 @@ paths:
       summary: Get the signed-in user
       tags:
         - me
+    patch:
+      description: Changes only the fields sent. Needs a profile, so call `PUT
+        /v1/me/username` first. Also records where onboarding resumes.
+      operationId: patchMe
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchMe"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+          description: The updated user.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileError"
+          description: "There is no profile yet: set a username first."
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileError"
+          description: "`photoKey` isn't one of this user's uploaded photos."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Edit the profile
+      tags:
+        - me
   /v1/me/apple-authorization:
     post:
       description: Call right after signing in with Apple on iOS. The API exchanges
@@ -446,6 +698,110 @@ paths:
       security:
         - bearerAuth: []
       summary: Store Apple's refresh token after Sign in with Apple
+      tags:
+        - me
+  /v1/me/photo:
+    post:
+      description: Returns a pre-signed URL that uploads one photo straight to the
+        images bucket, valid for 10 minutes. After the upload, set it with
+        `PATCH /v1/me` and `photoKey`.
+      operationId: postPhoto
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PostPhoto"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PhotoUpload"
+          description: Where and how to upload.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PhotoUnavailable"
+          description: Photo storage isn't configured.
+      security:
+        - bearerAuth: []
+      summary: Start a profile photo upload
+      tags:
+        - me
+  /v1/me/username:
+    put:
+      description: The first call makes the profile, with the name from Apple or
+        Google. A username can change any time (Q13); the old one is free for
+        others at once.
+      operationId: putUsername
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutUsername"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+          description: The user with the new username.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsernameError"
+          description: Someone else has the username.
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsernameError"
+          description: The username breaks the rules.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Set or change the username
       tags:
         - me
   /v1/out/{productId}:
@@ -544,4 +900,54 @@ paths:
       summary: Get a product for Tag detail
       tags:
         - products
+  /v1/usernames/{username}/available:
+    get:
+      description: The live check on Make your profile. Your own username counts as
+        available. Rate-limited per user.
+      operationId: getUsernameAvailability
+      parameters:
+        - in: path
+          name: username
+          required: true
+          schema:
+            example: alex
+            maxLength: 64
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsernameAvailability"
+          description: Whether the username is free, with suggestions when it isn't.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimited"
+          description: "Too many checks: wait `retryAfter` seconds."
+      security:
+        - bearerAuth: []
+      summary: Check whether a username is free
+      tags:
+        - me
 webhooks: {}

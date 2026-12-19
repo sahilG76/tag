@@ -1,5 +1,7 @@
+import { randomBytes } from "node:crypto";
 import { z } from "@hono/zod-openapi";
 import { symmetricEncrypt } from "better-auth/crypto";
+import { sql } from "kysely";
 import {
   AppleTokenError,
   type AppleTokens,
@@ -7,14 +9,129 @@ import {
 } from "../auth/apple.js";
 import type { AppleConfig, Auth } from "../auth/auth.js";
 import type { Db } from "../db.js";
-import { requireSession, type SessionEnv } from "../middleware/session.js";
+import { requireSession, type SessionEnv, type SessionUser } from "../middleware/session.js";
+import type { PhotoStore } from "../photos.js";
+import type { Profiles } from "../schema.js";
+import { isValidUsername, normalizeUsername, suggestUsernames } from "../usernames.js";
 import { createRouter, defineRoute, sessionResponses, sessionSecurity } from "./define-route.js";
+
+const NAME_MAX = 50;
+const PRONOUNS_MAX = 30;
+const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+const PHOTO_UPLOAD_TTL_SECONDS = 600;
+
+const onboardingSteps = [
+  "profile",
+  "phone",
+  "taste",
+  "friends",
+  "done",
+] as const satisfies readonly NonNullable<Profiles["onboarding_step"]>[];
+
+const OnboardingStepSchema = z.enum(onboardingSteps).openapi("OnboardingStep", {
+  description:
+    "Where onboarding resumes: `profile` (Make your profile), `phone`, `taste` (Pick your taste), `friends` (Add friends), or `done`.",
+});
 
 const MeSchema = z
   .object({
     id: z.uuid().openapi({ description: "The signed-in user's id." }),
+    username: z.string().nullable().openapi({
+      description: "The username, or null until the profile is made with `PUT /v1/me/username`.",
+      example: "alex",
+    }),
+    name: z.string().openapi({
+      description:
+        "The display name. Before the profile is made, the name from Apple or Google (possibly empty), to prefill Make your profile.",
+      example: "Alex Kim",
+    }),
+    pronouns: z.string().nullable().openapi({ description: "Display only.", example: "she/her" }),
+    photoKey: z.string().nullable().openapi({
+      description: "The profile photo's key in the images bucket, or null.",
+      example: "u/0193b0a0-0000-7000-8000-000000000000/3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b.jpg",
+    }),
+    onboardingStep: OnboardingStepSchema,
   })
   .openapi("Me");
+
+const NameSchema = z.string().trim().min(1).max(NAME_MAX);
+const PronounsSchema = z.string().trim().min(1).max(PRONOUNS_MAX);
+
+const PatchMeSchema = z
+  .object({
+    name: NameSchema.optional().openapi({
+      description: `1–${NAME_MAX} characters after trimming.`,
+    }),
+    pronouns: PronounsSchema.nullable()
+      .optional()
+      .openapi({
+        description: `1–${PRONOUNS_MAX} characters after trimming, or null to clear.`,
+      }),
+    photoKey: z.string().max(200).nullable().optional().openapi({
+      description:
+        "The `key` from `POST /v1/me/photo`, once the upload has finished, or null to remove the photo.",
+    }),
+    onboardingStep: OnboardingStepSchema.optional(),
+  })
+  .openapi("PatchMe");
+
+const ProfileErrorSchema = z
+  .object({ error: z.enum(["profile_required", "photo_not_found"]) })
+  .openapi("ProfileError");
+
+const PutUsernameSchema = z
+  .object({
+    username: z.string().max(64).openapi({
+      description:
+        "3–20 characters from `a–z 0–9 . _`. Trimmed, a leading `@` dropped and lowercased before checking.",
+      example: "alex",
+    }),
+  })
+  .openapi("PutUsername");
+
+const UsernameErrorSchema = z
+  .object({
+    error: z.enum(["username_invalid", "username_taken"]),
+    suggestions: z.array(z.string()).openapi({ description: "Up to 3 free usernames." }),
+  })
+  .openapi("UsernameError");
+
+const photoContentTypes = ["image/jpeg", "image/png", "image/heic"] as const;
+const photoExtensions: Record<(typeof photoContentTypes)[number], string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/heic": "heic",
+};
+
+const PostPhotoSchema = z
+  .object({
+    contentType: z.enum(photoContentTypes),
+    contentLength: z
+      .number()
+      .int()
+      .min(1)
+      .max(PHOTO_MAX_BYTES)
+      .openapi({ description: `The file's exact size in bytes, at most ${PHOTO_MAX_BYTES}.` }),
+  })
+  .openapi("PostPhoto");
+
+const PhotoUploadSchema = z
+  .object({
+    key: z
+      .string()
+      .openapi({ description: "Send this to `PATCH /v1/me` as `photoKey` after uploading." }),
+    uploadUrl: z.url().openapi({ description: "Upload the file here." }),
+    method: z.literal("PUT"),
+    headers: z.record(z.string(), z.string()).openapi({
+      description: "Headers to send with the upload exactly as given; they are signed.",
+    }),
+    expiresAt: z.iso.datetime().openapi({ description: "When `uploadUrl` stops working." }),
+  })
+  .openapi("PhotoUpload");
+
+const PhotoUnavailableSchema = z
+  .object({ error: z.literal("photo_unavailable") })
+  .openapi("PhotoUnavailable");
 
 const getMeRoute = defineRoute({
   method: "get",
@@ -29,6 +146,88 @@ const getMeRoute = defineRoute({
       content: { "application/json": { schema: MeSchema } },
     },
     ...sessionResponses,
+  },
+});
+
+const patchMeRoute = defineRoute({
+  method: "patch",
+  path: "/me",
+  operationId: "patchMe",
+  tags: ["me"],
+  summary: "Edit the profile",
+  description:
+    "Changes only the fields sent. Needs a profile, so call `PUT /v1/me/username` first. Also records where onboarding resumes.",
+  security: sessionSecurity,
+  request: {
+    body: { required: true, content: { "application/json": { schema: PatchMeSchema } } },
+  },
+  responses: {
+    200: {
+      description: "The updated user.",
+      content: { "application/json": { schema: MeSchema } },
+    },
+    ...sessionResponses,
+    409: {
+      description: "There is no profile yet: set a username first.",
+      content: { "application/json": { schema: ProfileErrorSchema } },
+    },
+    422: {
+      description: "`photoKey` isn't one of this user's uploaded photos.",
+      content: { "application/json": { schema: ProfileErrorSchema } },
+    },
+  },
+});
+
+const putUsernameRoute = defineRoute({
+  method: "put",
+  path: "/me/username",
+  operationId: "putUsername",
+  tags: ["me"],
+  summary: "Set or change the username",
+  description:
+    "The first call makes the profile, with the name from Apple or Google. A username can change any time (Q13); the old one is free for others at once.",
+  security: sessionSecurity,
+  request: {
+    body: { required: true, content: { "application/json": { schema: PutUsernameSchema } } },
+  },
+  responses: {
+    200: {
+      description: "The user with the new username.",
+      content: { "application/json": { schema: MeSchema } },
+    },
+    ...sessionResponses,
+    409: {
+      description: "Someone else has the username.",
+      content: { "application/json": { schema: UsernameErrorSchema } },
+    },
+    422: {
+      description: "The username breaks the rules.",
+      content: { "application/json": { schema: UsernameErrorSchema } },
+    },
+  },
+});
+
+const postPhotoRoute = defineRoute({
+  method: "post",
+  path: "/me/photo",
+  operationId: "postPhoto",
+  tags: ["me"],
+  summary: "Start a profile photo upload",
+  description: `Returns a pre-signed URL that uploads one photo straight to the images bucket, valid for ${PHOTO_UPLOAD_TTL_SECONDS / 60} minutes. After the upload, set it with \`PATCH /v1/me\` and \`photoKey\`.`,
+  security: sessionSecurity,
+  request: {
+    body: { required: true, content: { "application/json": { schema: PostPhotoSchema } } },
+  },
+  responses: {
+    201: {
+      description: "Where and how to upload.",
+      content: { "application/json": { schema: PhotoUploadSchema } },
+    },
+    ...sessionResponses,
+    503: {
+      description: "Photo storage isn't configured.",
+      content: { "application/json": { schema: PhotoUnavailableSchema } },
+    },
   },
 });
 
@@ -89,21 +288,132 @@ export interface MeRoutesDeps {
   db: Db;
   auth: Auth;
   apple: AppleConfig;
+  /** Where profile photos go, or null when the images bucket isn't configured. */
+  photos: PhotoStore | null;
+}
+
+type Me = z.infer<typeof MeSchema>;
+
+async function loadMe(db: Db, user: SessionUser): Promise<Me> {
+  const profile = await db
+    .selectFrom("profiles")
+    .select(["username", "name", "pronouns", "photo_key", "onboarding_step"])
+    .where("user_id", "=", user.id)
+    .executeTakeFirst();
+  return {
+    id: user.id,
+    username: profile?.username ?? null,
+    name: profile?.name ?? user.name,
+    pronouns: profile?.pronouns ?? null,
+    photoKey: profile?.photo_key ?? null,
+    onboardingStep: profile?.onboarding_step ?? "profile",
+  };
+}
+
+function photoKeyPrefix(userId: string): string {
+  return `u/${userId}/`;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "23505";
 }
 
 /**
- * Routes for `GET /v1/me` and `POST /v1/me/apple-authorization`. Both need a session.
+ * Routes for the signed-in user's account and profile: `GET` and `PATCH /v1/me`,
+ * `PUT /v1/me/username`, `POST /v1/me/photo` and `POST /v1/me/apple-authorization`. All need a session.
  *
- * @param deps - The database, the Better Auth instance and the Apple settings.
+ * @param deps - The database, the Better Auth instance, the Apple settings and the photo store.
  * @returns A router to mount under `/v1`.
  */
-export function meRoutes({ db, auth, apple }: MeRoutesDeps) {
+export function meRoutes({ db, auth, apple, photos }: MeRoutesDeps) {
   const router = createRouter<SessionEnv>();
   router.use("/me", requireSession(auth));
   router.use("/me/*", requireSession(auth));
 
   return router
-    .openapi(getMeRoute, (c) => c.json({ id: c.get("user").id }, 200))
+    .openapi(getMeRoute, async (c) => c.json(await loadMe(db, c.get("user")), 200))
+    .openapi(patchMeRoute, async (c) => {
+      const user = c.get("user");
+      const body = c.req.valid("json");
+      const profile = await db
+        .selectFrom("profiles")
+        .select("user_id")
+        .where("user_id", "=", user.id)
+        .executeTakeFirst();
+      if (!profile) return c.json({ error: "profile_required" as const }, 409);
+
+      if (typeof body.photoKey === "string") {
+        if (!body.photoKey.startsWith(photoKeyPrefix(user.id)) || !photos) {
+          return c.json({ error: "photo_not_found" as const }, 422);
+        }
+        if (!(await photos.exists(body.photoKey))) {
+          return c.json({ error: "photo_not_found" as const }, 422);
+        }
+      }
+
+      const changes = {
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.pronouns !== undefined ? { pronouns: body.pronouns } : {}),
+        ...(body.photoKey !== undefined ? { photo_key: body.photoKey } : {}),
+        ...(body.onboardingStep !== undefined ? { onboarding_step: body.onboardingStep } : {}),
+      };
+      if (Object.keys(changes).length > 0) {
+        await db.updateTable("profiles").set(changes).where("user_id", "=", user.id).execute();
+      }
+      return c.json(await loadMe(db, user), 200);
+    })
+    .openapi(putUsernameRoute, async (c) => {
+      const user = c.get("user");
+      const username = normalizeUsername(c.req.valid("json").username);
+      if (!isValidUsername(username)) {
+        const suggestions = await suggestUsernames(db, username, user.name);
+        return c.json({ error: "username_invalid" as const, suggestions }, 422);
+      }
+
+      try {
+        await db
+          .insertInto("profiles")
+          .values({
+            user_id: user.id,
+            username,
+            name: user.name.trim().slice(0, NAME_MAX),
+            username_changed_at: new Date(),
+          })
+          .onConflict((oc) =>
+            oc
+              .column("user_id")
+              .doUpdateSet({ username, username_changed_at: new Date() })
+              .where(sql<boolean>`profiles.username::text <> excluded.username::text`),
+          )
+          .execute();
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+        const suggestions = await suggestUsernames(db, username, user.name);
+        return c.json({ error: "username_taken" as const, suggestions }, 409);
+      }
+      return c.json(await loadMe(db, user), 200);
+    })
+    .openapi(postPhotoRoute, async (c) => {
+      if (!photos) return c.json({ error: "photo_unavailable" as const }, 503);
+      const { contentType, contentLength } = c.req.valid("json");
+      const key = `${photoKeyPrefix(c.get("user").id)}${randomBytes(16).toString("hex")}.${photoExtensions[contentType]}`;
+      const upload = await photos.presignUpload(
+        key,
+        contentType,
+        contentLength,
+        PHOTO_UPLOAD_TTL_SECONDS,
+      );
+      return c.json(
+        {
+          key,
+          uploadUrl: upload.url,
+          method: "PUT" as const,
+          headers: upload.headers,
+          expiresAt: new Date(Date.now() + PHOTO_UPLOAD_TTL_SECONDS * 1000).toISOString(),
+        },
+        201,
+      );
+    })
     .openapi(postAppleAuthorizationRoute, async (c) => {
       const userId = c.get("user").id;
       const account = await db

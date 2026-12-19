@@ -1,11 +1,12 @@
 from collections.abc import Iterator
 from typing import Any
 
+import httpx
 import pytest
 from psycopg import Connection
 from streamlit.testing.v1 import AppTest
 
-from tag_pipeline import jobs
+from tag_pipeline import jobs, shopify
 from tag_pipeline.admin import sources
 from tag_pipeline.admin.main import APP_SCRIPT
 from tag_pipeline.admin.sources import NewSource
@@ -203,3 +204,30 @@ def test_import_health_shows_each_sources_last_run_and_errors(db: Connection) ->
     assert "New Brand" in _texts(app)
     assert "no import run yet" in _texts(app)
     assert "PermanentJobError: 404" in _texts(app)
+
+
+def test_bulk_adds_brands_and_shows_each_result(db: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    def store(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "shop.example.com" and request.url.path == "/products.json":
+            return httpx.Response(200, json={"products": [{"id": 1}]})
+        if request.url.host == "shop.example.com" and request.url.path == "/meta.json":
+            return httpx.Response(200, json={"name": "Shop Co"})
+        return httpx.Response(404)
+
+    real_client = shopify.client
+    monkeypatch.setattr(shopify, "client", lambda: real_client(httpx.MockTransport(store)))
+    app = _run(ADMIN)
+
+    app.text_area(key="bulk_domains").input("https://www.shop.example.com/\nblog.example.com\nnope")
+    _button(app, "Check and add").click().run()
+
+    [added] = sources.list_sources(db)
+    assert (added.name, added.domain) == ("Shop Co", "shop.example.com")
+    assert db.execute("select kind, payload from jobs").fetchall() == [("import_source", {"source_id": str(added.id)})]
+    assert "1 of 3 added, each with an import queued" in _texts(app)
+    assert app.dataframe[0].value.to_dict("records") == [
+        {"Domain": "shop.example.com", "Result": "Added", "Name": "Shop Co"},
+        {"Domain": "blog.example.com", "Result": "Not Shopify / no feed", "Name": ""},
+        {"Domain": "nope", "Result": "Not a domain", "Name": ""},
+    ]
+    assert app.button(key=f"import-{added.id}").label == "Import queued"

@@ -23,6 +23,25 @@ class SourcePausedError(RuntimeError):
     """A paused source cannot be imported."""
 
 
+def bare_domain(value: str) -> str:
+    """Reduce a domain or URL to its bare host, without scheme, path, query string or `www.`.
+
+    Args:
+        value: A domain such as `brand.com`, or a URL such as `https://www.brand.com/shop?ref=x`.
+
+    Returns:
+        The host, lower case.
+
+    Raises:
+        ValueError: It doesn't look like a domain.
+    """
+    value = value.strip().lower()
+    host = urlsplit(value if "//" in value else f"//{value}").hostname or ""
+    if "." not in host:
+        raise ValueError("Domain must look like brand.com")
+    return host.removeprefix("www.")
+
+
 class NewSource(BaseModel):
     """A source to add.
 
@@ -51,11 +70,7 @@ class NewSource(BaseModel):
     @field_validator("domain")
     @classmethod
     def _bare_domain(cls, value: str) -> str:
-        value = value.strip().lower()
-        host = urlsplit(value if "//" in value else f"//{value}").hostname or ""
-        if "." not in host:
-            raise ValueError("Domain must look like brand.com")
-        return host.removeprefix("www.")
+        return bare_domain(value)
 
     @field_validator("feed_url", "permission_note")
     @classmethod

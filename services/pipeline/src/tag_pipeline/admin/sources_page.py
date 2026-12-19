@@ -1,4 +1,4 @@
-"""The Sources page: add a brand, pause it, keep its permission note, and queue an import."""
+"""The Sources page: add a brand or many at once, pause it, keep its permission note, and queue an import."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -10,7 +10,8 @@ import streamlit as st
 from psycopg import Connection
 from pydantic import ValidationError
 
-from tag_pipeline.admin import sources
+from tag_pipeline import shopify
+from tag_pipeline.admin import bulk_add, sources
 from tag_pipeline.admin.settings import AdminSettings
 from tag_pipeline.schema import Sources
 
@@ -93,6 +94,46 @@ def _add_form() -> None:
         st.form_submit_button("Add source", type="primary", on_click=_add)
 
 
+def _bulk_add() -> None:
+    try:
+        lines = bulk_add.parse(st.session_state["bulk_domains"])
+    except bulk_add.TooManyDomainsError as error:
+        st.error(str(error))
+        return
+    if not lines:
+        st.error("Paste at least one domain")
+        return
+    bar = st.progress(0.0)
+
+    def progress(done: int, line: bulk_add.Line) -> None:
+        bar.progress(done / len(lines), text=f"Checking {line.domain or line.text} ({done + 1} of {len(lines)})")
+
+    with _connect() as conn, shopify.client() as http:
+        results = bulk_add.bulk_add(conn, http, lines, progress)
+    bar.empty()
+    st.session_state["bulk_results"] = results
+
+
+def _bulk_add_form() -> None:
+    with st.expander("Bulk add Shopify brands", expanded="bulk_results" in st.session_state):
+        st.text_area(
+            "Domains",
+            key="bulk_domains",
+            placeholder="brand.com\nhttps://www.another-brand.com/collections/all",
+            help=f"One per line, up to {bulk_add.MAX_DOMAINS}. Each working store is added and its import queued.",
+        )
+        if st.button("Check and add", type="primary", key="bulk_add"):
+            _bulk_add()
+        if results := st.session_state.get("bulk_results"):
+            added = sum(r.outcome is bulk_add.Outcome.ADDED for r in results)
+            st.caption(f"{added} of {len(results)} added, each with an import queued")
+            st.dataframe(
+                [{"Domain": r.entry, "Result": r.outcome.value, "Name": r.name or ""} for r in results],
+                hide_index=True,
+                width="stretch",
+            )
+
+
 def _source_card(source: Sources, import_pending: bool) -> None:
     paused = source.status == "paused"
     with st.container(border=True):
@@ -130,6 +171,7 @@ def render() -> None:
     """Draw the Sources page."""
     st.title("Sources")
     _add_form()
+    _bulk_add_form()
     with _connect() as conn:
         rows = sources.list_sources(conn)
         pending = sources.pending_imports(conn)

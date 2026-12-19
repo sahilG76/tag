@@ -89,7 +89,7 @@ export async function topVisibleStyleLabel(db: Db, productId: string) {
 }
 
 /**
- * Routes for `GET /v1/products/{id}`. Mount only outside production until sessions exist; see {@link devRoutesEnabled}.
+ * Routes for `GET /v1/products/{id}`. Mount only outside production (or in production with `DEV_ROUTES_IN_PRODUCTION=1`) until sessions exist; see {@link devRoutesEnabled}.
  *
  * @param db - The database to read products from.
  * @returns A router to mount under `/v1`.

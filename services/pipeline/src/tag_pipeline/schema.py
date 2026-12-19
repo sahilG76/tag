@@ -55,9 +55,9 @@ class Boards(BaseModel):
 class Clicks(BaseModel):
     """A row of `clicks`."""
 
-    user_id: UUID
+    user_id: UUID | None
     product_id: UUID
-    surface: str
+    surface: Literal["detail", "explore", "search", "feed", "friend_board", "unknown"]
     at: datetime
 
 

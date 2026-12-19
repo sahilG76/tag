@@ -71,7 +71,11 @@ Every route is defined with `defineRoute` and registered on a `createRouter()` r
 Both return the `ProductCard` shape (`src/routes/product-card.ts`): `id`, `title`, `brand`, `store`, `priceCents`, `currency`, `image` (key, size, blurhash), `tagged` and `available`.
 
 - `GET /v1/dev/products` lists up to 100 listed seed products for the iOS app's developer-only Explore screen.
-- `GET /v1/products/{id}` returns `ProductDetail` for Tag detail: the card plus `extraImages`, `department`, `fitNote`, `outPath` (the View at [store] link) and `styleLabel` (null until the viewer has tagged it). Unlisted products stay readable; an unknown id answers `404`.
+- `GET /v1/products/{id}` returns `ProductDetail` for Tag detail: the card plus `extraImages`, `department`, `fitNote`, `outPath` (the View at [store] link, `/v1/out/{id}?s=detail`) and `styleLabel` (null until the viewer has tagged it). Unlisted products stay readable; an unknown id answers `404`.
+
+### Out route
+
+`GET /v1/out/{productId}?s=<surface>` is public and always mounted. It logs a row in `clicks` (the user when a bearer token or session cookie is valid, otherwise null; the product; the surface, `unknown` when `s` is missing or not one of `detail`, `explore`, `search`, `feed`, `friend_board`) and answers `302` to the product's stored store URL. Only an `https` URL is followed: an unknown product or a stored URL that is not `https` answers `404` and logs nothing. Unlisted products still redirect, so existing Tags keep working. If the session lookup or the click insert fails, the error is logged (name and code only) and the redirect still happens.
 
 ### Developer-only routes
 

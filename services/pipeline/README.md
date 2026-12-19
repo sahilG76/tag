@@ -92,6 +92,7 @@ Run it by hand with `insert into jobs (kind) values ('sync_labels')`. The seed (
 
 - **Sources:** add a Shopify or affiliate source, pause or resume it, keep its permission note, and **Import now**, which enqueues an `import_source` job with `{"source_id": …}` unless one is already queued or running for that source. A paused source can't be imported.
 - **Import health:** per source, its last run from `import_runs` (products in the feed, new, changed, failed validation as a count and a %, now unavailable), its last 7 runs, and its last 5 `import_source` jobs with an error (failed, or waiting to retry) queued since its latest run finished; older errors are hidden once the source has recovered. At the top, the % failing validation across every source's last run: the "products render consistently" success metric. Failed validation counts products stored unlisted plus those dropped for having no id, out of every product in the feed.
+- **Spot-check:** 30 random listed, labeled products, optionally from one brand (source), with **New sample** for another 30. Each card shows the main photo (`https://img.tagapp.style/<image_key>/540.webp`, a placeholder before the photo is copied), title, brand, style labels with their weights (highest first), category, department, fit note and a link to the product page. Read only.
 
 The app writes only `sources` and enqueues `jobs`.
 

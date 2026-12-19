@@ -21,7 +21,9 @@ def db(conn: Connection) -> Iterator[Connection]:
 
 
 def _source(db: Connection, name: str = "Brand") -> UUID:
-    return sources.add_source(db, NewSource(kind="shopify", name=name, domain="brand.example.com")).id
+    return sources.add_source(
+        db, NewSource(kind="shopify", name=name, domain=f"{name.lower().replace(' ', '-')}.example.com")
+    ).id
 
 
 def _run(db: Connection, source_id: UUID, days_ago: int, invalid: int = 0) -> None:

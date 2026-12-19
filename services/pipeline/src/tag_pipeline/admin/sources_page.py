@@ -1,4 +1,4 @@
-"""The Sources page: add a brand, pause it, keep its permission note, and queue an import."""
+"""The Sources page: add a brand or many at once, pause it, keep its permission note, and queue an import."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -9,8 +9,10 @@ import psycopg
 import streamlit as st
 from psycopg import Connection
 from pydantic import ValidationError
+from streamlit.delta_generator import DeltaGenerator
 
-from tag_pipeline.admin import sources
+from tag_pipeline import shopify
+from tag_pipeline.admin import bulk_add, sources
 from tag_pipeline.admin.settings import AdminSettings
 from tag_pipeline.schema import Sources
 
@@ -42,8 +44,12 @@ def _add() -> None:
     except ValidationError as error:
         state["add_error"] = _validation_message(error)
         return
-    with _connect() as conn:
-        added = sources.add_source(conn, new)
+    try:
+        with _connect() as conn:
+            added = sources.add_source(conn, new)
+    except sources.SourceExistsError:
+        state["add_error"] = f"{new.domain} is already a source"
+        return
     state.pop("add_error", None)
     for field in ADD_FIELDS:
         state[field] = ""
@@ -81,19 +87,94 @@ def _import_now(source_id: UUID, name: str) -> None:
     st.toast(f"Import of {name} queued" if job_id else f"An import of {name} is already queued")
 
 
-def _add_form() -> None:
+def _add_form(locked: bool) -> None:
     with st.expander("Add a source", expanded=False), st.form("add_source", border=False):
-        st.radio("Kind", list(KIND_LABELS), format_func=KIND_LABELS.__getitem__, key="add_kind", horizontal=True)
-        st.text_input("Name", key="add_name", placeholder="Brand name")
-        st.text_input("Domain", key="add_domain", placeholder="brand.com")
-        st.text_input("Feed URL", key="add_feed_url", help="Affiliate sources only")
-        st.text_area("Permission note", key="add_note", help="Who allowed us to list the brand, and how")
+        st.radio(
+            "Kind",
+            list(KIND_LABELS),
+            format_func=KIND_LABELS.__getitem__,
+            key="add_kind",
+            horizontal=True,
+            disabled=locked,
+        )
+        st.text_input("Name", key="add_name", placeholder="Brand name", disabled=locked)
+        st.text_input("Domain", key="add_domain", placeholder="brand.com", disabled=locked)
+        st.text_input("Feed URL", key="add_feed_url", help="Affiliate sources only", disabled=locked)
+        st.text_area(
+            "Permission note", key="add_note", help="Who allowed us to list the brand, and how", disabled=locked
+        )
         if error := st.session_state.get("add_error"):
             st.error(error)
-        st.form_submit_button("Add source", type="primary", on_click=_add)
+        st.form_submit_button("Add source", type="primary", on_click=_add, disabled=locked)
 
 
-def _source_card(source: Sources, import_pending: bool) -> None:
+def _start_bulk_add() -> None:
+    state = st.session_state
+    state.pop("bulk_error", None)
+    try:
+        lines = bulk_add.parse(state["bulk_domains"])
+    except bulk_add.TooManyDomainsError as error:
+        state["bulk_error"] = str(error)
+        return
+    if not lines:
+        state["bulk_error"] = "Paste at least one domain"
+        return
+    state["bulk_lines"] = lines
+    state["bulk_results"] = []
+    state["bulk_running"] = True
+
+
+def _run_bulk_add(area: DeltaGenerator) -> None:
+    state = st.session_state
+    lines: list[bulk_add.Line] = state["bulk_lines"]
+    results: list[bulk_add.Result] = state["bulk_results"]
+    bar = area.progress(0.0)
+
+    def progress(done: int, line: bulk_add.Line) -> None:
+        bar.progress(done / len(lines), text=f"Checking {line.domain or line.text} ({done + 1} of {len(lines)})")
+
+    with _connect() as conn, shopify.client() as http:
+        for result in bulk_add.bulk_add(conn, http, lines, progress):
+            results.append(result)
+    state["bulk_running"] = False
+    st.rerun()
+
+
+def _bulk_results() -> None:
+    state = st.session_state
+    results: list[bulk_add.Result] = state.get("bulk_results", [])
+    if not results:
+        return
+    total = len(state["bulk_lines"])
+    added = sum(r.outcome is bulk_add.Outcome.ADDED for r in results)
+    if len(results) < total and not state.get("bulk_running"):
+        st.warning(f"Stopped after {len(results)} of {total}. The rest weren't checked; paste them again.")
+    st.caption(f"{added} of {len(results)} added, each with an import queued")
+    st.dataframe(
+        [{"Domain": r.entry, "Result": r.label, "Name": r.name or ""} for r in results],
+        hide_index=True,
+        width="stretch",
+    )
+
+
+def _bulk_add_form(locked: bool) -> DeltaGenerator:
+    with st.expander("Bulk add Shopify brands", expanded="bulk_results" in st.session_state):
+        st.text_area(
+            "Domains",
+            key="bulk_domains",
+            placeholder="brand.com\nhttps://www.another-brand.com/collections/all",
+            help=f"One per line, up to {bulk_add.MAX_DOMAINS}. Each working store is added and its import queued.",
+            disabled=locked,
+        )
+        st.button("Check and add", type="primary", key="bulk_add", on_click=_start_bulk_add, disabled=locked)
+        if error := st.session_state.get("bulk_error"):
+            st.error(error)
+        area = st.container()
+        _bulk_results()
+    return area
+
+
+def _source_card(source: Sources, import_pending: bool, locked: bool) -> None:
     paused = source.status == "paused"
     with st.container(border=True):
         heading, actions = st.columns([3, 2], vertical_alignment="center")
@@ -111,29 +192,43 @@ def _source_card(source: Sources, import_pending: bool) -> None:
             on_click=_set_status,
             args=(source.id, "active" if paused else "paused"),
             width="stretch",
+            disabled=locked,
         )
         run.button(
             "Import queued" if import_pending else "Import now",
             key=f"import-{source.id}",
             type="primary",
-            disabled=paused or import_pending,
+            disabled=locked or paused or import_pending,
             on_click=_import_now,
             args=(source.id, source.name),
             width="stretch",
         )
 
-        st.text_area("Permission note", value=source.permission_note or "", key=f"note-{source.id}", height=68)
-        st.button("Save note", key=f"save-note-{source.id}", on_click=_save_note, args=(source.id,))
+        st.text_area(
+            "Permission note",
+            value=source.permission_note or "",
+            key=f"note-{source.id}",
+            height=68,
+            disabled=locked,
+        )
+        st.button("Save note", key=f"save-note-{source.id}", on_click=_save_note, args=(source.id,), disabled=locked)
 
 
 def render() -> None:
-    """Draw the Sources page."""
+    """Draw the Sources page. While a bulk add runs, every other control is disabled until it finishes."""
     st.title("Sources")
-    _add_form()
+    running = st.session_state.get("bulk_running", False)
+    if running and st.session_state.get("bulk_started"):
+        st.session_state["bulk_running"] = running = False
+    st.session_state["bulk_started"] = running
+    _add_form(running)
+    area = _bulk_add_form(running)
     with _connect() as conn:
         rows = sources.list_sources(conn)
         pending = sources.pending_imports(conn)
     if not rows:
         st.info("No sources yet. Add the first brand above.")
     for source in rows:
-        _source_card(source, source.id in pending)
+        _source_card(source, source.id in pending, running)
+    if running:
+        _run_bulk_add(area)

@@ -1,35 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { PhotoStore, PresignedUpload } from "../src/photos.js";
 import { FixedWindowLimiter } from "../src/rate-limit.js";
 import { isValidUsername, normalizeUsername, usernameCandidates } from "../src/usernames.js";
 import { mockProviders, type ProviderMock, testApp } from "./auth.js";
 import { testDb } from "./db.js";
+import { FakePhotoStore } from "./photo-store.js";
 
 const db = testDb();
 let mock: ProviderMock;
 const emails: string[] = [];
-
-class FakePhotoStore implements PhotoStore {
-  readonly stored = new Set<string>();
-  readonly presigned: { key: string; contentType: string; contentLength: number }[] = [];
-
-  async presignUpload(
-    key: string,
-    contentType: string,
-    contentLength: number,
-  ): Promise<PresignedUpload> {
-    this.presigned.push({ key, contentType, contentLength });
-    return {
-      url: `https://bucket.test/${key}?X-Amz-Signature=fake`,
-      headers: { "Content-Type": contentType, "Content-Length": String(contentLength) },
-    };
-  }
-
-  async exists(key: string): Promise<boolean> {
-    return this.stored.has(key);
-  }
-}
 
 beforeEach(async () => {
   mock = await mockProviders();

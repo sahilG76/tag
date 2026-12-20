@@ -33,6 +33,25 @@ components:
       oneOf:
         - $ref: "#/components/schemas/InvalidAppVersion"
         - $ref: "#/components/schemas/InvalidRequest"
+    DeleteMeError:
+      properties:
+        error:
+          enum:
+            - apple_unavailable
+            - photo_unavailable
+          type: string
+      required:
+        - error
+      type: object
+    DeleteMeMisconfigured:
+      properties:
+        error:
+          enum:
+            - apple_misconfigured
+          type: string
+      required:
+        - error
+      type: object
     DevProducts:
       properties:
         products:
@@ -635,6 +654,56 @@ paths:
       tags:
         - health
   /v1/me:
+    delete:
+      description: Revokes Apple's refresh token for Sign in with Apple users, deletes
+        the user and everything that belongs to them (profile, Tags, boards,
+        friendships, friend requests, push tokens, phone hash, taste and
+        sessions), then deletes every profile photo from the images bucket. The
+        account stays when it answers `500` or `503`.
+      operationId: deleteMe
+      responses:
+        "204":
+          description: The account is gone, and the session with it.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteMeMisconfigured"
+          description: Sign in with Apple isn't configured on the server, or Apple refused
+            our credentials, so the token can't be revoked
+            (`apple_misconfigured`). Retrying won't help until we fix it.
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteMeError"
+          description: Apple didn't answer the revoke (`apple_unavailable`), or the
+            profile has a photo and the images bucket isn't configured
+            (`photo_unavailable`). Try again later.
+      security:
+        - bearerAuth: []
+      summary: Delete the account
+      tags:
+        - me
     get:
       operationId: getMe
       responses:

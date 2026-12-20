@@ -1,5 +1,7 @@
 import {
+  DeleteObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
   S3ServiceException,
@@ -41,6 +43,13 @@ export interface PhotoStore {
    * @returns True when the object exists.
    */
   exists(key: string): Promise<boolean>;
+  /**
+   * Deletes every object whose key starts with a prefix, such as all of one user's photos.
+   *
+   * @param prefix - The key prefix, ending in `/`.
+   * @returns How many objects were deleted.
+   */
+  deletePrefix(prefix: string): Promise<number>;
 }
 
 const optional = z.preprocess((value) => (value === "" ? undefined : value), z.string().optional());
@@ -143,6 +152,27 @@ export class S3PhotoStore implements PhotoStore {
       if (isMissingObjectError(error)) return false;
       throw error;
     }
+  }
+
+  async deletePrefix(prefix: string): Promise<number> {
+    let deleted = 0;
+    let continuationToken: string | undefined;
+    do {
+      const page = await this.#client.send(
+        new ListObjectsV2Command({
+          Bucket: this.#bucket,
+          Prefix: prefix,
+          ContinuationToken: continuationToken,
+        }),
+      );
+      for (const { Key } of page.Contents ?? []) {
+        if (!Key) continue;
+        await this.#client.send(new DeleteObjectCommand({ Bucket: this.#bucket, Key }));
+        deleted += 1;
+      }
+      continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (continuationToken);
+    return deleted;
   }
 }
 

@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { z } from "@hono/zod-openapi";
-import { symmetricEncrypt } from "better-auth/crypto";
+import { symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
 import { sql } from "kysely";
 import {
   AppleTokenError,
   type AppleTokens,
   exchangeAppleAuthorizationCode,
+  revokeAppleRefreshToken,
 } from "../auth/apple.js";
 import type { AppleConfig, Auth } from "../auth/auth.js";
 import type { Db } from "../db.js";
@@ -290,6 +291,30 @@ const postAppleAuthorizationRoute = defineRoute({
   },
 });
 
+const DeleteMeErrorSchema = z
+  .object({ error: z.enum(["apple_unavailable", "photo_unavailable"]) })
+  .openapi("DeleteMeError");
+
+const deleteMeRoute = defineRoute({
+  method: "delete",
+  path: "/me",
+  operationId: "deleteMe",
+  tags: ["me"],
+  summary: "Delete the account",
+  description:
+    "Revokes Apple's refresh token for Sign in with Apple users, deletes every profile photo from the images bucket, then deletes the user and everything that belongs to them: profile, Tags, boards, friendships, friend requests, push tokens, phone hash, taste and sessions. The account stays when it answers `503`; try again later.",
+  security: sessionSecurity,
+  responses: {
+    204: { description: "The account is gone, and the session with it." },
+    ...sessionResponses,
+    503: {
+      description:
+        "Apple didn't answer the revoke (`apple_unavailable`), or the images bucket couldn't be emptied (`photo_unavailable`).",
+      content: { "application/json": { schema: DeleteMeErrorSchema } },
+    },
+  },
+});
+
 /** What the `/me` routes are built from. */
 export interface MeRoutesDeps {
   db: Db;
@@ -317,6 +342,39 @@ async function loadMe(db: Db, user: SessionUser): Promise<Me> {
   };
 }
 
+async function revokeApple(
+  db: Db,
+  auth: Auth,
+  apple: AppleConfig,
+  userId: string,
+): Promise<"done" | "unavailable"> {
+  const account = await db
+    .selectFrom("account")
+    .select("refreshToken")
+    .where("userId", "=", userId)
+    .where("providerId", "=", "apple")
+    .executeTakeFirst();
+  if (!account?.refreshToken) return "done";
+  const clientIds = [apple.bundleId, apple.serviceId].filter(
+    (id): id is string => id !== undefined,
+  );
+  if (!apple.signingKey || clientIds.length === 0) {
+    console.error("apple token revoke skipped: sign in with apple isn't configured");
+    return "unavailable";
+  }
+
+  const context = await auth.$context;
+  const refreshToken = await symmetricDecrypt({
+    key: context.secretConfig,
+    data: account.refreshToken,
+  });
+  const { signingKey } = apple;
+  const outcomes = await Promise.all(
+    clientIds.map((clientId) => revokeAppleRefreshToken(signingKey, clientId, refreshToken)),
+  );
+  return outcomes.includes("unavailable") ? "unavailable" : "done";
+}
+
 function photoKeyPrefix(userId: string): string {
   return `u/${userId}/`;
 }
@@ -327,7 +385,8 @@ function isUniqueViolation(error: unknown): boolean {
 
 /**
  * Routes for the signed-in user's account and profile: `GET` and `PATCH /v1/me`,
- * `PUT /v1/me/username`, `POST /v1/me/photo` and `POST /v1/me/apple-authorization`. All need a session.
+ * `DELETE /v1/me`, `PUT /v1/me/username`, `POST /v1/me/photo` and `POST /v1/me/apple-authorization`.
+ * All need a session.
  *
  * @param deps - The database, the Better Auth instance, the Apple settings and the photo store.
  * @returns A router to mount under `/v1`.
@@ -368,6 +427,24 @@ export function meRoutes({ db, auth, apple, photos }: MeRoutesDeps) {
         await db.updateTable("profiles").set(changes).where("user_id", "=", user.id).execute();
       }
       return c.json(await loadMe(db, user), 200);
+    })
+    .openapi(deleteMeRoute, async (c) => {
+      const userId = c.get("user").id;
+      if ((await revokeApple(db, auth, apple, userId)) === "unavailable") {
+        return c.json({ error: "apple_unavailable" as const }, 503);
+      }
+      if (photos) {
+        try {
+          await photos.deletePrefix(photoKeyPrefix(userId));
+        } catch (error) {
+          console.error("profile photo deletion failed", {
+            name: error instanceof Error ? error.name : typeof error,
+          });
+          return c.json({ error: "photo_unavailable" as const }, 503);
+        }
+      }
+      await db.deleteFrom("user").where("id", "=", userId).execute();
+      return c.body(null, 204);
     })
     .openapi(putUsernameRoute, async (c) => {
       const user = c.get("user");

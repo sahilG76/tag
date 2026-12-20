@@ -52,7 +52,11 @@ export interface paths {
         get: operations["getMe"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete the account
+         * @description Revokes Apple's refresh token for Sign in with Apple users, deletes every profile photo from the images bucket, then deletes the user and everything that belongs to them: profile, Tags, boards, friendships, friend requests, push tokens, phone hash, taste and sessions. The account stays when it answers `503`; try again later.
+         */
+        delete: operations["deleteMe"];
         options?: never;
         head?: never;
         /**
@@ -232,6 +236,10 @@ export interface components {
             error: "no_apple_account" | "invalid_authorization_code" | "apple_account_mismatch" | "apple_unavailable";
         };
         BadRequest: components["schemas"]["InvalidAppVersion"] | components["schemas"]["InvalidRequest"];
+        DeleteMeError: {
+            /** @enum {string} */
+            error: "apple_unavailable" | "photo_unavailable";
+        };
         DevProducts: {
             products: components["schemas"]["ProductCard"][];
         };
@@ -645,6 +653,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    deleteMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account is gone, and the session with it. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+            /** @description Apple didn't answer the revoke (`apple_unavailable`), or the images bucket couldn't be emptied (`photo_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteMeError"];
                 };
             };
         };

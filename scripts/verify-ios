@@ -8,13 +8,20 @@ Usage: scripts/verify-ios --screen <name> [options]
 Builds the iOS app from this worktree, runs it in a simulator, opens a screen
 by deep link and saves a screenshot (and optionally a recording).
 
-  --screen <name>     Screen from docs/feature-map.md: Friends, Explore or Profile
+Signed out, the app shows Welcome whatever the screen. Use --screen Welcome
+for it, or --signed-out-tabs to screenshot a tab without signing in.
+
+  --screen <name>     Screen from docs/feature-map.md: Welcome, Friends, Explore
+                      or Profile
   --api <url>         API origin, e.g. https://api-tag-pr-12.up.railway.app or
                       http://localhost:3000. Default: production
   --device <name>     Simulator name. Default: iPhone 17 Pro
   --out <dir>         Where to save files. Default: .build/verify-ios/out
   --wait <seconds>    How long the screen settles before the screenshot. Default: 5
   --record            Also save a recording from launch to the screenshot
+  --signed-out-tabs   Debug builds only: skip the sign-in gate so tabs show
+                      while signed out, with their signed-out errors or empty
+                      states
   --skip-build        Reuse the last build
   -h, --help          Show this help
 USAGE
@@ -23,7 +30,7 @@ USAGE
 die() { echo "verify-ios: $*" >&2; exit 1; }
 
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-screen="" api="" device="iPhone 17 Pro" out="$repo/.build/verify-ios/out" settle=5 record=0 build=1
+screen="" api="" device="iPhone 17 Pro" out="$repo/.build/verify-ios/out" settle=5 record=0 build=1 gate=1
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -33,6 +40,7 @@ while [[ $# -gt 0 ]]; do
     --out) out=${2:?}; shift 2 ;;
     --wait) settle=${2:?}; shift 2 ;;
     --record) record=1; shift ;;
+    --signed-out-tabs) gate=0; shift ;;
     --skip-build) build=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $1" ;;
@@ -42,8 +50,8 @@ done
 [[ -n "$screen" ]] || { usage >&2; die "--screen is required"; }
 route=$(tr '[:upper:]' '[:lower:]' <<<"$screen")
 case "$route" in
-  friends|explore|profile) ;;
-  *) die "unknown screen '$screen'. Routes: Friends, Explore, Profile" ;;
+  welcome|friends|explore|profile) ;;
+  *) die "unknown screen '$screen'. Screens: Welcome, Friends, Explore, Profile" ;;
 esac
 
 bundle_id=com.sahbuilds.tag
@@ -107,9 +115,11 @@ if [[ $record -eq 1 ]]; then
 fi
 
 echo "API: $api"
-xcrun simctl launch "$udid" "$bundle_id" -apiBaseURL "$api" >/dev/null
+launch_args=(-apiBaseURL "$api")
+[[ $gate -eq 1 ]] || launch_args+=(-skipSignInGate YES)
+xcrun simctl launch "$udid" "$bundle_id" "${launch_args[@]}" >/dev/null
 sleep 2
-xcrun simctl openurl "$udid" "tag://$route"
+[[ "$route" == welcome ]] || xcrun simctl openurl "$udid" "tag://$route"
 sleep "$settle"
 
 xcrun simctl io "$udid" screenshot "$base.png" >/dev/null

@@ -4,7 +4,12 @@ import SwiftUI
 
 /// The app's three tabs on the system's floating tab bar: Friends, Explore and Profile. A deep link such as `tag://explore` selects a tab.
 struct RootView: View {
-    @State private var selection: AppTab = .explore
+    @State private var selection: AppTab
+
+    /// - Parameter initialTab: The tab shown first.
+    init(initialTab: AppTab = .explore) {
+        _selection = State(initialValue: initialTab)
+    }
 
     var body: some View {
         TabView(selection: $selection) {

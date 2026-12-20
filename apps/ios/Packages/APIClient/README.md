@@ -7,7 +7,7 @@ let client = TagAPI.client(serverURL: URL(string: "http://localhost:3000")!)
 let health = try await client.getHealth().ok.body.json
 ```
 
-`TagAPI.client` adds `AppHeadersMiddleware`, which sends `X-App-Version` (the bundle's `CFBundleShortVersionString` by default) and `Authorization: Bearer <token>` whenever its `tokenProvider` returns one. Until sign-in exists the provider returns `nil`.
+`TagAPI.client` adds `AppHeadersMiddleware`, which sends `X-App-Version` (the bundle's `CFBundleShortVersionString` by default) and `Authorization: Bearer <token>` whenever its `tokenProvider` returns one, and calls `onTokenRejected` with that token when the API answers `401`.
 
 ## Commands
 

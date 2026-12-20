@@ -287,7 +287,7 @@ describe("DELETE /v1/me", () => {
     expect(mock.revokeRequests).toEqual([]);
   });
 
-  it("still deletes when Apple refuses the token", async () => {
+  it("still deletes when Apple says the token was already revoked", async () => {
     const { app } = testApp(db, mock);
     const user = await signIn(app, "apple");
     mock.appleRevokeResponse = { status: 400, body: { error: "invalid_grant" } };
@@ -320,7 +320,7 @@ describe("DELETE /v1/me", () => {
     log.mockRestore();
   });
 
-  it("deletes nothing and answers 503 when Apple's key is gone", async () => {
+  it("keeps the account and answers 500 when Apple's key is gone", async () => {
     const { app: withKey } = testApp(db, mock);
     const user = await signIn(withKey, "apple");
     const { app } = testApp(db);
@@ -328,13 +328,88 @@ describe("DELETE /v1/me", () => {
 
     const res = await deleteMe(app, user.authorization);
 
-    expect(res.status).toBe(503);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "apple_misconfigured" });
     expect(await userExists(user.id)).toBe(true);
     expect(mock.revokeRequests).toEqual([]);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("isn't configured"), {
+      userId: user.id,
+    });
     log.mockRestore();
   });
 
-  it("keeps the user and answers 503 when the photos can't be deleted", async () => {
+  it.each([
+    ["invalid_client", { status: 400, body: { error: "invalid_client" } }],
+    ["another 4xx", { status: 401, body: {} }],
+  ])("keeps the account and answers 500 when Apple answers %s", async (_, response) => {
+    const { app } = testApp(db, mock);
+    const user = await signIn(app, "apple");
+    mock.appleRevokeResponseFor = { [appleServiceId]: response };
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await deleteMe(app, user.authorization);
+
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "apple_misconfigured" });
+    expect(await userExists(user.id)).toBe(true);
+    expect(log).toHaveBeenCalledWith("apple token revoke refused our credentials", {
+      userId: user.id,
+    });
+    const logged = JSON.stringify(log.mock.calls);
+    expect(logged).not.toContain("apple-refresh-");
+    log.mockRestore();
+  });
+
+  it("deletes when one client id revokes and the other answers invalid_grant", async () => {
+    const { app } = testApp(db, mock);
+    const user = await signIn(app, "apple");
+    mock.appleRevokeResponseFor = {
+      [appleServiceId]: { status: 400, body: { error: "invalid_grant" } },
+    };
+
+    const res = await deleteMe(app, user.authorization);
+
+    expect(res.status).toBe(204);
+    expect(await userExists(user.id)).toBe(false);
+    expect(mock.revokeRequests).toHaveLength(2);
+  });
+
+  it("deletes without a revoke when the stored token won't decrypt", async () => {
+    const { app } = testApp(db, mock);
+    const user = await signIn(app, "apple");
+    await db
+      .updateTable("account")
+      .set({ refreshToken: "not-an-encrypted-token" })
+      .where("userId", "=", user.id)
+      .where("providerId", "=", "apple")
+      .execute();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await deleteMe(app, user.authorization);
+
+    expect(res.status).toBe(204);
+    expect(await userExists(user.id)).toBe(false);
+    expect(mock.revokeRequests).toEqual([]);
+    expect(JSON.stringify(log.mock.calls)).not.toContain("not-an-encrypted-token");
+    log.mockRestore();
+  });
+
+  it("deletes the user row before the photos", async () => {
+    const userExistedAtPhotoDelete: boolean[] = [];
+    const photos = new (class extends FakePhotoStore {
+      override async deletePrefix(prefix: string): Promise<number> {
+        userExistedAtPhotoDelete.push(await userExists(prefix.split("/")[1] ?? ""));
+        return super.deletePrefix(prefix);
+      }
+    })();
+    const { app } = testApp(db, mock, {}, { photos });
+    const user = await signIn(app, "google");
+
+    expect((await deleteMe(app, user.authorization)).status).toBe(204);
+    expect(userExistedAtPhotoDelete).toEqual([false]);
+  });
+
+  it("still answers 204 and logs the user id when the photos can't be deleted", async () => {
     const photos = new FakePhotoStore();
     photos.deleteError = new Error("bucket down");
     const { app } = testApp(db, mock, {}, { photos });
@@ -343,10 +418,41 @@ describe("DELETE /v1/me", () => {
 
     const res = await deleteMe(app, user.authorization);
 
+    expect(res.status).toBe(204);
+    expect(await userExists(user.id)).toBe(false);
+    expect(log).toHaveBeenCalledWith("profile photo deletion failed after account deletion", {
+      userId: user.id,
+      name: "Error",
+    });
+    log.mockRestore();
+  });
+
+  it("keeps the account and answers 503 when the profile has a photo but no bucket is configured", async () => {
+    const { app } = testApp(db, mock);
+    const user = await signIn(app, "google");
+    await db
+      .insertInto("profiles")
+      .values({
+        user_id: user.id,
+        username: `del${randomUUID().replace(/-/g, "").slice(0, 12)}`,
+        name: "Has Photo",
+        photo_key: `u/${user.id}/photo.jpg`,
+      })
+      .execute();
+
+    const res = await deleteMe(app, user.authorization);
+
     expect(res.status).toBe(503);
     expect(await res.json()).toEqual({ error: "photo_unavailable" });
     expect(await userExists(user.id)).toBe(true);
-    log.mockRestore();
+  });
+
+  it("deletes without a bucket when the profile has no photo", async () => {
+    const { app } = testApp(db, mock);
+    const user = await signIn(app, "google");
+
+    expect((await deleteMe(app, user.authorization)).status).toBe(204);
+    expect(await userExists(user.id)).toBe(false);
   });
 
   it("gives up on Apple's revoke after the timeout", async () => {

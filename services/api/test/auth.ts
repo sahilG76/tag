@@ -43,6 +43,8 @@ export interface ProviderMock {
   revokeRequests: URLSearchParams[];
   /** What Apple's revoke endpoint answers next. */
   appleRevokeResponse: { status: number; body: Record<string, unknown> };
+  /** What Apple's revoke endpoint answers next for one client id, over `appleRevokeResponse`. */
+  appleRevokeResponseFor: Record<string, { status: number; body: Record<string, unknown> }>;
   /** Whether Apple's revoke endpoint never answers (until the request is aborted). */
   appleRevokeHangs: boolean;
   /** The ID token Google's token endpoint returns for a redirect sign-in. */
@@ -105,6 +107,7 @@ export async function mockProviders(): Promise<ProviderMock> {
     appleTokenHangs: false,
     revokeRequests: [],
     appleRevokeResponse: { status: 200, body: {} },
+    appleRevokeResponseFor: {},
     appleRevokeHangs: false,
     googleTokenIdToken: undefined,
     applePrivateKey: await exportPKCS8(p8.privateKey),
@@ -125,13 +128,16 @@ export async function mockProviders(): Promise<ProviderMock> {
     if (url === APPLE_KEYS_URL) return json({ keys: [apple.jwk] });
     if (url === GOOGLE_CERTS_URL) return json({ keys: [google.jwk] });
     if (url === APPLE_REVOKE_URL) {
-      mock.revokeRequests.push(new URLSearchParams(await request.text()));
+      const body = new URLSearchParams(await request.text());
+      mock.revokeRequests.push(body);
       if (mock.appleRevokeHangs) {
         return new Promise<Response>((_, reject) => {
           request.signal.addEventListener("abort", () => reject(request.signal.reason));
         });
       }
-      return json(mock.appleRevokeResponse.body, mock.appleRevokeResponse.status);
+      const response =
+        mock.appleRevokeResponseFor[body.get("client_id") ?? ""] ?? mock.appleRevokeResponse;
+      return json(response.body, response.status);
     }
     if (url === APPLE_TOKEN_URL || url === GOOGLE_TOKEN_URL) {
       mock.tokenRequests.push({ url, body: new URLSearchParams(await request.text()) });

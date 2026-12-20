@@ -151,10 +151,12 @@ export async function exchangeAppleAuthorizationCode(
 
 /** What Apple said to one revoke request. */
 export type AppleRevokeOutcome =
-  /** Apple revoked the token, or it was no longer valid. */
+  /** Apple revoked the token. */
   | "revoked"
-  /** Apple refused the request: the token isn't this client's, or our credentials are wrong. */
-  | "refused"
+  /** Apple answered `invalid_grant`: the token was already revoked or has expired. */
+  | "invalid_grant"
+  /** Apple refused our request with any other `4xx`, such as `invalid_client`: our credentials are wrong. */
+  | "misconfigured"
   /** Apple failed or didn't answer in time; trying again later may work. */
   | "unavailable";
 
@@ -197,9 +199,10 @@ export async function revokeAppleRefreshToken(
     console.error("apple token revoke failed", { status: response.status });
     return "unavailable";
   }
+  if (body.error === "invalid_grant") return "invalid_grant";
   console.error("apple token revoke refused", {
     status: response.status,
     code: typeof body.error === "string" ? body.error : "unknown",
   });
-  return "refused";
+  return "misconfigured";
 }

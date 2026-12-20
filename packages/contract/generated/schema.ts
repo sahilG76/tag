@@ -54,7 +54,7 @@ export interface paths {
         post?: never;
         /**
          * Delete the account
-         * @description Revokes Apple's refresh token for Sign in with Apple users, deletes every profile photo from the images bucket, then deletes the user and everything that belongs to them: profile, Tags, boards, friendships, friend requests, push tokens, phone hash, taste and sessions. The account stays when it answers `503`; try again later.
+         * @description Revokes Apple's refresh token for Sign in with Apple users, deletes the user and everything that belongs to them (profile, Tags, boards, friendships, friend requests, push tokens, phone hash, taste and sessions), then deletes every profile photo from the images bucket. The account stays when it answers `500` or `503`.
          */
         delete: operations["deleteMe"];
         options?: never;
@@ -239,6 +239,10 @@ export interface components {
         DeleteMeError: {
             /** @enum {string} */
             error: "apple_unavailable" | "photo_unavailable";
+        };
+        DeleteMeMisconfigured: {
+            /** @enum {string} */
+            error: "apple_misconfigured";
         };
         DevProducts: {
             products: components["schemas"]["ProductCard"][];
@@ -700,7 +704,16 @@ export interface operations {
                     "application/json": components["schemas"]["UpgradeRequired"];
                 };
             };
-            /** @description Apple didn't answer the revoke (`apple_unavailable`), or the images bucket couldn't be emptied (`photo_unavailable`). */
+            /** @description Sign in with Apple isn't configured on the server, or Apple refused our credentials, so the token can't be revoked (`apple_misconfigured`). Retrying won't help until we fix it. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteMeMisconfigured"];
+                };
+            };
+            /** @description Apple didn't answer the revoke (`apple_unavailable`), or the profile has a photo and the images bucket isn't configured (`photo_unavailable`). Try again later. */
             503: {
                 headers: {
                     [name: string]: unknown;

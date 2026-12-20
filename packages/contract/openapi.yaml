@@ -43,6 +43,15 @@ components:
       required:
         - error
       type: object
+    DeleteMeMisconfigured:
+      properties:
+        error:
+          enum:
+            - apple_misconfigured
+          type: string
+      required:
+        - error
+      type: object
     DevProducts:
       properties:
         products:
@@ -646,11 +655,11 @@ paths:
         - health
   /v1/me:
     delete:
-      description: "Revokes Apple's refresh token for Sign in with Apple users,
-        deletes every profile photo from the images bucket, then deletes the
-        user and everything that belongs to them: profile, Tags, boards,
+      description: Revokes Apple's refresh token for Sign in with Apple users, deletes
+        the user and everything that belongs to them (profile, Tags, boards,
         friendships, friend requests, push tokens, phone hash, taste and
-        sessions. The account stays when it answers `503`; try again later."
+        sessions), then deletes every profile photo from the images bucket. The
+        account stays when it answers `500` or `503`.
       operationId: deleteMe
       responses:
         "204":
@@ -674,13 +683,22 @@ paths:
               schema:
                 $ref: "#/components/schemas/UpgradeRequired"
           description: The app is older than the minimum supported version and must update.
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteMeMisconfigured"
+          description: Sign in with Apple isn't configured on the server, or Apple refused
+            our credentials, so the token can't be revoked
+            (`apple_misconfigured`). Retrying won't help until we fix it.
         "503":
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/DeleteMeError"
-          description: Apple didn't answer the revoke (`apple_unavailable`), or the images
-            bucket couldn't be emptied (`photo_unavailable`).
+          description: Apple didn't answer the revoke (`apple_unavailable`), or the
+            profile has a photo and the images bucket isn't configured
+            (`photo_unavailable`). Try again later.
       security:
         - bearerAuth: []
       summary: Delete the account

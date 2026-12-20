@@ -1,0 +1,114 @@
+import APIClient
+import Foundation
+import Observation
+
+/// Whether someone is signed in and where they land: Welcome, the first incomplete onboarding step, or the tabs.
+@MainActor
+@Observable
+final class SessionModel {
+    /// Where the app is in restoring or starting a session.
+    enum Phase: Equatable {
+        case restoring
+        case signedOut
+        /// A stored session couldn't be checked, e.g. offline. Retry with ``SessionModel/restore()``.
+        case unreachable
+        /// Signed in. `.done` means onboarding is finished.
+        case signedIn(onboardingStep: Components.Schemas.OnboardingStep)
+    }
+
+    /// Red inline copy under the sign-in buttons when sign-in fails.
+    static let signInFailedMessage = "Couldn't sign in. Try again."
+
+    private(set) var phase: Phase = .restoring
+    private(set) var isSigningIn = false
+    private(set) var signInError: String?
+
+    @ObservationIgnored private let backend: any SessionBackend
+    @ObservationIgnored private let identify: @MainActor (UUID) -> Void
+    @ObservationIgnored private let resetAnalytics: @MainActor () -> Void
+
+    /// - Parameters:
+    ///   - backend: The sign-in and `GET /v1/me` calls.
+    ///   - identify: Links analytics to the signed-in user id.
+    ///   - resetAnalytics: Starts a new anonymous analytics identity when the session is forgotten.
+    init(
+        backend: any SessionBackend,
+        identify: @escaping @MainActor (UUID) -> Void = Analytics.identify(userID:),
+        resetAnalytics: @escaping @MainActor () -> Void = Analytics.reset
+    ) {
+        self.backend = backend
+        self.identify = identify
+        self.resetAnalytics = resetAnalytics
+    }
+
+    /// Resumes the stored session, if any: Welcome without one, the first incomplete step or the tabs with one.
+    ///
+    /// Only a `401` forgets the session. Any other failure keeps it and shows ``Phase/unreachable``, and a
+    /// cancelled restore leaves the phase as it is.
+    func restore() async {
+        guard backend.tokens.read() != nil else {
+            phase = .signedOut
+            return
+        }
+        phase = .restoring
+        await route()
+    }
+
+    /// Runs a provider's sign-in, exchanges its ID token for a session and keeps the token in the Keychain.
+    ///
+    /// Cancelling the provider's sheet stays on Welcome with no error.
+    ///
+    /// - Parameter credential: Presents the provider's sign-in and returns its ID token, or `nil` when cancelled.
+    func signIn(with credential: () async throws -> ProviderCredential?) async {
+        guard !isSigningIn else { return }
+        isSigningIn = true
+        signInError = nil
+        defer { isSigningIn = false }
+        do {
+            guard let credential = try await credential() else { return }
+            let token = try await backend.exchange(credential)
+            try backend.tokens.save(token)
+        } catch {
+            if !TagAPI.isCancellation(error) { signInError = Self.signInFailedMessage }
+            return
+        }
+        await route()
+        if phase == .signedOut, !Task.isCancelled { signInError = Self.signInFailedMessage }
+    }
+
+    /// Forgets the session when the API rejected the token that is still stored, and shows Welcome.
+    /// A token that was already replaced or forgotten is ignored.
+    ///
+    /// - Parameter token: The bearer token a request was answered `401` with.
+    func tokenRejected(_ token: String) {
+        guard backend.tokens.read() == token else { return }
+        forgetSession()
+    }
+
+    private func route() async {
+        do {
+            let user = try await backend.currentUser()
+            guard !Task.isCancelled else { return }
+            switch user {
+            case .user(let id, let step):
+                identify(id)
+                phase = .signedIn(onboardingStep: step)
+            case .unauthorized:
+                if backend.tokens.read() != nil {
+                    forgetSession()
+                } else {
+                    phase = .signedOut
+                }
+            }
+        } catch {
+            guard !Task.isCancelled, !TagAPI.isCancellation(error) else { return }
+            phase = .unreachable
+        }
+    }
+
+    private func forgetSession() {
+        backend.tokens.delete()
+        resetAnalytics()
+        phase = .signedOut
+    }
+}

@@ -12,6 +12,7 @@
 		A10000000000000000000003 /* NukeUI in Frameworks */ = {isa = PBXBuildFile; productRef = A30000000000000000000003 /* NukeUI */; };
 		A10000000000000000000004 /* SentrySPM in Frameworks */ = {isa = PBXBuildFile; productRef = A30000000000000000000004 /* SentrySPM */; };
 		A10000000000000000000005 /* PostHog in Frameworks */ = {isa = PBXBuildFile; productRef = A30000000000000000000005 /* PostHog */; };
+		A10000000000000000000006 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = A30000000000000000000006 /* GoogleSignIn */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -66,6 +67,7 @@
 				A10000000000000000000003 /* NukeUI in Frameworks */,
 				A10000000000000000000004 /* SentrySPM in Frameworks */,
 				A10000000000000000000005 /* PostHog in Frameworks */,
+				A10000000000000000000006 /* GoogleSignIn in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -132,6 +134,7 @@
 				A30000000000000000000003 /* NukeUI */,
 				A30000000000000000000004 /* SentrySPM */,
 				A30000000000000000000005 /* PostHog */,
+				A30000000000000000000006 /* GoogleSignIn */,
 			);
 			productName = Tag;
 			productReference = A70000000000000000000001 /* Tag.app */;
@@ -192,6 +195,7 @@
 				B10000000000000000000001 /* XCRemoteSwiftPackageReference "Nuke" */,
 				B10000000000000000000002 /* XCRemoteSwiftPackageReference "sentry-cocoa" */,
 				B10000000000000000000003 /* XCRemoteSwiftPackageReference "posthog-ios" */,
+				B10000000000000000000004 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = AB0000000000000000000002 /* Products */;
@@ -348,6 +352,8 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_STRICT_CONCURRENCY = complete;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GOOGLE_IOS_CLIENT_ID = 582022866690-g4p2di92pjpk90al1vrpaa8nv9epvtkn.apps.googleusercontent.com;
+				GOOGLE_REVERSED_CLIENT_ID = com.googleusercontent.apps.582022866690-g4p2di92pjpk90al1vrpaa8nv9epvtkn;
 				TAG_IMAGE_BASE_URL = "https://img.tagapp.style";
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -377,6 +383,8 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_STRICT_CONCURRENCY = complete;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GOOGLE_IOS_CLIENT_ID = 582022866690-g4p2di92pjpk90al1vrpaa8nv9epvtkn.apps.googleusercontent.com;
+				GOOGLE_REVERSED_CLIENT_ID = com.googleusercontent.apps.582022866690-g4p2di92pjpk90al1vrpaa8nv9epvtkn;
 				POSTHOG_PROJECT_TOKEN = phc_BAXNEoKmPnRj5DU5ETj3mEo4CsWi7ZJYLNW9QSZtVdmo;
 				SENTRY_DSN = "https://879bbaaac339bd81c4ae355834b063a4@o4512596558086144.ingest.us.sentry.io/4512596564967424";
 				TAG_IMAGE_BASE_URL = "https://img.tagapp.style";
@@ -488,6 +496,14 @@
 				minimumVersion = 4.5.5;
 			};
 		};
+		B10000000000000000000004 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/google/GoogleSignIn-iOS";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 10.1.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -513,6 +529,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = B10000000000000000000003 /* XCRemoteSwiftPackageReference "posthog-ios" */;
 			productName = PostHog;
+		};
+		A30000000000000000000006 /* GoogleSignIn */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B10000000000000000000004 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
+			productName = GoogleSignIn;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

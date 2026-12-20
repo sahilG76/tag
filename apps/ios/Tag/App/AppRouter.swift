@@ -6,17 +6,19 @@ import SwiftUI
 struct AppRouter: View {
     @Environment(APIStore.self) private var api
     @Environment(SessionModel.self) private var session
+    @State private var pendingTab = PendingTab()
 
     var body: some View {
         content
             .preferredColorScheme(.dark)
             .task(id: api.environment) { await session.restore() }
+            .onOpenURL { pendingTab.receive($0) }
     }
 
     @ViewBuilder private var content: some View {
         #if DEBUG
         if Self.skipsSignInGate {
-            RootView()
+            RootView(initialTab: pendingTab.initialTab(or: .explore))
         } else {
             routed
         }
@@ -44,10 +46,30 @@ struct AppRouter: View {
         case .unreachable:
             UnreachableView { Task { await session.restore() } }
         case .signedIn(onboardingStep: .done):
-            RootView(initialTab: .profile)
+            RootView(initialTab: pendingTab.initialTab(or: .profile))
         case .signedIn(let step):
             OnboardingStepView(step: step)
         }
+    }
+}
+
+/// The tab the latest deep link asked for, kept from any phase until the tabs mount.
+struct PendingTab: Equatable {
+    private(set) var tab: AppTab?
+
+    /// Keeps the tab a deep link names; other URLs leave it as it is.
+    ///
+    /// - Parameter url: A URL the app was opened with.
+    mutating func receive(_ url: URL) {
+        if let tab = AppTab(deepLink: url) { self.tab = tab }
+    }
+
+    /// The tab to show first when the tabs mount.
+    ///
+    /// - Parameter fallback: The tab without a deep link.
+    /// - Returns: The deep link's tab, or `fallback`.
+    func initialTab(or fallback: AppTab) -> AppTab {
+        tab ?? fallback
     }
 }
 

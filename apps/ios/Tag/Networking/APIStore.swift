@@ -12,18 +12,30 @@ final class APIStore {
     private(set) var tokens: any SessionTokenStore
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let rejections = TokenRejections()
+
+    /// Told the bearer token any request was answered `401` with, so the session can be forgotten.
+    var onTokenRejected: ((String) -> Void)? {
+        get { rejections.handler }
+        set { rejections.handler = newValue }
+    }
 
     /// - Parameter defaults: Where a debug build's environment override is stored.
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let environment = APIEnvironment.resolve(from: defaults)
         self.environment = environment
-        (tokens, client) = Self.connect(to: environment)
+        (tokens, client) = Self.connect(to: environment, rejections: rejections)
     }
 
-    private static func connect(to environment: APIEnvironment) -> (any SessionTokenStore, Client) {
+    private static func connect(to environment: APIEnvironment, rejections: TokenRejections) -> (any SessionTokenStore, Client) {
         let tokens = KeychainTokenStore(origin: environment.baseURL)
-        return (tokens, TagAPI.client(serverURL: environment.baseURL, tokenProvider: { tokens.read() }))
+        let client = TagAPI.client(
+            serverURL: environment.baseURL,
+            tokenProvider: { tokens.read() },
+            onTokenRejected: { token in await rejections.reject(token) }
+        )
+        return (tokens, client)
     }
 
     #if DEBUG
@@ -36,7 +48,16 @@ final class APIStore {
         case .custom(let url): defaults.set(url.absoluteString, forKey: APIEnvironment.overrideKey)
         }
         self.environment = environment
-        (tokens, client) = Self.connect(to: environment)
+        (tokens, client) = Self.connect(to: environment, rejections: rejections)
     }
     #endif
+}
+
+@MainActor
+private final class TokenRejections {
+    var handler: ((String) -> Void)?
+
+    func reject(_ token: String) {
+        handler?(token)
+    }
 }

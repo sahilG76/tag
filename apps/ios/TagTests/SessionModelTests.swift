@@ -43,7 +43,7 @@ struct SessionModelTests {
     private let credential = ProviderCredential(provider: .google, idToken: "id-token", nonce: "nonce")
 
     @Test func restoresToWelcomeWithoutAStoredSession() async {
-        let model = SessionModel(backend: FakeBackend(), identify: { _ in })
+        let model = SessionModel(backend: FakeBackend(), identify: { _ in }, resetAnalytics: {})
         await model.restore()
         #expect(model.phase == .signedOut)
     }
@@ -59,7 +59,7 @@ struct SessionModelTests {
 
     @Test func forgetsASessionTheAPIRejects() async {
         let backend = FakeBackend(token: "expired", currentUser: .success(.unauthorized))
-        let model = SessionModel(backend: backend, identify: { _ in })
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: {})
         await model.restore()
         #expect(model.phase == .signedOut)
         #expect(backend.store.token == nil)
@@ -67,7 +67,7 @@ struct SessionModelTests {
 
     @Test func keepsTheSessionWhenTheAPIIsUnreachable() async {
         let backend = FakeBackend(token: "bearer", currentUser: .failure(URLError(.notConnectedToInternet)))
-        let model = SessionModel(backend: backend, identify: { _ in })
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: {})
         await model.restore()
         #expect(model.phase == .unreachable)
         #expect(backend.store.token == "bearer")
@@ -75,7 +75,7 @@ struct SessionModelTests {
 
     @Test func signInStoresTheTokenAndRoutesToTheFirstStep() async {
         let backend = FakeBackend(currentUser: .success(.user(id: userID, onboardingStep: .profile)))
-        let model = SessionModel(backend: backend, identify: { _ in })
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: {})
         await model.signIn { credential }
         #expect(backend.exchanged == [credential])
         #expect(backend.store.token == "bearer")
@@ -86,7 +86,7 @@ struct SessionModelTests {
 
     @Test func cancellingSignInStaysOnWelcomeWithoutAnError() async {
         let backend = FakeBackend()
-        let model = SessionModel(backend: backend, identify: { _ in })
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: {})
         await model.restore()
         await model.signIn { nil }
         #expect(model.phase == .signedOut)
@@ -97,7 +97,7 @@ struct SessionModelTests {
     @Test func aRejectedIDTokenShowsTheInlineError() async {
         let backend = FakeBackend()
         backend.exchangeResult = .failure(SignInError.rejected(status: 401))
-        let model = SessionModel(backend: backend, identify: { _ in })
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: {})
         await model.restore()
         await model.signIn { credential }
         #expect(model.phase == .signedOut)
@@ -105,19 +105,69 @@ struct SessionModelTests {
         #expect(backend.store.token == nil)
     }
 
-    @Test func failingToLoadTheUserAfterSignInSignsOutWithTheInlineError() async {
-        let backend = FakeBackend(currentUser: .failure(BackendFailure()))
-        let model = SessionModel(backend: backend, identify: { _ in })
+    @Test func failingToLoadTheUserAfterSignInKeepsTheSessionToRetry() async {
+        let backend = FakeBackend(currentUser: .failure(URLError(.timedOut)))
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: {})
         await model.signIn { credential }
+        #expect(model.phase == .unreachable)
+        #expect(model.signInError == nil)
+        #expect(backend.store.token == "bearer")
+    }
+
+    @Test(arguments: [CancellationError() as any Error, URLError(.cancelled)])
+    func aCancelledRestoreLeavesThePhaseAndTheSession(error: any Error) async {
+        let backend = FakeBackend(token: "bearer", currentUser: .failure(error))
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: {})
+        await model.restore()
+        #expect(model.phase == .restoring)
+        #expect(backend.store.token == "bearer")
+    }
+
+    @Test func aRestoreCancelledWhileLoadingTheUserLeavesThePhase() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .taste)))
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: {})
+        let restore = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            await model.restore()
+        }
+        await restore.value
+        #expect(model.phase == .restoring)
+    }
+
+    @Test func aRejectedSessionResetsAnalytics() async {
+        let backend = FakeBackend(token: "expired", currentUser: .success(.unauthorized))
+        var resets = 0
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: { resets += 1 })
+        await model.restore()
+        #expect(resets == 1)
+    }
+
+    @Test func a401FromAnyRequestForgetsTheStoredSession() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
+        var resets = 0
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: { resets += 1 })
+        await model.restore()
+        model.tokenRejected("bearer")
         #expect(model.phase == .signedOut)
-        #expect(model.signInError == SessionModel.signInFailedMessage)
         #expect(backend.store.token == nil)
+        #expect(resets == 1)
+    }
+
+    @Test func a401ForAnOlderTokenKeepsTheCurrentSession() async {
+        let backend = FakeBackend(token: "current", currentUser: .success(.user(id: userID, onboardingStep: .done)))
+        var resets = 0
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: { resets += 1 })
+        await model.restore()
+        model.tokenRejected("older")
+        #expect(model.phase == .signedIn(onboardingStep: .done))
+        #expect(backend.store.token == "current")
+        #expect(resets == 0)
     }
 
     @Test func aNewAttemptClearsTheLastError() async {
         let backend = FakeBackend()
         backend.exchangeResult = .failure(SignInError.missingToken)
-        let model = SessionModel(backend: backend, identify: { _ in })
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: {})
         await model.signIn { credential }
         #expect(model.signInError != nil)
         await model.signIn { nil }

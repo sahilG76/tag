@@ -21,3 +21,23 @@ import Testing
         #expect(AppTab(deepLink: url) == nil)
     }
 }
+
+@Suite struct PendingTabTests {
+    @Test func usesTheFallbackWithoutADeepLink() {
+        #expect(PendingTab().initialTab(or: .profile) == .profile)
+    }
+
+    @Test func keepsTheLatestTabADeepLinkNamed() throws {
+        var pending = PendingTab()
+        pending.receive(try #require(URL(string: "tag://friends")))
+        pending.receive(try #require(URL(string: "tag://explore")))
+        #expect(pending.initialTab(or: .profile) == .explore)
+    }
+
+    @Test func ignoresOtherURLs() throws {
+        var pending = PendingTab()
+        pending.receive(try #require(URL(string: "tag://explore")))
+        pending.receive(try #require(URL(string: "com.googleusercontent.apps.123:/oauth2redirect")))
+        #expect(pending.initialTab(or: .profile) == .explore)
+    }
+}

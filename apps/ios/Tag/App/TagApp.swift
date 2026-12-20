@@ -9,8 +9,10 @@ struct TagApp: App {
         Monitoring.start()
         Analytics.start()
         let api = APIStore()
+        let session = SessionModel(backend: APISessionBackend(api: api))
+        api.onTokenRejected = { [weak session] in session?.tokenRejected($0) }
         _api = State(initialValue: api)
-        _session = State(initialValue: SessionModel(backend: APISessionBackend(api: api)))
+        _session = State(initialValue: session)
     }
 
     var body: some Scene {

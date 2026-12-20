@@ -25,24 +25,33 @@ final class SessionModel {
 
     @ObservationIgnored private let backend: any SessionBackend
     @ObservationIgnored private let identify: @MainActor (UUID) -> Void
+    @ObservationIgnored private let resetAnalytics: @MainActor () -> Void
 
     /// - Parameters:
     ///   - backend: The sign-in and `GET /v1/me` calls.
     ///   - identify: Links analytics to the signed-in user id.
-    init(backend: any SessionBackend, identify: @escaping @MainActor (UUID) -> Void = Analytics.identify(userID:)) {
+    ///   - resetAnalytics: Starts a new anonymous analytics identity when the session is forgotten.
+    init(
+        backend: any SessionBackend,
+        identify: @escaping @MainActor (UUID) -> Void = Analytics.identify(userID:),
+        resetAnalytics: @escaping @MainActor () -> Void = Analytics.reset
+    ) {
         self.backend = backend
         self.identify = identify
+        self.resetAnalytics = resetAnalytics
     }
 
     /// Resumes the stored session, if any: Welcome without one, the first incomplete step or the tabs with one.
-    /// A session the API no longer accepts is forgotten.
+    ///
+    /// Only a `401` forgets the session. Any other failure keeps it and shows ``Phase/unreachable``, and a
+    /// cancelled restore leaves the phase as it is.
     func restore() async {
         guard backend.tokens.read() != nil else {
             phase = .signedOut
             return
         }
         phase = .restoring
-        await route(onFailure: .unreachable)
+        await route()
     }
 
     /// Runs a provider's sign-in, exchanges its ID token for a session and keeps the token in the Keychain.
@@ -63,23 +72,43 @@ final class SessionModel {
             if !TagAPI.isCancellation(error) { signInError = Self.signInFailedMessage }
             return
         }
-        await route(onFailure: .signedOut)
-        if phase == .signedOut { signInError = Self.signInFailedMessage }
+        await route()
+        if phase == .signedOut, !Task.isCancelled { signInError = Self.signInFailedMessage }
     }
 
-    private func route(onFailure fallback: Phase) async {
+    /// Forgets the session when the API rejected the token that is still stored, and shows Welcome.
+    /// A token that was already replaced or forgotten is ignored.
+    ///
+    /// - Parameter token: The bearer token a request was answered `401` with.
+    func tokenRejected(_ token: String) {
+        guard backend.tokens.read() == token else { return }
+        forgetSession()
+    }
+
+    private func route() async {
         do {
-            switch try await backend.currentUser() {
+            let user = try await backend.currentUser()
+            guard !Task.isCancelled else { return }
+            switch user {
             case .user(let id, let step):
                 identify(id)
                 phase = .signedIn(onboardingStep: step)
             case .unauthorized:
-                backend.tokens.delete()
-                phase = .signedOut
+                if backend.tokens.read() != nil {
+                    forgetSession()
+                } else {
+                    phase = .signedOut
+                }
             }
         } catch {
-            if fallback == .signedOut { backend.tokens.delete() }
-            phase = fallback
+            guard !Task.isCancelled, !TagAPI.isCancellation(error) else { return }
+            phase = .unreachable
         }
+    }
+
+    private func forgetSession() {
+        backend.tokens.delete()
+        resetAnalytics()
+        phase = .signedOut
     }
 }

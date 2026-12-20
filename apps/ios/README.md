@@ -32,11 +32,11 @@ Release builds always use production. Debug builds use production unless told ot
 
 ## Sign-in
 
-Signed out, the app shows Welcome; Continue with Google runs the [GoogleSignIn](https://github.com/google/GoogleSignIn-iOS) SDK and sends its ID token and nonce to `POST /api/auth/sign-in/social`. The `set-auth-token` header is kept in the Keychain per API origin (`Tag/Session/`), and every request sends it as `Authorization: Bearer`. At launch and after a debug environment switch, `GET /v1/me` routes to the first incomplete onboarding step, or to Profile once onboarding is `done`; a `401` forgets the token and shows Welcome. The iOS OAuth client id is the `GOOGLE_IOS_CLIENT_ID` build setting (`GIDClientID` in `Info.plist`), and `GOOGLE_REVERSED_CLIENT_ID` registers its URL scheme; the API's `GOOGLE_IOS_CLIENT_ID` must match. Signing in on a simulator needs a real Google account.
+Signed out, the app shows Welcome; Continue with Google runs the [GoogleSignIn](https://github.com/google/GoogleSignIn-iOS) SDK and sends its ID token and nonce to `POST /api/auth/sign-in/social`. The `set-auth-token` header is kept in the Keychain per API origin (`Tag/Session/`), and every request sends it as `Authorization: Bearer`. At launch and after a debug environment switch, `GET /v1/me` routes to the first incomplete onboarding step, or to Profile once onboarding is `done`. A `401` on any request forgets the token, resets analytics and shows Welcome; any other failure keeps the session and shows Can't reach Tag with Try again. The iOS OAuth client id is the `GOOGLE_IOS_CLIENT_ID` build setting (`GIDClientID` in `Info.plist`), and `GOOGLE_REVERSED_CLIENT_ID` registers its URL scheme; the API's `GOOGLE_IOS_CLIENT_ID` must match. Signing in on a simulator needs a real Google account.
 
 ## Deep links
 
-`tag://friends`, `tag://explore` and `tag://profile` open a tab once signed in, e.g. `xcrun simctl openurl booted tag://profile`. Debug builds launched with `-skipSignInGate YES` show the tabs while signed out (`scripts/verify-ios --signed-out-tabs`). [`scripts/verify-ios`](../../scripts/verify-ios) uses them to screenshot a screen.
+`tag://friends`, `tag://explore` and `tag://profile` open a tab; one opened before the tabs appear (signed out, onboarding, or while the session loads) is kept and shown when they do, e.g. `xcrun simctl openurl booted tag://profile`. Debug builds launched with `-skipSignInGate YES` show the tabs while signed out (`scripts/verify-ios --signed-out-tabs`). [`scripts/verify-ios`](../../scripts/verify-ios) uses them to screenshot a screen.
 
 ## Developer-only Explore
 

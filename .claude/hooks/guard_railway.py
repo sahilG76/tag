@@ -1,10 +1,10 @@
 """Claude Code PreToolUse hook that keeps agents from changing Railway on their own.
 
-Inspects Bash commands that mention ``railway`` as a word that could run the
-Railway CLI. Hostnames of deployed services (``*.railway.app``,
-``*.railway.internal``), ``.railway/`` directories and file names such as
-``railway.ts`` are not mentions. A command runs freely only when every mention is a parsed read-only ``railway`` call, an argument of a
-command that never executes its arguments, or message text. Anything else is a
+Inspects Bash commands that mention ``railway``. A command runs freely only
+when every mention is a parsed read-only ``railway`` call, an argument of a
+command that never executes its arguments, message text, or the hostname of a
+deployed service (``*.railway.app``, ``*.railway.internal``) handed to a plain
+GET or HEAD request, ``open`` or a repo script. Anything else is a
 write: workers (sessions whose
 ``$CLAUDE_PROJECT_DIR`` is not the main checkout) are denied and told to ask the
 orchestrator, and the orchestrator (the main checkout) gets a permission prompt
@@ -72,7 +72,16 @@ SEPARATOR_CHARS = set(";&|()")
 HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 COMMAND_START = re.compile(r"[;&|(`]")
 SERVICE_HOST = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.railway\.(?:app|internal)(?![\w.-])")
-NOT_COMMANDS = re.compile(r"\.railway/|(?<![\w.-])railway(?:\.(?!(?:app|com|internal)(?![\w-]))[A-Za-z0-9]+)+(?![\w-])")
+HOST_READERS = {"open"}
+REPO_SCRIPT = re.compile(r"(\./)?scripts/[\w.-]+")
+READ_METHODS = {"GET", "HEAD"}
+CURL_SENDS = ("--data", "--form", "--upload-file", "--json", "--config", "--post", "--next")
+CURL_SEND_SHORT = set("dFTK")
+CURL_VALUE_SHORT = set("oHuAewmrbcxUEYyzCPQ")
+WGET_SENDS = ("--post", "--body", "--execute")
+HTTPIE_CLIENTS = {"http", "https", "xh", "xhs"}
+HTTPIE_SENDS = ("--form", "--multipart", "--raw", "-f")
+HTTPIE_ITEM = re.compile(r"^[^:=@]*?(==|:=@|:=|=@|=|@|:)")
 
 DENY_REASON = (
     "Blocked: workers never change Railway. `{command}` is a Railway write. Ask the "
@@ -409,33 +418,134 @@ def message_values(words: list[str]) -> list[str] | None:
     return None
 
 
-def command_text(token: str) -> str:
-    """Remove the parts of a word where ``railway`` can never be a command.
-
-    Args:
-        token: A word or a whole script.
-
-    Returns:
-        The text without service hostnames such as ``api.up.railway.app`` or
-        ``postgres.railway.internal``, ``.railway/`` directories and file names
-        such as ``railway.ts``. Hosts of Railway's own API, such as
-        ``backboard.railway.app``, stay.
-    """
-    without_hosts = SERVICE_HOST.sub(lambda match: match[0] if "backboard" in match[0] else "", token)
-    return NOT_COMMANDS.sub("", without_hosts)
-
-
 def mentions(tokens: list[str]) -> int:
-    """Count the mentions of ``railway`` that could run the Railway CLI.
+    """Count the mentions of ``railway`` in tokens.
 
     Args:
         tokens: Words of a command.
 
     Returns:
-        How many times ``railway`` appears across them outside the parts
-        :func:`command_text` removes.
+        How many times ``railway`` appears across them.
     """
-    return sum(command_text(token).count("railway") for token in tokens)
+    return sum(token.count("railway") for token in tokens)
+
+
+def host_mentions(words: list[str]) -> int:
+    """Count the mentions of ``railway`` inside hostnames of deployed services.
+
+    Args:
+        words: Words of a command.
+
+    Returns:
+        How many times ``railway`` appears in hosts such as
+        ``api.up.railway.app`` or ``postgres.railway.internal``. Hosts of
+        Railway's own API, such as ``backboard.railway.app``, are not counted.
+    """
+    return sum(
+        match[0].count("railway")
+        for word in words
+        for match in SERVICE_HOST.finditer(word)
+        if "backboard" not in match[0]
+    )
+
+
+def method_reads(method: str) -> bool:
+    return method.upper() in READ_METHODS
+
+
+def curl_reads(args: list[str]) -> bool:
+    """Tell whether curl arguments make only GET or HEAD requests.
+
+    Args:
+        args: Arguments after ``curl``.
+
+    Returns:
+        False when a request method other than GET or HEAD is set, or when
+        data, a form, an upload or a config file is sent.
+    """
+    for index, arg in enumerate(args):
+        following = args[index + 1] if index + 1 < len(args) else ""
+        if arg.startswith("--"):
+            name, _, value = arg.partition("=")
+            if name.startswith(CURL_SENDS) or (name == "--request" and not method_reads(value or following)):
+                return False
+        elif arg.startswith("-"):
+            for position, char in enumerate(arg[1:], start=2):
+                if char in CURL_SEND_SHORT:
+                    return False
+                if char == "X":
+                    if not method_reads(arg[position:] or following):
+                        return False
+                    break
+                if char in CURL_VALUE_SHORT:
+                    break
+    return True
+
+
+def wget_reads(args: list[str]) -> bool:
+    """Tell whether wget arguments make only GET or HEAD requests.
+
+    Args:
+        args: Arguments after ``wget``.
+
+    Returns:
+        False when a method other than GET or HEAD is set, when a body or
+        post data is sent, or when commands are executed with ``-e``.
+    """
+    for index, arg in enumerate(args):
+        following = args[index + 1] if index + 1 < len(args) else ""
+        if arg.startswith("--"):
+            name, _, value = arg.partition("=")
+            if name.startswith(WGET_SENDS) or (name == "--method" and not method_reads(value or following)):
+                return False
+        elif arg.startswith("-") and "e" in arg:
+            return False
+    return True
+
+
+def httpie_reads(args: list[str]) -> bool:
+    """Tell whether HTTPie or xh arguments make only GET or HEAD requests.
+
+    Args:
+        args: Arguments after ``http``, ``https``, ``xh`` or ``xhs``.
+
+    Returns:
+        False when a method other than GET or HEAD is given, when a form or
+        raw body is sent, or when any request item other than a header or a
+        query parameter is given.
+    """
+    if any(arg.startswith(HTTPIE_SENDS) for arg in args):
+        return False
+    words = [arg for arg in args if not arg.startswith("-")]
+    if words and re.fullmatch(r"[A-Za-z]+", words[0]):
+        if not method_reads(words[0]):
+            return False
+        words = words[1:]
+    for item in words[1:]:
+        match = HTTPIE_ITEM.match(item)
+        if not match or match[1] not in {"==", ":"}:
+            return False
+    return True
+
+
+def reads_hosts(words: list[str]) -> bool:
+    """Tell whether a command only reads from the service hosts it names.
+
+    Args:
+        words: An unwrapped simple command.
+
+    Returns:
+        True for ``curl``, ``wget``, HTTPie and xh making only GET or HEAD
+        requests, for ``open`` and for scripts in the repo's ``scripts/``.
+    """
+    head = os.path.basename(words[0])
+    if head == "curl":
+        return curl_reads(words[1:])
+    if head == "wget":
+        return wget_reads(words[1:])
+    if head in HTTPIE_CLIENTS:
+        return httpie_reads(words[1:])
+    return head in HOST_READERS or bool(REPO_SCRIPT.fullmatch(words[0]))
 
 
 def classify(command: str, depth: int = 0) -> str:
@@ -443,8 +553,9 @@ def classify(command: str, depth: int = 0) -> str:
 
     Every mention of ``railway`` must be accounted for: as part of a parsed
     read-only ``railway`` call, as an argument of a command that never executes
-    its arguments, as message text of a commit, PR or orchestration message, or
-    as a redirection target. Any mention left over makes the command a write.
+    its arguments, as message text of a commit, PR or orchestration message, as
+    a service hostname read by :func:`reads_hosts`, or as a redirection target.
+    Any mention left over makes the command a write.
 
     Args:
         command: The shell command about to run.
@@ -454,7 +565,7 @@ def classify(command: str, depth: int = 0) -> str:
         ``"none"`` when it never runs Railway, ``"read"`` when every Railway call
         is a parsed read-only call, ``"write"`` otherwise.
     """
-    if not mentions([command]):
+    if "railway" not in command:
         return "none"
     text = strip_comments(drop_inert_heredocs(command).replace("\\\n", ""))
     tokens = tokenize(text)
@@ -462,7 +573,7 @@ def classify(command: str, depth: int = 0) -> str:
         return "write"
     for a, b in SUBSTITUTION.findall(text):
         nested = a or b
-        if mentions([nested]) and classify(nested, depth + 1) != "read":
+        if "railway" in nested and classify(nested, depth + 1) != "read":
             return "write"
     found = "none"
     accounted = 0
@@ -492,6 +603,8 @@ def classify(command: str, depth: int = 0) -> str:
             accounted += mentions(raw)
         elif messages is not None:
             accounted += mentions(messages)
+        elif reads_hosts(words):
+            accounted += host_mentions(words)
     return "write" if accounted < mentions(tokens) else found
 
 

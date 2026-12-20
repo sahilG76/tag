@@ -123,7 +123,7 @@ describe("GET /v1/dev/products", () => {
     expect(res.status).toBe(404);
   });
 
-  it("answers 404 in production", async () => {
+  it("answers 404 in production without DEV_ROUTES_IN_PRODUCTION", async () => {
     const env = loadEnv({
       DATABASE_URL: "postgres://localhost:5432/tag_test",
       RAILWAY_ENVIRONMENT_ID: "prod-env-id",
@@ -134,5 +134,19 @@ describe("GET /v1/dev/products", () => {
     const res = await app.request("/v1/dev/products");
 
     expect(res.status).toBe(404);
+  });
+
+  it("serves products in production with DEV_ROUTES_IN_PRODUCTION=1", async () => {
+    const env = loadEnv({
+      DATABASE_URL: "postgres://localhost:5432/tag_test",
+      RAILWAY_ENVIRONMENT_ID: "prod-env-id",
+      PRODUCTION_ENVIRONMENT_ID: "prod-env-id",
+      DEV_ROUTES_IN_PRODUCTION: "1",
+    });
+    const app = plainApp(db, { minAppVersion: "0.0.0", devRoutes: devRoutesEnabled(env) });
+
+    const res = await app.request("/v1/dev/products");
+
+    expect(res.status).toBe(200);
   });
 });

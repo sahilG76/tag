@@ -14,6 +14,7 @@ const envSchema = z.object({
   RAILWAY_ENVIRONMENT_ID: z.string().optional(),
   PRODUCTION_ENVIRONMENT_ID: z.string().optional(),
   DEV_ROUTES: z.string().optional(),
+  DEV_ROUTES_IN_PRODUCTION: z.string().optional(),
 });
 
 /** Validated process environment for the API. */
@@ -33,17 +34,25 @@ export function loadEnv(source: NodeJS.ProcessEnv): Env {
 
 /**
  * Decides whether developer-only routes are mounted. It fails closed: on Railway they are mounted only when
- * `RAILWAY_ENVIRONMENT_ID` and `PRODUCTION_ENVIRONMENT_ID` are both set, non-empty and different. Off Railway
- * (no `RAILWAY_ENVIRONMENT_ID` at all) they are mounted only with an explicit `DEV_ROUTES=1`.
+ * `RAILWAY_ENVIRONMENT_ID` and `PRODUCTION_ENVIRONMENT_ID` are both set and non-empty, and either differ or
+ * production opts in with an explicit `DEV_ROUTES_IN_PRODUCTION=1`. Off Railway (no `RAILWAY_ENVIRONMENT_ID`
+ * at all) they are mounted only with an explicit `DEV_ROUTES=1`.
  *
  * @param env - The validated environment.
  * @returns Whether to mount developer-only routes.
  */
 export function devRoutesEnabled(
-  env: Pick<Env, "RAILWAY_ENVIRONMENT_ID" | "PRODUCTION_ENVIRONMENT_ID" | "DEV_ROUTES">,
+  env: Pick<
+    Env,
+    | "RAILWAY_ENVIRONMENT_ID"
+    | "PRODUCTION_ENVIRONMENT_ID"
+    | "DEV_ROUTES"
+    | "DEV_ROUTES_IN_PRODUCTION"
+  >,
 ): boolean {
   const current = env.RAILWAY_ENVIRONMENT_ID;
   if (current === undefined) return env.DEV_ROUTES === "1";
   const production = env.PRODUCTION_ENVIRONMENT_ID;
-  return current !== "" && Boolean(production) && current !== production;
+  if (current === "" || !production) return false;
+  return current !== production || env.DEV_ROUTES_IN_PRODUCTION === "1";
 }

@@ -1,12 +1,13 @@
 from collections.abc import Iterator
 from typing import Any
 
+import httpx
 import pytest
 from psycopg import Connection
 from streamlit.testing.v1 import AppTest
 
-from tag_pipeline import jobs
-from tag_pipeline.admin import sources
+from tag_pipeline import jobs, shopify
+from tag_pipeline.admin import bulk_add, sources
 from tag_pipeline.admin.main import APP_SCRIPT
 from tag_pipeline.admin.sources import NewSource
 
@@ -203,3 +204,60 @@ def test_import_health_shows_each_sources_last_run_and_errors(db: Connection) ->
     assert "New Brand" in _texts(app)
     assert "no import run yet" in _texts(app)
     assert "PermanentJobError: 404" in _texts(app)
+
+
+def test_bulk_adds_brands_and_shows_each_result(db: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    def store(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "shop.example.com" and request.url.path == "/products.json":
+            return httpx.Response(200, json={"products": [{"id": 1}]})
+        if request.url.host == "shop.example.com" and request.url.path == "/meta.json":
+            return httpx.Response(200, json={"name": "Shop Co"})
+        return httpx.Response(404)
+
+    real_client = shopify.client
+    monkeypatch.setattr(shopify, "client", lambda: real_client(httpx.MockTransport(store)))
+    app = _run(ADMIN)
+
+    app.text_area(key="bulk_domains").input("https://www.shop.example.com/\nblog.example.com\nnope")
+    _button(app, "Check and add").click().run()
+
+    [added] = sources.list_sources(db)
+    assert (added.name, added.domain) == ("Shop Co", "shop.example.com")
+    assert db.execute("select kind, payload from jobs").fetchall() == [("import_source", {"source_id": str(added.id)})]
+    assert "1 of 3 added, each with an import queued" in _texts(app)
+    assert app.dataframe[0].value.to_dict("records") == [
+        {"Domain": "shop.example.com", "Result": "Added", "Name": "Shop Co"},
+        {"Domain": "blog.example.com", "Result": "Not Shopify / no feed", "Name": ""},
+        {"Domain": "nope", "Result": "Not a domain", "Name": ""},
+    ]
+    assert app.button(key=f"import-{added.id}").label == "Import queued"
+
+
+def test_a_bulk_add_stopped_midway_keeps_the_lines_already_done(db: Connection) -> None:
+    app = AppTest.from_file(str(APP_SCRIPT), default_timeout=10)
+    app.user = ADMIN
+    app.session_state["bulk_lines"] = bulk_add.parse("shop.example.com\nblog.example.com\nnope")
+    app.session_state["bulk_results"] = [bulk_add.Result("shop.example.com", bulk_add.Outcome.ADDED, "Shop Co")]
+    app.session_state["bulk_running"] = True
+    app.session_state["bulk_started"] = True
+
+    app.run()
+
+    assert not app.exception
+    assert "Stopped after 1 of 3. The rest weren't checked; paste them again." in _texts(app)
+    assert app.dataframe[0].value.to_dict("records") == [
+        {"Domain": "shop.example.com", "Result": "Added", "Name": "Shop Co"}
+    ]
+    assert not _button(app, "Check and add").disabled
+
+
+def test_add_form_refuses_a_second_source_with_the_same_domain(db: Connection) -> None:
+    sources.add_source(db, NewSource(kind="shopify", name="Brand", domain="brand.example.com"))
+    app = _run(ADMIN)
+
+    app.text_input(key="add_name").input("Copy")
+    app.text_input(key="add_domain").input("https://www.brand.example.com/")
+    _button(app, "Add source").click().run()
+
+    assert "brand.example.com is already a source" in _texts(app)
+    assert [s.name for s in sources.list_sources(db)] == ["Brand"]

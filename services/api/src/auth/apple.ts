@@ -5,6 +5,9 @@ import { jwtVerify } from "jose";
 /** Apple's token endpoint, used to exchange an authorization code for a refresh token. */
 export const APPLE_TOKEN_URL = "https://appleid.apple.com/auth/token";
 
+/** Apple's revoke endpoint, used to revoke a refresh token when an account is deleted. */
+export const APPLE_REVOKE_URL = "https://appleid.apple.com/auth/revoke";
+
 /** How long a client secret is valid. Each one is signed when a request needs it. */
 export const APPLE_CLIENT_SECRET_LIFETIME_SECONDS = 5 * 60;
 
@@ -144,4 +147,62 @@ export async function exchangeAppleAuthorizationCode(
     refreshToken: body.refresh_token,
     subject: await verifiedSubject(body.id_token, bundleId),
   };
+}
+
+/** What Apple said to one revoke request. */
+export type AppleRevokeOutcome =
+  /** Apple revoked the token. */
+  | "revoked"
+  /** Apple answered `invalid_grant`: the token was already revoked or has expired. */
+  | "invalid_grant"
+  /** Apple refused our request with any other `4xx`, such as `invalid_client`: our credentials are wrong. */
+  | "misconfigured"
+  /** Apple failed or didn't answer in time; trying again later may work. */
+  | "unavailable";
+
+/**
+ * Revokes a Sign in with Apple refresh token for one client id, so the app no longer appears under
+ * the user's Apple ID. Never throws, and never logs the token or the client secret.
+ *
+ * @param key - The Sign in with Apple key.
+ * @param clientId - The client id the token may have been issued to: the bundle id or the Services ID.
+ * @param refreshToken - Apple's refresh token, decrypted.
+ * @param timeoutMs - How long to wait for Apple.
+ * @returns How Apple answered.
+ */
+export async function revokeAppleRefreshToken(
+  key: AppleSigningKey,
+  clientId: string,
+  refreshToken: string,
+  timeoutMs = APPLE_TOKEN_TIMEOUT_MS,
+): Promise<AppleRevokeOutcome> {
+  let response: Response;
+  try {
+    response = await fetch(APPLE_REVOKE_URL, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: appleClientSecret(key, clientId),
+        token: refreshToken,
+        token_type_hint: "refresh_token",
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    return "unavailable";
+  }
+  if (response.ok) return "revoked";
+  const body = (await response.json().catch(() => ({}))) as { error?: unknown };
+  if (response.status >= 500 || response.status === 429) {
+    console.error("apple token revoke failed", { status: response.status });
+    return "unavailable";
+  }
+  if (body.error === "invalid_grant") return "invalid_grant";
+  console.error("apple token revoke refused", {
+    status: response.status,
+    code: typeof body.error === "string" ? body.error : "unknown",
+  });
+  return "misconfigured";
 }

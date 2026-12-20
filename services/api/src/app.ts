@@ -3,12 +3,18 @@ import { cors } from "hono/cors";
 import { type AppleConfig, AUTH_BASE_PATH, type Auth } from "./auth/auth.js";
 import type { Db } from "./db.js";
 import { appVersion } from "./middleware/app-version.js";
+import type { PhotoStore } from "./photos.js";
+import { FixedWindowLimiter } from "./rate-limit.js";
 import { BEARER_AUTH } from "./routes/define-route.js";
 import { devProductRoutes } from "./routes/dev-products.js";
 import { healthRoutes } from "./routes/health.js";
 import { meRoutes } from "./routes/me.js";
 import { outRoutes } from "./routes/out.js";
 import { productRoutes } from "./routes/products.js";
+import { tasteRoutes } from "./routes/taste.js";
+import { usernameRoutes } from "./routes/usernames.js";
+
+const USERNAME_CHECKS_PER_MINUTE = 60;
 
 /** Dependencies the API is built from. */
 export interface AppDeps {
@@ -21,15 +27,28 @@ export interface AppDeps {
   minAppVersion: string;
   /** Whether to mount developer-only routes such as `/v1/dev/products`, and `/v1/products/{id}` until sessions exist. */
   devRoutes: boolean;
+  /** Where profile photos are uploaded. Without one, `POST /v1/me/photo` answers `503`. */
+  photos?: PhotoStore | null;
+  /** Limits username availability checks per user. Defaults to 60 a minute. */
+  usernameLimiter?: FixedWindowLimiter;
 }
 
 /**
  * Builds the API application: Better Auth under `/api/auth` and every other route under `/v1`.
  *
- * @param deps - The database, sign-in, allowed web origins, the minimum accepted app version and whether to mount developer-only routes.
+ * @param deps - The database, sign-in, allowed web origins, the minimum accepted app version, whether to mount developer-only routes, the photo store and the username check limiter.
  * @returns The Hono app, ready to serve or to generate OpenAPI from.
  */
-export function createApp({ db, auth, apple, webOrigins, minAppVersion, devRoutes }: AppDeps) {
+export function createApp({
+  db,
+  auth,
+  apple,
+  webOrigins,
+  minAppVersion,
+  devRoutes,
+  photos = null,
+  usernameLimiter = new FixedWindowLimiter(USERNAME_CHECKS_PER_MINUTE, 60_000),
+}: AppDeps) {
   const v1 = new OpenAPIHono();
   v1.openAPIRegistry.registerComponent("securitySchemes", BEARER_AUTH, {
     type: "http",
@@ -39,8 +58,10 @@ export function createApp({ db, auth, apple, webOrigins, minAppVersion, devRoute
   });
   v1.use("*", appVersion(minAppVersion));
   v1.route("/", healthRoutes(db));
-  v1.route("/", meRoutes({ db, auth, apple }));
+  v1.route("/", meRoutes({ db, auth, apple, photos }));
+  v1.route("/", usernameRoutes({ db, auth, limiter: usernameLimiter }));
   v1.route("/", outRoutes({ db, auth }));
+  v1.route("/", tasteRoutes({ db, auth }));
   if (devRoutes) {
     v1.route("/", devProductRoutes(db));
     v1.route("/", productRoutes(db));

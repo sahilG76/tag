@@ -51,6 +51,7 @@ The two `openapi:*` scripts also run from the repo root. Regenerate and commit t
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | unset | The Sign in with Apple key (`.p8` PEM text). Signs client secrets for web sign-in and for storing Apple's refresh token |
 | `GOOGLE_IOS_CLIENT_ID` | unset | The iOS OAuth client id. Turns on Google sign-in from the app |
 | `GOOGLE_WEB_CLIENT_ID`, `GOOGLE_WEB_CLIENT_SECRET` | unset | The web OAuth client. Turns on Google sign-in on web |
+| `IMAGES_BUCKET`, `IMAGES_ENDPOINT`, `IMAGES_REGION`, `IMAGES_ACCESS_KEY_ID`, `IMAGES_SECRET_ACCESS_KEY` | from `.railway/railway.ts` | The `images` bucket and a read-write key. All five turn on profile photo uploads; without them `POST /v1/me/photo` answers `503` |
 
 ## Sign-in
 
@@ -65,6 +66,16 @@ Tests verify real ID tokens against mocked provider keys (`test/auth.ts`); nothi
 ## Routes
 
 Every route is defined with `defineRoute` and registered on a `createRouter()` router (`src/routes/define-route.ts`) under `/v1`. `defineRoute` adds the shared `400` (`BadRequest`: `invalid_app_version` or `invalid_request`) and `426` responses to the spec and throws if a route declares its own; `createRouter` answers request validation failures with the `invalid_request` body. Requests without the header pass through; a header that is not `MAJOR.MINOR[.PATCH]` gets `400`.
+
+### Profile routes
+
+Per [Tech Spec §3 and §5.3](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de). All need a session.
+
+- `GET /v1/me` returns `Me`: `id`, `username` (null until the profile exists), `name` (the Apple or Google name until then), `pronouns`, `photoKey` and `onboardingStep` (`profile`, `phone`, `taste`, `friends`, `done`; `profile` until set).
+- `PUT /v1/me/username` sets the username, and on the first call makes the profile. Usernames are 3–20 characters of `a–z 0–9 . _`, case-insensitive; input is trimmed, lowercased and stripped of a leading `@` before checking. They change any time (Q13). `422 username_invalid` or `409 username_taken`, both with up to 3 free `suggestions`.
+- `GET /v1/usernames/{username}/available` is the live check: `available`, `reason` (`invalid`, `taken` or null) and `suggestions`. Your own username counts as available. 60 checks a minute per user, counted in memory per replica, then `429` with `Retry-After`.
+- `PATCH /v1/me` changes `name` (1–50 characters), `pronouns` (1–30, or null), `photoKey` (or null) and `onboardingStep`. Needs the profile (`409 profile_required`).
+- `POST /v1/me/photo` with `contentType` (`image/jpeg`, `image/png`, `image/heic`) and the exact `contentLength` (at most 5 MB) returns a pre-signed `PUT` to the images bucket under `u/<userId>/<random>.<ext>`, valid for 10 minutes. The type, size and cache lifetime are signed, so send `headers` as given. After the upload, `PATCH /v1/me` with `photoKey`: the API checks the key is the user's own and the object exists (`422 photo_not_found`).
 
 ### Product routes
 

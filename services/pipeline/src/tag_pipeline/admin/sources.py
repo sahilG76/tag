@@ -19,8 +19,31 @@ class SourceNotFoundError(LookupError):
     """No source has the given id."""
 
 
+class SourceExistsError(ValueError):
+    """A source with that domain already exists."""
+
+
 class SourcePausedError(RuntimeError):
     """A paused source cannot be imported."""
+
+
+def bare_domain(value: str) -> str:
+    """Reduce a domain or URL to its bare host, without scheme, path, query string or `www.`.
+
+    Args:
+        value: A domain such as `brand.com`, or a URL such as `https://www.brand.com/shop?ref=x`.
+
+    Returns:
+        The host, lower case.
+
+    Raises:
+        ValueError: It doesn't look like a domain.
+    """
+    value = value.strip().lower()
+    host = urlsplit(value if "//" in value else f"//{value}").hostname or ""
+    if "." not in host:
+        raise ValueError("Domain must look like brand.com")
+    return host.removeprefix("www.")
 
 
 class NewSource(BaseModel):
@@ -51,11 +74,7 @@ class NewSource(BaseModel):
     @field_validator("domain")
     @classmethod
     def _bare_domain(cls, value: str) -> str:
-        value = value.strip().lower()
-        host = urlsplit(value if "//" in value else f"//{value}").hostname or ""
-        if "." not in host:
-            raise ValueError("Domain must look like brand.com")
-        return host.removeprefix("www.")
+        return bare_domain(value)
 
     @field_validator("feed_url", "permission_note")
     @classmethod
@@ -85,7 +104,7 @@ def list_sources(conn: Connection) -> list[Sources]:
 
 
 def add_source(conn: Connection, source: NewSource) -> Sources:
-    """Add an active source.
+    """Add an active source, unless one with the same domain exists.
 
     Args:
         conn: Database connection.
@@ -93,17 +112,22 @@ def add_source(conn: Connection, source: NewSource) -> Sources:
 
     Returns:
         The new row.
+
+    Raises:
+        SourceExistsError: A source with that domain already exists.
     """
     with conn.cursor(row_factory=class_row(Sources)) as cur:
         row = cur.execute(
             """
             insert into sources (kind, name, domain, feed_url, permission_note)
             values (%s, %s, %s, %s, %s)
+            on conflict (lower(domain)) do nothing
             returning *
             """,
             (source.kind, source.name, source.domain, source.feed_url, source.permission_note),
         ).fetchone()
-    assert row is not None
+    if row is None:
+        raise SourceExistsError(source.domain)
     return row
 
 

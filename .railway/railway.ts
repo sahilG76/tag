@@ -66,6 +66,9 @@ export default defineRailway(() => {
       GOOGLE_IOS_CLIENT_ID: preserve(),
       GOOGLE_WEB_CLIENT_ID: preserve(),
       GOOGLE_WEB_CLIENT_SECRET: preserve(),
+      ...imagesBucket,
+      IMAGES_ACCESS_KEY_ID: ref(images, "ACCESS_KEY_ID"),
+      IMAGES_SECRET_ACCESS_KEY: ref(images, "SECRET_ACCESS_KEY"),
     },
   });
 

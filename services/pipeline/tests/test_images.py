@@ -1,5 +1,9 @@
 import hashlib
+import threading
+import time
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from io import BytesIO
 from typing import Any
 from uuid import UUID
@@ -162,8 +166,8 @@ Copy = Callable[..., images.CopyReport]
 
 @pytest.fixture
 def copy(db: Connection, store: FakeStore, shop: Shop) -> Copy:
-    def run(after: UUID | None = None, limit: int = images.BATCH_SIZE) -> images.CopyReport:
-        return images.copy_batch(db, store, after, limit, transport=shop.transport())
+    def run(cursor: images.CopyCursor | None = None, limit: int = images.BATCH_SIZE) -> images.CopyReport:
+        return images.copy_batch(db, store, cursor, limit, transport=shop.transport())
 
     return run
 
@@ -177,7 +181,7 @@ def test_copies_main_photo_at_four_widths_and_extras_at_two(
 
     report = copy()
 
-    assert (report.copied, report.failed, report.deferred, report.next_after) == (1, 0, 0, None)
+    assert (report.copied, report.failed, report.deferred, report.next) == (1, 0, 0, None)
     row = stored(db, "1")
     assert (row["image_key"], row["image_w"], row["image_h"]) == (key_of(main), 2000, 3000)
     assert row["blurhash"] and len(row["blurhash"]) == 4 + 2 * 4 * 3
@@ -367,16 +371,178 @@ def test_unlisted_products_are_skipped(db: Connection, source_id: UUID, shop: Sh
     assert (report.copied, report.failed, shop.requests) == (0, 0, [])
 
 
-def test_batches_continue_after_the_last_id(db: Connection, source_id: UUID, shop: Shop, copy: Copy) -> None:
+def test_batches_continue_after_the_last_product(db: Connection, source_id: UUID, shop: Shop, copy: Copy) -> None:
     shop.files = {f"https://cdn.example.com/{n}.jpg": photo(400, 500, (n * 50, 0, 0)) for n in range(3)}
     write_feed(db, source_id, [product(str(n), [f"https://cdn.example.com/{n}.jpg"]) for n in range(3)])
-    shop.files["https://cdn.example.com/0.jpg"] = 503
+    newest = max(range(3), key=lambda n: stored(db, str(n))["id"])
+    shop.files[f"https://cdn.example.com/{newest}.jpg"] = 503
 
     first = copy(limit=2)
-    second = copy(after=first.next_after, limit=2)
+    second = copy(cursor=first.next, limit=2)
 
-    assert (first.deferred, first.copied, first.next_after is not None) == (1, 1, True)
-    assert (second.copied, second.next_after) == (1, None)
+    assert (first.deferred, first.copied, first.next is not None) == (1, 1, True)
+    assert (second.copied, second.next) == (1, None)
+
+
+def test_products_without_an_image_go_first_newest_first(
+    db: Connection, source_id: UUID, shop: Shop, copy: Copy
+) -> None:
+    shop.files = {f"https://cdn.example.com/{name}.jpg": photo(400, 500) for name in ("old", "old2", "a", "b")}
+    write_feed(db, source_id, [product("old", ["https://cdn.example.com/old.jpg"])])
+    copy()
+    feed = [product("old", ["https://cdn.example.com/old2.jpg"])]
+    for name in ("a", "b"):
+        feed.append(product(name, [f"https://cdn.example.com/{name}.jpg"]))
+        write_feed(db, source_id, feed)
+
+    order: list[str] = []
+    cursor: images.CopyCursor | None = None
+    for _ in range(3):
+        shop.requests.clear()
+        report = copy(cursor=cursor, limit=1)
+        order.extend(url.rsplit("/", 1)[1].removesuffix(".jpg") for url in shop.requests)
+        cursor = report.next
+
+    assert order == ["b", "a", "old2"]
+
+
+def stores(db: Connection, count: int) -> list[UUID]:
+    ids: list[UUID] = []
+    for n in range(count):
+        row = db.execute(
+            "insert into sources (kind, name, domain) values ('shopify', %s, %s) returning id",
+            (f"Store {n}", f"store{n}.example.com"),
+        ).fetchone()
+        assert row is not None
+        ids.append(row[0])
+    return ids
+
+
+class Tracker:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.in_flight: Counter[str] = Counter()
+        self.peak: Counter[str] = Counter()
+
+    @contextmanager
+    def track(self, *names: str) -> Iterator[None]:
+        with self.lock:
+            for name in names:
+                self.in_flight[name] += 1
+                self.peak[name] = max(self.peak[name], self.in_flight[name])
+        try:
+            yield
+        finally:
+            with self.lock:
+                for name in names:
+                    self.in_flight[name] -= 1
+
+
+def write_stores(db: Connection, store_count: int, per_store: int) -> None:
+    for n, sid in enumerate(stores(db, store_count)):
+        write_feed(
+            db,
+            sid,
+            [product(f"{n}-{m}", [f"https://cdn{n}.example.com/{m}.jpg"]) for m in range(per_store)],
+        )
+
+
+def test_copies_several_stores_at_once_and_at_most_two_products_of_one_store(db: Connection, store: FakeStore) -> None:
+    body = photo(400, 500)
+    tracker = Tracker()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        with tracker.track("all", request.url.host):
+            time.sleep(0.05)
+        return httpx.Response(200, content=body, headers={"Content-Type": "image/jpeg"})
+
+    write_stores(db, 4, 4)
+
+    report = images.copy_batch(db, store, transport=httpx.MockTransport(handle))
+
+    per_store = max(count for host, count in tracker.peak.items() if host != "all")
+    assert (report.copied, tracker.peak["all"], per_store) == (16, images.CONCURRENCY, images.PER_STORE_CONCURRENCY)
+
+
+def test_decodes_at_most_two_photos_at_once(
+    db: Connection, store: FakeStore, shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tracker = Tracker()
+    decode = images.decode
+
+    def slow_decode(data: bytes) -> Image.Image:
+        with tracker.track("decode"):
+            time.sleep(0.05)
+            return decode(data)
+
+    monkeypatch.setattr(images, "decode", slow_decode)
+    shop.files = {f"https://cdn{n}.example.com/{m}.jpg": photo(400, 500) for n in range(4) for m in range(4)}
+    write_stores(db, 4, 4)
+
+    report = images.copy_batch(db, store, transport=shop.transport())
+
+    assert (report.copied, tracker.peak["decode"]) == (16, images.DECODE_CONCURRENCY)
+
+
+def test_picks_walk_the_primary_key_backwards_without_sorting(db: Connection, source_id: UUID) -> None:
+    db.execute(
+        """
+        insert into products (source_id, external_id, title, store_name, url, currency, source_images, image_key)
+        select %s, n::text, 'Product', 'Example Goods', 'https://shop.example.com', 'USD', '[]'::jsonb,
+          case when n %% 2 = 0 then 'p/x' end
+        from generate_series(1, 20000) n
+        """,
+        (source_id,),
+    )
+    db.execute("analyze products")
+
+    plans = [
+        "\n".join(
+            row[0]
+            for row in db.execute(
+                "explain " + images._PICK, {"has_image": has_image, "before": images._TOP, "limit": images.BATCH_SIZE}
+            ).fetchall()
+        )
+        for has_image in (False, True)
+    ]
+
+    assert all("Index Scan Backward using products_pkey" in plan and "Sort" not in plan for plan in plans), plans
+
+
+def test_a_product_imported_during_a_run_starts_one_new_run(
+    db: Connection, source_id: UUID, shop: Shop, copy: Copy
+) -> None:
+    shop.files = {"https://cdn.example.com/a.jpg": photo(400, 500), "https://cdn.example.com/b.jpg": 503}
+    write_feed(db, source_id, [product("a", ["https://cdn.example.com/a.jpg"])])
+
+    reports = [copy(limit=1)]
+    write_feed(
+        db,
+        source_id,
+        [product("a", ["https://cdn.example.com/a.jpg"]), product("b", ["https://cdn.example.com/b.jpg"])],
+    )
+    while reports[-1].next is not None and len(reports) < 10:
+        reports.append(copy(cursor=reports[-1].next, limit=1))
+
+    restarted = [report.next for report in reports if report.next is not None and report.next.before is None]
+    assert [(r.copied, r.deferred) for r in reports] == [(1, 0), (0, 0), (0, 1), (0, 0)]
+    assert len(restarted) == 1
+    assert reports[-1].next is None
+
+
+def test_an_unexpected_error_stops_starting_products_and_raises(db: Connection, shop: Shop) -> None:
+    class BrokenStore(FakeStore):
+        def put(self, key: str, body: bytes) -> None:
+            raise RuntimeError("bucket is down")
+
+    shop.files = {f"https://cdn{n}.example.com/{m}.jpg": photo(400, 500) for n in range(4) for m in range(8)}
+    write_stores(db, 4, 8)
+
+    with pytest.raises(RuntimeError, match="bucket is down"):
+        images.copy_batch(db, BrokenStore(), transport=shop.transport())
+
+    assert len(shop.requests) < 32
+    assert db.execute("select count(*) from products where images_source is not null").fetchone() == (0,)
 
 
 def test_nothing_is_written_when_the_import_changed_the_photos_meanwhile(

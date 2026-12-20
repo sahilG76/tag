@@ -3,10 +3,11 @@ from uuid import uuid7
 
 import pytest
 from psycopg import Connection
+from psycopg.errors import UniqueViolation
 from pydantic import ValidationError
 
 from tag_pipeline.admin import sources
-from tag_pipeline.admin.sources import NewSource, SourceNotFoundError, SourcePausedError
+from tag_pipeline.admin.sources import NewSource, SourceExistsError, SourceNotFoundError, SourcePausedError
 
 
 @pytest.fixture
@@ -15,8 +16,8 @@ def db(conn: Connection) -> Iterator[Connection]:
     yield conn
 
 
-def _shopify(name: str = "Brand") -> NewSource:
-    return NewSource(kind="shopify", name=name, domain="brand.example.com")
+def _shopify(name: str = "Brand", domain: str = "brand.example.com") -> NewSource:
+    return NewSource(kind="shopify", name=name, domain=domain)
 
 
 def test_normalizes_domain() -> None:
@@ -99,7 +100,7 @@ def test_unknown_source_is_an_error(db: Connection) -> None:
 
 def test_import_now_enqueues_one_job_per_source(db: Connection) -> None:
     first = sources.add_source(db, _shopify("First"))
-    second = sources.add_source(db, _shopify("Second"))
+    second = sources.add_source(db, _shopify("Second", "second.example.com"))
 
     job_id = sources.import_now(db, first.id)
 
@@ -127,3 +128,13 @@ def test_paused_source_cannot_import(db: Connection) -> None:
     with pytest.raises(SourcePausedError):
         sources.import_now(db, source.id)
     assert db.execute("select count(*) from jobs").fetchone() == (0,)
+
+
+def test_refuses_a_second_source_with_the_same_domain(db: Connection) -> None:
+    sources.add_source(db, _shopify("First"))
+
+    with pytest.raises(SourceExistsError):
+        sources.add_source(db, NewSource(kind="shopify", name="Second", domain="https://www.BRAND.example.com/"))
+    with pytest.raises(UniqueViolation):
+        db.execute("insert into sources (kind, name, domain) values ('shopify', 'Raw', 'Brand.Example.com')")
+    assert [s.name for s in sources.list_sources(db)] == ["First"]

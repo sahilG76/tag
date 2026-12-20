@@ -22,7 +22,8 @@ def db(conn: Connection, database_url: str, monkeypatch: pytest.MonkeyPatch) -> 
 
 def _source(db: Connection, name: str) -> UUID:
     row = db.execute(
-        "insert into sources (kind, name, domain) values ('shopify', %s, 'shop.example.com') returning id", (name,)
+        "insert into sources (kind, name, domain) values ('shopify', %s, %s) returning id",
+        (name, f"{name.lower().replace(' ', '-')}.example.com"),
     ).fetchone()
     assert row is not None
     source_id: UUID = row[0]

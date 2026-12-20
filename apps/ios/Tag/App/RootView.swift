@@ -25,7 +25,7 @@ struct RootView: View {
             }
             Tab("Profile", systemImage: "square.grid.2x2", value: AppTab.profile) {
                 SentryTracedView("Profile") {
-                    ProfileView()
+                    ProfileView { selection = .explore }
                 }
             }
         }

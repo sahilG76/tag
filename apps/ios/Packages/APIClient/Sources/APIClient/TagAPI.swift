@@ -27,8 +27,27 @@ public enum TagAPI {
     ) -> Client {
         Client(
             serverURL: serverURL,
+            configuration: Configuration(dateTranscoder: APIDateTranscoder()),
             transport: transport,
             middlewares: [AppHeadersMiddleware(appVersion: appVersion, tokenProvider: tokenProvider, onTokenRejected: onTokenRejected)]
         )
+    }
+}
+
+/// Reads the API's dates with or without fractional seconds, such as JavaScript's `toISOString()`, and writes them with milliseconds.
+struct APIDateTranscoder: DateTranscoder {
+    private static let fractional = ISO8601DateTranscoder.iso8601WithFractionalSeconds
+    private static let whole = ISO8601DateTranscoder.iso8601
+
+    func encode(_ date: Date) throws -> String {
+        try Self.fractional.encode(date)
+    }
+
+    func decode(_ dateString: String) throws -> Date {
+        do {
+            return try Self.fractional.decode(dateString)
+        } catch {
+            return try Self.whole.decode(dateString)
+        }
     }
 }

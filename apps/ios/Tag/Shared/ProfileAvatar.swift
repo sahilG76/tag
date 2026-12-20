@@ -1,0 +1,54 @@
+import DesignTokens
+import NukeUI
+import SwiftUI
+
+/// A round profile photo from the image CDN, or the name's initial on lavender when there is no photo.
+struct ProfileAvatar: View {
+    let name: String
+    let photoKey: String?
+    let size: CGFloat
+
+    /// The square sizes, in pixels, the pipeline makes of each profile photo.
+    enum PhotoWidth: Int {
+        case small = 96
+        case medium = 240
+        case large = 480
+    }
+
+    /// The URL of one of a profile photo's sizes.
+    ///
+    /// - Parameters:
+    ///   - photoKey: The photo's prefix from `GET /v1/me`.
+    ///   - width: One of the sizes the pipeline makes.
+    ///   - base: The CDN origin, from the `TagImageBaseURL` Info.plist key by default.
+    /// - Returns: `<base>/<photoKey>/<width>.webp`, or `nil` when the build has no CDN configured.
+    static func url(photoKey: String, width: PhotoWidth, base: URL? = ProductImage.cdnBaseURL) -> URL? {
+        base?.appending(path: photoKey).appending(path: "\(width.rawValue).webp")
+    }
+
+    var body: some View {
+        initials
+            .overlay {
+                if let photoKey, let url = Self.url(photoKey: photoKey, width: size > 48 ? .medium : .small) {
+                    LazyImage(url: url) { state in
+                        if let image = state.image {
+                            image.resizable().scaledToFill()
+                        }
+                    }
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            .accessibilityHidden(true)
+    }
+
+    private var initials: some View {
+        Circle()
+            .fill(Theme.colors.lavender)
+            .overlay {
+                Text(name.first.map { String($0).uppercased() } ?? "")
+                    .font(.custom(Theme.Typography.family, size: size * 0.4).weight(.bold))
+                    .foregroundStyle(Theme.colors.ink)
+            }
+    }
+}

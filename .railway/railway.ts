@@ -95,6 +95,7 @@ export default defineRailway(() => {
       ...imagesBucket,
       IMAGES_ACCESS_KEY_ID: ref(images, "ACCESS_KEY_ID"),
       IMAGES_SECRET_ACCESS_KEY: ref(images, "SECRET_ACCESS_KEY"),
+      ANTHROPIC_API_KEY: preserve(),
     },
   });
 

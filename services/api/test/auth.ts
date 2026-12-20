@@ -122,8 +122,15 @@ export async function mockProviders(): Promise<ProviderMock> {
       headers: { "content-type": "application/json" },
     });
 
+  const untilAborted = (signal: AbortSignal) =>
+    new Promise<Response>((_, reject) => {
+      if (signal.aborted) reject(signal.reason);
+      signal.addEventListener("abort", () => reject(signal.reason));
+    });
+
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(input, init);
+    const signal = init?.signal ?? request.signal;
     const url = request.url.split("?")[0];
     if (url === APPLE_KEYS_URL) return json({ keys: [apple.jwk] });
     if (url === GOOGLE_CERTS_URL) return json({ keys: [google.jwk] });
@@ -131,9 +138,7 @@ export async function mockProviders(): Promise<ProviderMock> {
       const body = new URLSearchParams(await request.text());
       mock.revokeRequests.push(body);
       if (mock.appleRevokeHangs) {
-        return new Promise<Response>((_, reject) => {
-          request.signal.addEventListener("abort", () => reject(request.signal.reason));
-        });
+        return untilAborted(signal);
       }
       const response =
         mock.appleRevokeResponseFor[body.get("client_id") ?? ""] ?? mock.appleRevokeResponse;
@@ -143,9 +148,7 @@ export async function mockProviders(): Promise<ProviderMock> {
       mock.tokenRequests.push({ url, body: new URLSearchParams(await request.text()) });
       if (url === APPLE_TOKEN_URL) {
         if (mock.appleTokenHangs) {
-          return new Promise<Response>((_, reject) => {
-            request.signal.addEventListener("abort", () => reject(request.signal.reason));
-          });
+          return untilAborted(signal);
         }
         return json(mock.appleTokenResponse.body, mock.appleTokenResponse.status);
       }

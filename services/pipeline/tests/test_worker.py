@@ -11,7 +11,7 @@ from psycopg import Connection
 from tag_pipeline import worker
 from tag_pipeline.config import Settings
 from tag_pipeline.handlers import HANDLERS, Handler
-from tag_pipeline.jobs import PermanentJobError, claim, complete, enqueue
+from tag_pipeline.jobs import MAX_ATTEMPTS, PermanentJobError, claim, complete, enqueue
 from tag_pipeline.liveness import Liveness
 from tag_pipeline.schema import Jobs
 from tag_pipeline.worker import ConnectionLost, connect, run, run_once, watch
@@ -112,12 +112,23 @@ def test_run_once_fails_a_permanent_error_without_retry(conn: Connection, lock_c
     assert status_of(conn, "flaky")[:2] == ("failed", 1)
 
 
-def test_run_once_fails_an_unknown_kind(conn: Connection, lock_conn: Connection) -> None:
+def test_run_once_releases_an_unknown_kind_for_retry(conn: Connection, lock_conn: Connection) -> None:
     enqueue(conn, "no_such_kind")
 
     run_once(conn, lock_conn)
 
-    assert status_of(conn, "no_such_kind") == ("failed", 1, "unknown job kind 'no_such_kind'")
+    assert status_of(conn, "no_such_kind") == ("queued", 1, "unknown job kind 'no_such_kind'")
+    run_after = conn.execute("select run_after > now() from jobs where kind = 'no_such_kind'").fetchone()
+    assert run_after == (True,)
+
+
+def test_run_once_fails_an_unknown_kind_once_out_of_attempts(conn: Connection, lock_conn: Connection) -> None:
+    enqueue(conn, "no_such_kind")
+    conn.execute("update jobs set attempts = %s - 1 where kind = 'no_such_kind'", (MAX_ATTEMPTS,))
+
+    run_once(conn, lock_conn)
+
+    assert status_of(conn, "no_such_kind") == ("failed", MAX_ATTEMPTS, "unknown job kind 'no_such_kind'")
 
 
 def test_run_processes_a_job_enqueued_from_sql_until_stopped(conn: Connection, database_url: str) -> None:

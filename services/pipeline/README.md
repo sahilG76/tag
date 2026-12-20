@@ -16,7 +16,7 @@ All four build from [`Dockerfile`](Dockerfile) with the repo root as the build c
 ## Jobs
 
 - **Enqueue** from Python with `jobs.enqueue`, or from SQL: `insert into jobs (kind, payload) values ('heartbeat', '{}')`.
-- **Handlers** live in `handlers.HANDLERS`, keyed by `kind`. A job with an unknown kind fails at once.
+- **Handlers** live in `handlers.HANDLERS`, keyed by `kind`. A job with an unknown kind is released for retry like a failure, so a worker still running an older deploy leaves new kinds for the new one; it fails once out of attempts.
 - **Retries:** a handler that raises is retried up to 5 attempts, waiting 30 s, then doubling up to 1 hour. The traceback is stored in `jobs.error`. Raise `PermanentJobError` to fail without retrying.
 - **Long jobs:** while a handler runs, the worker renews the job's `locked_at` every 30 s on a second connection.
 - **Crashed workers:** a `running` job whose lock is over 15 minutes old is claimed again, counting as an attempt; one already out of attempts is marked failed.
@@ -52,7 +52,7 @@ Per [Tech Spec §4.2](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968
 - **Keys:** `p/<sha256 of the source bytes>` in `image_key` and `product_images.key`; each width is `<key>/<width>.webp`. A photo already in the bucket isn't encoded again, and a changed photo gets a new key while the old objects stay.
 - **Failures:** a photo that can't be fetched or decoded in a way retrying won't fix (a 4xx other than 429, not an image, over 25 MB or 60 megapixels, not https) is skipped: the product keeps its previous main image and is not retried until the feed changes its photos. A 429, 5xx or network error leaves the product for the next run. A bucket error fails the job, which retries.
 - **Retention (`prune_images`, daily):** every key in use is marked used; images unused for 90 days are deleted. `stored_images` records every key before its upload.
-- **Serving (`img` service, `img_proxy.py`):** Railway buckets can't be public, so a small proxy reads them with read-only credentials. `GET`/`HEAD` of `/p/<sha256>/<width>.webp` and of profile photo sizes `/u/<user id>/<32 hex>/<96|240|480>.webp` only, query strings ignored, `Cache-Control: public, max-age=31536000, immutable`. A missing profile photo size is an uncached 404, since its sizes appear a moment after it is set; any other path, or a missing product image, is a 404 cached for 60 s; a bucket error is an uncached 502. Nothing lists the bucket. Clients load `https://img.<domain>/<key>/<width>.webp`.
+- **Serving (`img` service, `img_proxy.py`):** Railway buckets can't be public, so a small proxy reads them with read-only credentials. `GET`/`HEAD` of `/p/<sha256>/<width>.webp` and of profile photo sizes `/u/<user id>/<32 hex>/<96|240|480>.webp` only, query strings ignored, `Cache-Control: public, max-age=31536000, immutable`. A missing profile photo size is a 404 cached for 5 s, since its sizes appear about a second after it is set; any other path, or a missing product image, is a 404 cached for 60 s; a bucket error is an uncached 502. Nothing lists the bucket. Clients load `https://img.<domain>/<key>/<width>.webp`.
 
 Run by hand with `insert into jobs (kind) values ('copy_images')`.
 

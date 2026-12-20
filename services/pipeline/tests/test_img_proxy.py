@@ -107,11 +107,11 @@ def test_serves_a_profile_photo_size(base: str) -> None:
     assert response.headers["Cache-Control"] == "public, max-age=31536000, immutable"
 
 
-def test_a_profile_photo_not_resized_yet_is_an_uncached_404(base: str) -> None:
+def test_a_profile_photo_not_resized_yet_is_a_404_cached_for_5_seconds(base: str) -> None:
     response = httpx.get(f"{base}/{PHOTO}/96.webp")
 
     assert response.status_code == 404
-    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Cache-Control"] == "public, max-age=5"
 
 
 def test_writes_are_not_allowed(base: str) -> None:

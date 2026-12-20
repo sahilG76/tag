@@ -633,6 +633,22 @@ describe("profile photo", () => {
     expect(await res.json()).toEqual({ error: "photo_not_found" });
   });
 
+  it("answers a null photoKey while the stored key is in an older format", async () => {
+    const { app } = testApp(db, mock);
+    const client = await signIn(app);
+    await putUsername(client, uniqueUsername());
+    await db
+      .updateTable("profiles")
+      .set({ photo_key: `u/${client.id}/${"a".repeat(32)}.jpg` })
+      .where("user_id", "=", client.id)
+      .execute();
+
+    const res = await client.request("/v1/me");
+
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { photoKey: string | null }).photoKey).toBeNull();
+  });
+
   it("refuses another user's photo key", async () => {
     const photos = new FakePhotoStore();
     const { app } = testApp(db, mock, {}, { photos });

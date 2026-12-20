@@ -13,7 +13,7 @@ from tag_pipeline.storage import CACHE_CONTROL, CONTENT_TYPE, BucketSettings, Im
 log = logging.getLogger(__name__)
 
 MISSING_CACHE_CONTROL = "public, max-age=60"
-MISSING_PROFILE_PHOTO_CACHE_CONTROL = "no-store"
+MISSING_PROFILE_PHOTO_CACHE_CONTROL = "public, max-age=5"
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -66,7 +66,7 @@ class ImageProxy(ThreadingHTTPServer):
     `GET` and `HEAD` only. A path must be a sized product image key (`/p/<sha256>/<width>.webp`) or a sized
     profile photo key (`/u/<user id>/<32 hex>/<96|240|480>.webp`); query strings are ignored, and a profile
     photo's `original` is never served. Found images are cacheable for a year as immutable. A missing profile
-    photo is a 404 that is never cached, since its sizes appear moments after it is set; anything else is a
+    photo is a 404 cached for 5 seconds, since its sizes appear about a second after it is set; anything else is a
     404 cached for a minute.
     A bucket error is a 502 that is never cached. `GET /health` answers 200. Nothing lists the bucket.
     """

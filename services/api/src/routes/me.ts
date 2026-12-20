@@ -308,7 +308,8 @@ async function loadMe(db: Db, user: SessionUser): Promise<Me> {
     username: profile?.username ?? null,
     name: profile?.name ?? user.name,
     pronouns: profile?.pronouns ?? null,
-    photoKey: profile?.photo_key ?? null,
+    photoKey:
+      profile?.photo_key && isOwnPhotoKey(user.id, profile.photo_key) ? profile.photo_key : null,
     onboardingStep: profile?.onboarding_step ?? "profile",
   };
 }

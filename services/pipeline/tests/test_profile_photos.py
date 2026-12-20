@@ -125,6 +125,18 @@ def test_a_missing_or_unreadable_upload_is_permanent(conn: Connection) -> None:
         profile_photos.process(conn, store, key)
 
 
+@pytest.mark.parametrize("keep", [0.5, 0.95])
+def test_a_truncated_heic_upload_is_permanent(conn: Connection, keep: float) -> None:
+    key = user_with_photo(conn)
+    heic = encoded(800, 600, "HEIF")
+    store = FakeStore()
+    store.objects[profile_photos.original_key(key)] = heic[: int(len(heic) * keep)]
+
+    with pytest.raises(PermanentImageError):
+        profile_photos.process(conn, store, key)
+    assert store.puts == []
+
+
 def test_patterns() -> None:
     user_id = "0193b0a0-0000-7000-8000-000000000000"
     key = f"u/{user_id}/{'a' * 32}"
@@ -157,9 +169,12 @@ class TestHandler:
         with pytest.raises(PermanentJobError):
             handlers.HANDLERS[profile_photos.JOB_KIND](conn, job(conn, payload))
 
-    def test_an_unreadable_upload_fails_without_retrying(self, conn: Connection, store: FakeStore) -> None:
+    @pytest.mark.parametrize("upload", [b"junk", encoded(800, 600, "HEIF")[:400]])
+    def test_an_unreadable_upload_fails_without_retrying(
+        self, conn: Connection, store: FakeStore, upload: bytes
+    ) -> None:
         key = user_with_photo(conn)
-        store.objects[profile_photos.original_key(key)] = b"junk"
+        store.objects[profile_photos.original_key(key)] = upload
 
         with pytest.raises(PermanentJobError):
             handlers.HANDLERS[profile_photos.JOB_KIND](conn, job(conn, {"key": key}))

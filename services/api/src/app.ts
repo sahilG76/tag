@@ -11,6 +11,7 @@ import { healthRoutes } from "./routes/health.js";
 import { meRoutes } from "./routes/me.js";
 import { outRoutes } from "./routes/out.js";
 import { productRoutes } from "./routes/products.js";
+import { tasteRoutes } from "./routes/taste.js";
 import { usernameRoutes } from "./routes/usernames.js";
 
 const USERNAME_CHECKS_PER_MINUTE = 60;
@@ -60,6 +61,7 @@ export function createApp({
   v1.route("/", meRoutes({ db, auth, apple, photos }));
   v1.route("/", usernameRoutes({ db, auth, limiter: usernameLimiter }));
   v1.route("/", outRoutes({ db, auth }));
+  v1.route("/", tasteRoutes({ db, auth }));
   if (devRoutes) {
     v1.route("/", devProductRoutes(db));
     v1.route("/", productRoutes(db));

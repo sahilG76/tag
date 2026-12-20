@@ -2,12 +2,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { mockProviders, type ProviderMock, testApp } from "./auth.js";
 import { testDb } from "./db.js";
 
-const sourceId = "01900000-0000-7000-8000-0000000fb101";
-const productId = "01900000-0000-7000-8000-0000000fb001";
-const unlistedId = "01900000-0000-7000-8000-0000000fb002";
-const httpId = "01900000-0000-7000-8000-0000000fb003";
-const scriptId = "01900000-0000-7000-8000-0000000fb004";
-const missingId = "01900000-0000-7000-8000-0000000fbfff";
+const sourceId = "01900000-0000-7000-8000-0000000fe101";
+const productId = "01900000-0000-7000-8000-0000000fe001";
+const unlistedId = "01900000-0000-7000-8000-0000000fe002";
+const httpId = "01900000-0000-7000-8000-0000000fe003";
+const scriptId = "01900000-0000-7000-8000-0000000fe004";
+const missingId = "01900000-0000-7000-8000-0000000fefff";
 const productIds = [productId, unlistedId, httpId, scriptId, missingId];
 
 describe("GET /v1/out/{productId}", () => {

@@ -1,5 +1,5 @@
-import { S3ServiceException } from "@aws-sdk/client-s3";
-import { describe, expect, it } from "vitest";
+import { ListObjectsV2Command, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
+import { describe, expect, it, vi } from "vitest";
 import {
   isMissingObjectError,
   loadBucketConfig,
@@ -82,5 +82,42 @@ describe("isMissingObjectError", () => {
 
   it("rethrows errors that aren't from S3", () => {
     expect(isMissingObjectError(new Error("socket hang up"))).toBe(false);
+  });
+});
+
+describe("S3PhotoStore.deletePrefix", () => {
+  it("deletes every object under the prefix, across pages", async () => {
+    const config = loadBucketConfig(env);
+    if (!config) throw new Error("bucket config missing");
+    const store = new S3PhotoStore(config);
+    const commands: { name: string; input: Record<string, unknown> }[] = [];
+    const send = vi.spyOn(S3Client.prototype, "send").mockImplementation(async (command) => {
+      const input = command.input as Record<string, unknown>;
+      commands.push({ name: command.constructor.name, input });
+      if (command instanceof ListObjectsV2Command) {
+        return input.ContinuationToken
+          ? { Contents: [{ Key: "u/user-1/c.jpg" }], IsTruncated: false }
+          : {
+              Contents: [{ Key: "u/user-1/a.jpg" }, { Key: "u/user-1/b.png" }],
+              IsTruncated: true,
+              NextContinuationToken: "page-2",
+            };
+      }
+      return {};
+    });
+
+    try {
+      expect(await store.deletePrefix("u/user-1/")).toBe(3);
+    } finally {
+      send.mockRestore();
+    }
+
+    expect(commands.filter((c) => c.name === "ListObjectsV2Command").map((c) => c.input)).toEqual([
+      { Bucket: "images-test", Prefix: "u/user-1/", ContinuationToken: undefined },
+      { Bucket: "images-test", Prefix: "u/user-1/", ContinuationToken: "page-2" },
+    ]);
+    expect(
+      commands.filter((c) => c.name === "DeleteObjectCommand").map((c) => c.input.Key),
+    ).toEqual(["u/user-1/a.jpg", "u/user-1/b.png", "u/user-1/c.jpg"]);
   });
 });

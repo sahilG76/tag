@@ -178,8 +178,8 @@ def run_once(
         return False
     handler = handlers.get(job.kind)
     if handler is None:
-        log.error("job %s has unknown kind %r", job.id, job.kind)
-        _record_failure(job, f"unknown job kind {job.kind!r}", False, conn)
+        log.warning("job %s has unknown kind %r; released for a newer worker", job.id, job.kind)
+        _record_failure(job, f"unknown job kind {job.kind!r}", True, conn)
         return True
     log.info("job %s (%s) attempt %d started", job.id, job.kind, job.attempts)
     outcome: Outcome

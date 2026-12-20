@@ -7,12 +7,13 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast, override
 
-from tag_pipeline.images import KEY_PATTERN
+from tag_pipeline import images, profile_photos
 from tag_pipeline.storage import CACHE_CONTROL, CONTENT_TYPE, BucketSettings, ImageStore, S3Store
 
 log = logging.getLogger(__name__)
 
 MISSING_CACHE_CONTROL = "public, max-age=60"
+MISSING_PROFILE_PHOTO_CACHE_CONTROL = "public, max-age=5"
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -28,7 +29,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._respond(HTTPStatus.OK, b"ok", "text/plain", "no-store", with_body)
             return
         key = path.removeprefix("/")
-        if not KEY_PATTERN.fullmatch(key):
+        is_profile_photo = profile_photos.SIZED_KEY_PATTERN.fullmatch(key) is not None
+        if not is_profile_photo and not images.KEY_PATTERN.fullmatch(key):
             self._respond(HTTPStatus.NOT_FOUND, b"not found", "text/plain", MISSING_CACHE_CONTROL, with_body)
             return
         try:
@@ -38,7 +40,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._respond(HTTPStatus.BAD_GATEWAY, b"bucket unavailable", "text/plain", "no-store", with_body)
             return
         if body is None:
-            self._respond(HTTPStatus.NOT_FOUND, b"not found", "text/plain", MISSING_CACHE_CONTROL, with_body)
+            cache_control = MISSING_PROFILE_PHOTO_CACHE_CONTROL if is_profile_photo else MISSING_CACHE_CONTROL
+            self._respond(HTTPStatus.NOT_FOUND, b"not found", "text/plain", cache_control, with_body)
             return
         self._respond(HTTPStatus.OK, body, CONTENT_TYPE, CACHE_CONTROL, with_body)
 
@@ -60,8 +63,11 @@ class _Handler(BaseHTTPRequestHandler):
 class ImageProxy(ThreadingHTTPServer):
     """A dual-stack HTTP server that serves sized images from the bucket, and nothing else.
 
-    `GET` and `HEAD` only. A path must be a sized image key (`/p/<sha256>/<width>.webp`); query strings are
-    ignored. Found images are cacheable for a year as immutable; anything else is a 404 cached for a minute.
+    `GET` and `HEAD` only. A path must be a sized product image key (`/p/<sha256>/<width>.webp`) or a sized
+    profile photo key (`/u/<user id>/<32 hex>/<96|240|480>.webp`); query strings are ignored, and a profile
+    photo's `original` is never served. Found images are cacheable for a year as immutable. A missing profile
+    photo is a 404 cached for 5 seconds, since its sizes appear about a second after it is set; anything else is a
+    404 cached for a minute.
     A bucket error is a 502 that is never cached. `GET /health` answers 200. Nothing lists the bucket.
     """
 

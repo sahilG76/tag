@@ -7,7 +7,7 @@ from uuid import UUID
 from psycopg import Connection
 from pydantic import TypeAdapter, ValidationError
 
-from tag_pipeline import images, importer, labeling, labels
+from tag_pipeline import images, importer, labeling, labels, profile_photos
 from tag_pipeline.admin.sources import IMPORT_JOB_KIND
 from tag_pipeline.jobs import PermanentJobError, enqueue
 from tag_pipeline.schema import Jobs
@@ -141,6 +141,26 @@ def prune_images(conn: Connection, job: Jobs) -> None:
     log.info("images: %d unused images deleted", deleted)
 
 
+def resize_profile_photo(conn: Connection, job: Jobs) -> None:
+    """Write the square sizes of the profile photo named by the payload's `key`.
+
+    Args:
+        conn: Database connection.
+        job: The claimed job.
+
+    Raises:
+        PermanentJobError: The payload has no valid `key`, or its upload is missing or isn't a readable image.
+    """
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    key = payload.get("key")
+    if not isinstance(key, str) or not profile_photos.PHOTO_KEY_PATTERN.fullmatch(key):
+        raise PermanentJobError(f"payload has no valid key: {job.payload!r}")
+    try:
+        profile_photos.process(conn, S3Store(BucketSettings.from_env()), key)
+    except images.PermanentImageError as error:
+        raise PermanentJobError(str(error)) from error
+
+
 HANDLERS: Mapping[str, Handler] = {
     "heartbeat": heartbeat,
     "sync_labels": sync_labels,
@@ -149,4 +169,5 @@ HANDLERS: Mapping[str, Handler] = {
     labeling.POLL_JOB_KIND: poll_label_batch,
     images.COPY_JOB_KIND: copy_images,
     images.PRUNE_JOB_KIND: prune_images,
+    profile_photos.JOB_KIND: resize_profile_photo,
 }

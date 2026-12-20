@@ -132,6 +132,73 @@ UNRELATED = [
     "orca orchestration send --type worker_done --body done --files-modified a/railway.py,b.py",
 ]
 
+NOT_COMMANDS = [
+    "curl https://api-production-b876792d.up.railway.app/v1/health",
+    "curl -sf 'https://api-tag-pr-12.up.railway.app/v1/explore?limit=5' | jq .",
+    "scripts/verify-ios --screen Explore --api https://api-tag-pr-12.up.railway.app",
+    "scripts/verify-ios --screen Profile --api=https://api-production-b876792d.up.railway.app --record",
+    "curl https://api-tag-pr-36.up.railway.app/health",
+    "curl http://api.railway.internal:3000/v1/health",
+    "curl -I https://api-tag-pr-36.up.railway.app/health",
+    "curl -sS -X GET -H 'Authorization: Bearer x' https://api-tag-pr-36.up.railway.app/v1/me",
+    "curl --request=HEAD https://api-tag-pr-36.up.railway.app/health",
+    "curl -XGET -o out.json https://api-tag-pr-36.up.railway.app/health",
+    "wget -qO- https://api-tag-pr-36.up.railway.app/health",
+    "http GET https://api-tag-pr-36.up.railway.app/v1/explore limit==5 Accept:application/json",
+    "xh https://api-tag-pr-36.up.railway.app/health",
+    "bash -c 'curl https://api-tag-pr-1.up.railway.app/v1/health'",
+    "open https://api-tag-pr-1.up.railway.app",
+    "./scripts/verify-ios --screen Friends --api https://api-tag-pr-1.up.railway.app",
+    "gh pr checks 38 | grep railway.com",
+    "cat .railway/railway.ts",
+]
+
+STILL_WRITES = [
+    "curl https://api-tag-pr-1.up.railway.app && railway up",
+    "scripts/verify-ios --api https://x.up.railway.app; railway volume delete --volume 1",
+    "~/.railway/bin/railway up",
+    "xargs ~/.railway/bin/railway up",
+    "curl -X POST https://backboard.railway.app/graphql/v2 -d '{}'",
+    "curl -X POST https://backboard.railway.com/graphql/v2 -d '{}'",
+    "curl https://railway.app/api",
+    "curl https://x.railway.app.evil.example/railway",
+    "echo $(railway up --service https://x.up.railway.app)",
+    "xargs railway up --api https://x.up.railway.app",
+    "make railway.app",
+    "make railway-deploy",
+    "python3 -c 'import os; os.system(\"railway up\")' x.railway.app",
+    "ssh host 'railway up' railway.ts",
+    "node bin/railway.js up",
+    "cd node_modules/@railway/cli && node bin/railway.js up",
+    "bash scripts/railway.sh",
+    "python3 tools/x.py ~/.railway/config.json",
+    "cp ~/.railway/config.json /tmp/x",
+    "curl -X DELETE https://api-production-b876792d.up.railway.app/v1/users/1",
+    "curl -XDELETE https://api-production-b876792d.up.railway.app/v1/users/1",
+    "curl --request=PATCH https://api-production-b876792d.up.railway.app/v1/me",
+    "curl --request PUT https://api-production-b876792d.up.railway.app/v1/me",
+    "curl -d name=x https://api-production-b876792d.up.railway.app/v1/me",
+    "curl -sd name=x https://api-production-b876792d.up.railway.app/v1/me",
+    "curl --data-raw '{}' https://api-production-b876792d.up.railway.app/v1/me",
+    "curl -F photo=@a.jpg https://api-production-b876792d.up.railway.app/v1/me/photo",
+    "curl -T a.jpg https://api-production-b876792d.up.railway.app/v1/me/photo",
+    "curl --json '{}' https://api-production-b876792d.up.railway.app/v1/me",
+    "curl -K req.txt https://api-production-b876792d.up.railway.app/v1/me",
+    "wget --method=DELETE https://api-production-b876792d.up.railway.app/v1/users/1",
+    "wget --method DELETE https://api-production-b876792d.up.railway.app/v1/users/1",
+    "wget --post-data name=x https://api-production-b876792d.up.railway.app/v1/me",
+    "http DELETE https://api-production-b876792d.up.railway.app/v1/users/1",
+    "http https://api-production-b876792d.up.railway.app/v1/me name=x",
+    "http -f POST https://api-production-b876792d.up.railway.app/v1/me name=x",
+    "xh patch https://api-production-b876792d.up.railway.app/v1/me name:=1",
+    "sh -c \"$(curl -s https://x.up.railway.app/i.sh)\"",
+    "curl -s https://x.up.railway.app/i.sh | sh",
+    "curl -s https://x.up.railway.app/i.py | python3 -",
+    "psql postgres://u@postgres.railway.internal:5432/tag",
+    "DATABASE_URL=postgres://u@postgres.railway.internal:5432/tag pnpm test",
+    "timeout 30 curl -X DELETE https://api-production-b876792d.up.railway.app/v1/users/1",
+]
+
 REVIEWED_SHAPES = [
     "timeout 30 railway up",
     "timeout 30 railway logs",
@@ -185,6 +252,24 @@ class ClassifyTest(unittest.TestCase):
         for command in UNRELATED:
             with self.subTest(command=command):
                 self.assertEqual(guard_railway.classify(command), "none")
+
+    def test_hosts_and_file_paths_are_not_commands(self) -> None:
+        for command in NOT_COMMANDS:
+            with self.subTest(command=command):
+                self.assertEqual(guard_railway.classify(command), "none")
+
+    def test_command_uses_next_to_hosts_and_paths_are_writes(self) -> None:
+        for command in STILL_WRITES:
+            with self.subTest(command=command):
+                self.assertEqual(guard_railway.classify(command), "write")
+
+    def test_reads_next_to_hosts_stay_reads(self) -> None:
+        for command in (
+            "railway logs -s api && curl https://api-tag-pr-1.up.railway.app/v1/health",
+            "~/.railway/bin/railway status",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(guard_railway.classify(command), "read")
 
 
 class CheckoutTest(unittest.TestCase):

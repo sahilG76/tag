@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { exportJWK, exportPKCS8, exportSPKI, generateKeyPair, type JWK, SignJWT } from "jose";
 import { vi } from "vitest";
-import { createApp } from "../src/app.js";
+import { type AppDeps, createApp } from "../src/app.js";
 import { type AuthConfig, createAuth } from "../src/auth/auth.js";
 import type { Db } from "../src/db.js";
 
@@ -145,8 +145,15 @@ export const webOrigin = "https://web.tag.test";
  *
  * @param db - The test database.
  * @param mock - The provider mock whose Apple key signs client secrets.
+ * @param overrides - Sign-in settings to replace.
+ * @param deps - The photo store and username check limiter.
  */
-export function testApp(db: Db, mock?: ProviderMock, overrides: Partial<AuthConfig> = {}) {
+export function testApp(
+  db: Db,
+  mock?: ProviderMock,
+  overrides: Partial<AuthConfig> = {},
+  deps: Pick<AppDeps, "photos" | "usernameLimiter"> = {},
+) {
   const config: AuthConfig = {
     secret: testSecret,
     baseURL: "http://localhost:3000",
@@ -179,6 +186,7 @@ export function testApp(db: Db, mock?: ProviderMock, overrides: Partial<AuthConf
     webOrigins: config.trustedOrigins,
     minAppVersion: "0.0.0",
     devRoutes: false,
+    ...deps,
   });
   return { app, auth, config };
 }

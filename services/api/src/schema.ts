@@ -224,7 +224,7 @@ export interface Profiles {
   browse_lean: string[] | null;
   username_changed_at: Timestamp | null;
   feed_seen_at: Timestamp | null;
-  onboarding_step: string | null;
+  onboarding_step: "profile" | "phone" | "taste" | "friends" | "done" | null;
 }
 
 export interface PushTokens {

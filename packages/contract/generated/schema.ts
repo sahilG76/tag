@@ -55,7 +55,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Edit the profile
+         * @description Changes only the fields sent. Needs a profile, so call `PUT /v1/me/username` first. Also records where onboarding resumes.
+         */
+        patch: operations["patchMe"];
         trace?: never;
     };
     "/v1/me/apple-authorization": {
@@ -78,6 +82,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a profile photo upload
+         * @description Returns a pre-signed URL that uploads one photo straight to the images bucket, valid for 10 minutes. After the upload, set it with `PATCH /v1/me` and `photoKey`.
+         */
+        post: operations["postPhoto"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/taste": {
         parameters: {
             query?: never;
@@ -91,6 +115,26 @@ export interface paths {
          * @description Saves Pick your taste. Each newly picked label adds 1 to its score in the taste vector, and each label no longer picked loses 1; labels picked both times keep their score.
          */
         put: operations["putTaste"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/username": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set or change the username
+         * @description The first call makes the profile, with `name` or else the name from Apple or Google. A username can change any time (Q13); the old one is free for others at once.
+         */
+        put: operations["putUsername"];
         post?: never;
         delete?: never;
         options?: never;
@@ -147,6 +191,26 @@ export interface paths {
          * @description Unlisted products stay readable, so existing Tags keep working. Served only outside production, without a session, until sign-in exists.
          */
         get: operations["getProduct"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/usernames/{username}/available": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check whether a username is free
+         * @description The live check on Make your profile. Your own username counts as available. Rate-limited per user.
+         */
+        get: operations["getUsernameAvailability"];
         put?: never;
         post?: never;
         delete?: never;
@@ -212,6 +276,27 @@ export interface components {
              * @description The signed-in user's id.
              */
             id: string;
+            /**
+             * @description The display name. Before the profile is made, the name from Apple or Google (possibly empty), to prefill Make your profile.
+             * @example Alex Kim
+             */
+            name: string;
+            onboardingStep: components["schemas"]["OnboardingStep"];
+            /**
+             * @description The profile photo's key in the images bucket, or null.
+             * @example u/0193b0a0-0000-7000-8000-000000000000/3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b.jpg
+             */
+            photoKey: string | null;
+            /**
+             * @description Display only.
+             * @example she/her
+             */
+            pronouns: string | null;
+            /**
+             * @description The username, or null until the profile is made with `PUT /v1/me/username`.
+             * @example alex
+             */
+            username: string | null;
         };
         NotFound: {
             /** @enum {string} */
@@ -231,9 +316,53 @@ export interface components {
             /** @description The labels to pick from, in the order to show them. */
             labels: components["schemas"]["OnboardingLabel"][];
         };
+        /**
+         * @description Where onboarding resumes: `profile` (Make your profile), `phone`, `taste` (Pick your taste), `friends` (Add friends), or `done`.
+         * @enum {string}
+         */
+        OnboardingStep: "profile" | "phone" | "taste" | "friends" | "done";
         OutNotFound: {
             /** @enum {string} */
             error: "not_found";
+        };
+        PatchMe: {
+            /** @description 1–50 characters after trimming. */
+            name?: string;
+            onboardingStep?: components["schemas"]["OnboardingStep"];
+            /** @description The `key` from `POST /v1/me/photo`, once the upload has finished, or null to remove the photo. */
+            photoKey?: string | null;
+            /** @description 1–30 characters after trimming, or null to clear. */
+            pronouns?: string | null;
+        };
+        PhotoUnavailable: {
+            /** @enum {string} */
+            error: "photo_unavailable";
+        };
+        PhotoUpload: {
+            /**
+             * Format: date-time
+             * @description When `uploadUrl` stops working.
+             */
+            expiresAt: string;
+            /** @description Headers to send with the upload exactly as given; they are signed. */
+            headers: {
+                [key: string]: string;
+            };
+            /** @description Send this to `PATCH /v1/me` as `photoKey` after uploading. */
+            key: string;
+            /** @enum {string} */
+            method: "PUT";
+            /**
+             * Format: uri
+             * @description Upload the file here.
+             */
+            uploadUrl: string;
+        };
+        PostPhoto: {
+            /** @description The file's exact size in bytes, at most 5242880. */
+            contentLength: number;
+            /** @enum {string} */
+            contentType: "image/jpeg" | "image/png" | "image/heic";
         };
         ProductCard: {
             /** @description False once the store stops listing it. */
@@ -309,6 +438,28 @@ export interface components {
              */
             width: number;
         } | null;
+        ProfileError: {
+            /** @enum {string} */
+            error: "profile_required" | "photo_not_found" | "name_required";
+        };
+        PutUsername: {
+            /**
+             * @description The display name, 1–50 characters after trimming. Used only when this call makes the profile; required then if Apple or Google gave no name.
+             * @example Alex Kim
+             */
+            name?: string;
+            /**
+             * @description 3–20 characters from `a–z 0–9 . _`. Trimmed, a leading `@` dropped and lowercased before checking.
+             * @example alex
+             */
+            username: string;
+        };
+        RateLimited: {
+            /** @enum {string} */
+            error: "rate_limited";
+            /** @description Seconds until checks work again. */
+            retryAfter: number;
+        };
         /** @description The product's highest-weight visible style label. Null unless the viewer has tagged it. */
         StyleLabel: {
             /** Format: uuid */
@@ -338,6 +489,24 @@ export interface components {
              * @example 1.2.0
              */
             minVersion: string;
+        };
+        UsernameAvailability: {
+            available: boolean;
+            /**
+             * @description Why it isn't available: `invalid` breaks the 3–20 `a–z 0–9 . _` rule, `taken` belongs to someone else. Null when available.
+             * @enum {string|null}
+             */
+            reason: "invalid" | "taken" | null;
+            /** @description Up to 3 free usernames when this one isn't available; empty otherwise. */
+            suggestions: string[];
+            /** @description The username as checked: trimmed and lowercased. */
+            username: string;
+        };
+        UsernameError: {
+            /** @enum {string} */
+            error: "username_invalid" | "username_taken";
+            /** @description Up to 3 free usernames. */
+            suggestions: string[];
         };
     };
     responses: never;
@@ -480,6 +649,75 @@ export interface operations {
             };
         };
     };
+    patchMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchMe"];
+            };
+        };
+        responses: {
+            /** @description The updated user. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description There is no profile yet: set a username first. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileError"];
+                };
+            };
+            /** @description `photoKey` isn't one of this user's uploaded photos. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileError"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
     postAppleAuthorization: {
         parameters: {
             query?: never;
@@ -556,6 +794,66 @@ export interface operations {
             };
         };
     };
+    postPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostPhoto"];
+            };
+        };
+        responses: {
+            /** @description Where and how to upload. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoUpload"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+            /** @description Photo storage isn't configured. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoUnavailable"];
+                };
+            };
+        };
+    };
     putTaste: {
         parameters: {
             query?: never;
@@ -610,6 +908,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TasteError"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    putUsername: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutUsername"];
+            };
+        };
+        responses: {
+            /** @description The user with the new username. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description Someone else has the username. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsernameError"];
+                };
+            };
+            /** @description The username breaks the rules (`username_invalid`), or this call would make the profile without a name (`name_required`): send `name`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsernameError"] | components["schemas"]["ProfileError"];
                 };
             };
             /** @description The app is older than the minimum supported version and must update. */
@@ -767,6 +1134,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    getUsernameAvailability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                username: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether the username is free, with suggestions when it isn't. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsernameAvailability"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+            /** @description Too many checks: wait `retryAfter` seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
                 };
             };
         };

@@ -1,4 +1,6 @@
 import hashlib
+import threading
+import time
 from collections.abc import Callable, Iterator, Sequence
 from io import BytesIO
 from typing import Any
@@ -162,8 +164,8 @@ Copy = Callable[..., images.CopyReport]
 
 @pytest.fixture
 def copy(db: Connection, store: FakeStore, shop: Shop) -> Copy:
-    def run(after: UUID | None = None, limit: int = images.BATCH_SIZE) -> images.CopyReport:
-        return images.copy_batch(db, store, after, limit, transport=shop.transport())
+    def run(cursor: images.CopyCursor | None = None, limit: int = images.BATCH_SIZE) -> images.CopyReport:
+        return images.copy_batch(db, store, cursor, limit, transport=shop.transport())
 
     return run
 
@@ -177,7 +179,7 @@ def test_copies_main_photo_at_four_widths_and_extras_at_two(
 
     report = copy()
 
-    assert (report.copied, report.failed, report.deferred, report.next_after) == (1, 0, 0, None)
+    assert (report.copied, report.failed, report.deferred, report.next) == (1, 0, 0, None)
     row = stored(db, "1")
     assert (row["image_key"], row["image_w"], row["image_h"]) == (key_of(main), 2000, 3000)
     assert row["blurhash"] and len(row["blurhash"]) == 4 + 2 * 4 * 3
@@ -367,16 +369,62 @@ def test_unlisted_products_are_skipped(db: Connection, source_id: UUID, shop: Sh
     assert (report.copied, report.failed, shop.requests) == (0, 0, [])
 
 
-def test_batches_continue_after_the_last_id(db: Connection, source_id: UUID, shop: Shop, copy: Copy) -> None:
+def test_batches_continue_after_the_last_product(db: Connection, source_id: UUID, shop: Shop, copy: Copy) -> None:
     shop.files = {f"https://cdn.example.com/{n}.jpg": photo(400, 500, (n * 50, 0, 0)) for n in range(3)}
     write_feed(db, source_id, [product(str(n), [f"https://cdn.example.com/{n}.jpg"]) for n in range(3)])
-    shop.files["https://cdn.example.com/0.jpg"] = 503
+    newest = max(range(3), key=lambda n: stored(db, str(n))["id"])
+    shop.files[f"https://cdn.example.com/{newest}.jpg"] = 503
 
     first = copy(limit=2)
-    second = copy(after=first.next_after, limit=2)
+    second = copy(cursor=first.next, limit=2)
 
-    assert (first.deferred, first.copied, first.next_after is not None) == (1, 1, True)
-    assert (second.copied, second.next_after) == (1, None)
+    assert (first.deferred, first.copied, first.next is not None) == (1, 1, True)
+    assert (second.copied, second.next) == (1, None)
+
+
+def test_products_without_an_image_go_first_newest_first(
+    db: Connection, source_id: UUID, shop: Shop, copy: Copy
+) -> None:
+    shop.files = {f"https://cdn.example.com/{name}.jpg": photo(400, 500) for name in ("old", "old2", "a", "b")}
+    write_feed(db, source_id, [product("old", ["https://cdn.example.com/old.jpg"])])
+    copy()
+    feed = [product("old", ["https://cdn.example.com/old2.jpg"])]
+    for name in ("a", "b"):
+        feed.append(product(name, [f"https://cdn.example.com/{name}.jpg"]))
+        write_feed(db, source_id, feed)
+
+    order: list[str] = []
+    cursor: images.CopyCursor | None = None
+    for _ in range(3):
+        shop.requests.clear()
+        report = copy(cursor=cursor, limit=1)
+        order.extend(url.rsplit("/", 1)[1].removesuffix(".jpg") for url in shop.requests)
+        cursor = report.next
+
+    assert order == ["b", "a", "old2"]
+
+
+def test_copies_several_products_at_once(db: Connection, source_id: UUID, store: FakeStore, copy: Copy) -> None:
+    count = images.CONCURRENCY * 2
+    body = photo(400, 500)
+    lock = threading.Lock()
+    in_flight = peak = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal in_flight, peak
+        with lock:
+            in_flight += 1
+            peak = max(peak, in_flight)
+        time.sleep(0.05)
+        with lock:
+            in_flight -= 1
+        return httpx.Response(200, content=body, headers={"Content-Type": "image/jpeg"})
+
+    write_feed(db, source_id, [product(str(n), [f"https://cdn.example.com/{n}.jpg"]) for n in range(count)])
+
+    report = images.copy_batch(db, store, transport=httpx.MockTransport(handle))
+
+    assert (report.copied, peak) == (count, images.CONCURRENCY)
 
 
 def test_nothing_is_written_when_the_import_changed_the_photos_meanwhile(

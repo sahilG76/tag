@@ -39,28 +39,44 @@ def no_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_a_full_batch_enqueues_the_next_one(conn: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
-    last = UUID("01900000-0000-7000-8000-000000000001")
-    seen: list[UUID | None] = []
+    last = images.CopyCursor(has_image=True, before=UUID("01900000-0000-7000-8000-000000000001"))
+    seen: list[images.CopyCursor | None] = []
 
-    def batch(conn: Connection, store: object, after: UUID | None) -> images.CopyReport:
-        seen.append(after)
-        return images.CopyReport(copied=100, failed=0, deferred=0, next_after=last)
+    def batch(conn: Connection, store: object, cursor: images.CopyCursor | None) -> images.CopyReport:
+        seen.append(cursor)
+        return images.CopyReport(copied=100, failed=0, deferred=0, next=last)
 
     monkeypatch.setattr(images, "copy_batch", batch)
-    after = "01900000-0000-7000-8000-000000000000"
+    before = "01900000-0000-7000-8000-000000000000"
 
-    handlers.HANDLERS["copy_images"](conn, job(conn, "copy_images", {"after": after}))
+    handlers.HANDLERS["copy_images"](conn, job(conn, "copy_images", {"has_image": False, "before": before}))
 
-    assert seen == [UUID(after)]
+    assert seen == [images.CopyCursor(has_image=False, before=UUID(before))]
     queued = conn.execute("select payload from jobs where status = 'queued' order by run_after desc limit 1").fetchone()
-    assert queued == ({"after": str(last)},)
+    assert queued == ({"has_image": True, "before": str(last.before)},)
+
+
+def test_a_job_queued_by_the_id_order_version_starts_from_the_top(
+    conn: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[images.CopyCursor | None] = []
+
+    def batch(conn: Connection, store: object, cursor: images.CopyCursor | None) -> images.CopyReport:
+        seen.append(cursor)
+        return images.CopyReport(copied=1, failed=0, deferred=0, next=None)
+
+    monkeypatch.setattr(images, "copy_batch", batch)
+
+    handlers.HANDLERS["copy_images"](conn, job(conn, "copy_images", {"after": "01900000-0000-7000-8000-000000000000"}))
+
+    assert seen == [None]
 
 
 def test_the_last_batch_enqueues_nothing(conn: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         images,
         "copy_batch",
-        lambda conn, store, after: images.CopyReport(copied=3, failed=0, deferred=0, next_after=None),
+        lambda conn, store, cursor: images.CopyReport(copied=3, failed=0, deferred=0, next=None),
     )
     current = job(conn, "copy_images", {})
 
@@ -69,6 +85,6 @@ def test_the_last_batch_enqueues_nothing(conn: Connection, monkeypatch: pytest.M
     assert conn.execute("select count(*) from jobs where id <> %s", (current.id,)).fetchone() == (0,)
 
 
-def test_an_invalid_after_fails_without_retrying(conn: Connection) -> None:
+def test_an_invalid_before_fails_without_retrying(conn: Connection) -> None:
     with pytest.raises(PermanentJobError):
-        handlers.HANDLERS["copy_images"](conn, job(conn, "copy_images", {"after": "nope"}))
+        handlers.HANDLERS["copy_images"](conn, job(conn, "copy_images", {"has_image": False, "before": "nope"}))

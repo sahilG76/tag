@@ -104,25 +104,30 @@ def copy_images(conn: Connection, job: Jobs) -> None:
 
     Args:
         conn: Database connection.
-        job: The claimed job. Its payload's optional `after` is the product id to continue after.
+        job: The claimed job. Its payload's optional `has_image` and `before` are the `images.CopyCursor` to
+            continue from. Any other payload starts from the top.
 
     Raises:
-        PermanentJobError: The payload's `after` is not a UUID.
+        PermanentJobError: The payload has a `before` that is not a UUID.
     """
     payload = job.payload if isinstance(job.payload, dict) else {}
     try:
-        after = UUID(str(payload["after"])) if payload.get("after") else None
+        cursor = (
+            images.CopyCursor(has_image=payload.get("has_image") is True, before=UUID(str(payload["before"])))
+            if payload.get("before")
+            else None
+        )
     except ValueError as error:
-        raise PermanentJobError(f"payload has an invalid after: {job.payload!r}") from error
-    report = images.copy_batch(conn, S3Store(BucketSettings.from_env()), after)
+        raise PermanentJobError(f"payload has an invalid before: {job.payload!r}") from error
+    report = images.copy_batch(conn, S3Store(BucketSettings.from_env()), cursor)
     log.info(
         "images: %d products copied, %d failed, %d deferred to the next run",
         report.copied,
         report.failed,
         report.deferred,
     )
-    if report.next_after is not None:
-        enqueue(conn, images.COPY_JOB_KIND, {"after": str(report.next_after)})
+    if report.next is not None:
+        enqueue(conn, images.COPY_JOB_KIND, {"has_image": report.next.has_image, "before": str(report.next.before)})
 
 
 def prune_images(conn: Connection, job: Jobs) -> None:

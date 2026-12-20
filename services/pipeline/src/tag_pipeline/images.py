@@ -9,7 +9,10 @@ import ipaddress
 import logging
 import re
 import socket
+import threading
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import timedelta
 from io import BytesIO
@@ -35,6 +38,7 @@ EXTRA_WIDTHS = (540, 1440)
 ALL_WIDTHS = tuple(sorted(set(MAIN_WIDTHS) | set(EXTRA_WIDTHS)))
 MAX_EXTRAS = 3
 BATCH_SIZE = 100
+CONCURRENCY = 8
 MAX_SOURCE_BYTES = 25 * 1024 * 1024
 MAX_SOURCE_PIXELS = 60_000_000
 WEBP_QUALITY = 80
@@ -79,6 +83,19 @@ class StoredImage:
 
 
 @dataclass(frozen=True)
+class CopyCursor:
+    """Where a run of `copy_batch` continues: products without an image come first, each group newest first.
+
+    Attributes:
+        has_image: Whether the last product looked at had an image.
+        before: The last product's id. The run continues with older products in the same group.
+    """
+
+    has_image: bool
+    before: UUID
+
+
+@dataclass(frozen=True)
 class CopyReport:
     """What one batch of `copy_batch` did.
 
@@ -86,13 +103,13 @@ class CopyReport:
         copied: Products whose images were copied.
         failed: Products whose main photo can't be copied until the feed changes it.
         deferred: Products skipped after a network error or a store's 5xx or 429, left for the next run.
-        next_after: The id to continue after, when the batch was full and more products may need copying.
+        next: Where to continue, when the batch was full and more products may need copying.
     """
 
     copied: int
     failed: int
     deferred: int
-    next_after: UUID | None
+    next: CopyCursor | None
 
 
 def sized_key(key: str, width: int) -> str:
@@ -276,6 +293,7 @@ def store_image(
     widths: Sequence[int],
     *,
     with_blurhash: bool = False,
+    db_lock: AbstractContextManager[object] | None = None,
 ) -> StoredImage:
     """Copy one source photo to the bucket at the given widths.
 
@@ -290,6 +308,7 @@ def store_image(
         url: The photo's URL at the store.
         widths: Widths to make.
         with_blurhash: Also compute the blurhash.
+        db_lock: Held around each use of `conn`, when several threads share it.
 
     Returns:
         The stored image.
@@ -300,13 +319,14 @@ def store_image(
     data = fetch_source(http, url)
     key = f"p/{hashlib.sha256(data).hexdigest()}"
     image = decode(data)
-    conn.execute(
-        """
-        insert into stored_images (key) values (%s)
-        on conflict (key) do update set last_used_at = now()
-        """,
-        (key,),
-    )
+    with db_lock or nullcontext():
+        conn.execute(
+            """
+            insert into stored_images (key) values (%s)
+            on conflict (key) do update set last_used_at = now()
+            """,
+            (key,),
+        )
     for width in widths:
         object_key = sized_key(key, width)
         if not store.exists(object_key):
@@ -315,7 +335,12 @@ def store_image(
 
 
 def copy_product(
-    conn: Connection, http: httpx.Client, store: ImageStore, product_id: UUID, source_images: JsonValue
+    conn: Connection,
+    http: httpx.Client,
+    store: ImageStore,
+    product_id: UUID,
+    source_images: JsonValue,
+    db_lock: AbstractContextManager[object] | None = None,
 ) -> bool:
     """Copy one product's main photo and up to `MAX_EXTRAS` extra photos, and point the product at them.
 
@@ -329,6 +354,7 @@ def copy_product(
         store: The images bucket.
         product_id: The product.
         source_images: Its `source_images`, as read when it was picked.
+        db_lock: Held around each use of `conn`, when several threads share it.
 
     Returns:
         False when the main photo couldn't be copied.
@@ -345,16 +371,16 @@ def copy_product(
     extras: list[StoredImage] = []
     if photos:
         try:
-            main = store_image(conn, http, store, photos[0].url, MAIN_WIDTHS, with_blurhash=True)
+            main = store_image(conn, http, store, photos[0].url, MAIN_WIDTHS, with_blurhash=True, db_lock=db_lock)
         except PermanentImageError as error:
             log.warning("product %s: main photo not copied: %s", product_id, error)
         for photo in photos[1 : 1 + MAX_EXTRAS]:
             try:
-                extras.append(store_image(conn, http, store, photo.url, EXTRA_WIDTHS))
+                extras.append(store_image(conn, http, store, photo.url, EXTRA_WIDTHS, db_lock=db_lock))
             except PermanentImageError as error:
                 log.warning("product %s: extra photo not copied: %s", product_id, error)
 
-    with conn.transaction():
+    with db_lock or nullcontext(), conn.transaction():
         updated = conn.execute(
             """
             update products set
@@ -387,16 +413,19 @@ def copy_product(
 def copy_batch(
     conn: Connection,
     store: ImageStore,
-    after: UUID | None = None,
+    cursor: CopyCursor | None = None,
     limit: int = BATCH_SIZE,
     transport: httpx.BaseTransport | None = None,
 ) -> CopyReport:
-    """Copy the images of up to `limit` products that need it, in id order after `after`.
+    """Copy the images of up to `limit` products that need it, `CONCURRENCY` products at a time.
+
+    Products without an image come before products whose image is refreshed, and each group goes newest
+    first, so newly imported products get photos first.
 
     Args:
         conn: Database connection in autocommit mode.
         store: The images bucket.
-        after: Only products with a larger id, to continue a run; None to start from the first.
+        cursor: Where to continue a run, from the last batch's `CopyReport.next`; None to start from the top.
         limit: Most products to look at.
         transport: Transport to use instead of the network, for tests.
 
@@ -405,27 +434,40 @@ def copy_batch(
     """
     rows = conn.execute(
         """
-        select id, source_images from products
+        select id, source_images, image_key is not null from products
         where listed and images_source is distinct from source_images
-          and (%(after)s::uuid is null or id > %(after)s::uuid)
-        order by id
+          and (
+            %(has_image)s::boolean is null
+            or (image_key is not null) > %(has_image)s::boolean
+            or ((image_key is not null) = %(has_image)s::boolean and id < %(before)s::uuid)
+          )
+        order by image_key is not null, id desc
         limit %(limit)s
         """,
-        {"after": after, "limit": limit},
+        {
+            "has_image": cursor.has_image if cursor else None,
+            "before": cursor.before if cursor else None,
+            "limit": limit,
+        },
     ).fetchall()
-    copied = failed = deferred = 0
-    with client(transport) as http:
-        for product_id, source_images in rows:
+    db_lock = threading.Lock()
+    with client(transport) as http, ThreadPoolExecutor(max_workers=CONCURRENCY) as pool:
+        futures = [
+            (product_id, pool.submit(copy_product, conn, http, store, product_id, source_images, db_lock))
+            for product_id, source_images, _ in rows
+        ]
+        copied = failed = deferred = 0
+        for product_id, future in futures:
             try:
-                if copy_product(conn, http, store, product_id, source_images):
+                if future.result():
                     copied += 1
                 else:
                     failed += 1
             except (httpx.HTTPStatusError, httpx.TransportError) as error:
                 log.info("product %s: images deferred to the next run: %s", product_id, error)
                 deferred += 1
-    next_after = rows[-1][0] if len(rows) == limit else None
-    return CopyReport(copied=copied, failed=failed, deferred=deferred, next_after=next_after)
+    next_cursor = CopyCursor(has_image=rows[-1][2], before=rows[-1][0]) if len(rows) == limit else None
+    return CopyReport(copied=copied, failed=failed, deferred=deferred, next=next_cursor)
 
 
 def prune(conn: Connection, store: ImageStore) -> int:

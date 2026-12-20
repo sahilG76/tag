@@ -2,12 +2,14 @@ import APIClient
 import Foundation
 import Observation
 
-/// Owns the API client for the current ``APIEnvironment`` and rebuilds it when the environment changes.
+/// Owns the API client and session token store for the current ``APIEnvironment``, and rebuilds both when the environment changes.
 @MainActor
 @Observable
 final class APIStore {
     private(set) var environment: APIEnvironment
     private(set) var client: Client
+    /// The bearer token for this environment, which the client sends on every request.
+    private(set) var tokens: any SessionTokenStore
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -16,7 +18,12 @@ final class APIStore {
         self.defaults = defaults
         let environment = APIEnvironment.resolve(from: defaults)
         self.environment = environment
-        self.client = TagAPI.client(serverURL: environment.baseURL)
+        (tokens, client) = Self.connect(to: environment)
+    }
+
+    private static func connect(to environment: APIEnvironment) -> (any SessionTokenStore, Client) {
+        let tokens = KeychainTokenStore(origin: environment.baseURL)
+        return (tokens, TagAPI.client(serverURL: environment.baseURL, tokenProvider: { tokens.read() }))
     }
 
     #if DEBUG
@@ -29,7 +36,7 @@ final class APIStore {
         case .custom(let url): defaults.set(url.absoluteString, forKey: APIEnvironment.overrideKey)
         }
         self.environment = environment
-        client = TagAPI.client(serverURL: environment.baseURL)
+        (tokens, client) = Self.connect(to: environment)
     }
     #endif
 }

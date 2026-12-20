@@ -14,7 +14,7 @@ public enum TagAPI {
     /// - Parameters:
     ///   - serverURL: The API origin, e.g. `https://api.example.com`.
     ///   - appVersion: Sent as `X-App-Version`. Defaults to ``bundleAppVersion``.
-    ///   - tokenProvider: Returns the bearer token. Defaults to no token until sign-in exists.
+    ///   - tokenProvider: Returns the bearer token. Defaults to no token.
     ///   - transport: Defaults to a `URLSession` transport.
     /// - Returns: The generated client.
     public static func client(

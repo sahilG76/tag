@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { sql } from "kysely";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { PhotoStore, PresignedUpload } from "../src/photos.js";
 import { FixedWindowLimiter } from "../src/rate-limit.js";
+import { PROFILE_PHOTO_JOB_KIND, photoOriginalKey } from "../src/routes/me.js";
 import { isValidUsername, normalizeUsername, usernameCandidates } from "../src/usernames.js";
 import { mockProviders, type ProviderMock, testApp } from "./auth.js";
 import { testDb } from "./db.js";
@@ -538,16 +540,16 @@ describe("profile photo", () => {
       headers: Record<string, string>;
       expiresAt: string;
     };
-    expect(body.key).toMatch(new RegExp(`^u/${client.id}/[0-9a-f]{32}\\.jpg$`));
+    expect(body.key).toMatch(new RegExp(`^u/${client.id}/[0-9a-f]{32}$`));
     expect(body.method).toBe("PUT");
-    expect(body.uploadUrl).toContain(body.key);
+    expect(body.uploadUrl).toContain(`${body.key}/original`);
     expect(body.headers).toMatchObject({
       "Content-Type": "image/jpeg",
       "Content-Length": "123456",
     });
     expect(new Date(body.expiresAt).getTime()).toBeGreaterThan(Date.now());
     expect(photos.presigned).toEqual([
-      { key: body.key, contentType: "image/jpeg", contentLength: 123_456 },
+      { key: `${body.key}/original`, contentType: "image/jpeg", contentLength: 123_456 },
     ]);
 
     const again = (await (
@@ -557,7 +559,6 @@ describe("profile photo", () => {
       })
     ).json()) as { key: string };
     expect(again.key).not.toBe(body.key);
-    expect(again.key).toMatch(/\.png$/);
   });
 
   it.each([
@@ -576,7 +577,7 @@ describe("profile photo", () => {
     expect(photos.presigned).toEqual([]);
   });
 
-  it("sets the photo once uploaded, and removes it", async () => {
+  it("sets the photo once uploaded, queues it for resizing, and removes it", async () => {
     const photos = new FakePhotoStore();
     const { app } = testApp(db, mock, {}, { photos });
     const client = await signIn(app);
@@ -592,13 +593,44 @@ describe("profile photo", () => {
     expect(early.status).toBe(422);
     expect(await early.json()).toEqual({ error: "photo_not_found" });
 
-    photos.stored.add(key);
+    photos.stored.add(photoOriginalKey(key));
     const set = await client.request("/v1/me", { method: "PATCH", body: { photoKey: key } });
     expect(set.status).toBe(200);
     expect(((await set.json()) as { photoKey: string }).photoKey).toBe(key);
+    const jobs = await db
+      .selectFrom("jobs")
+      .select(["payload", "status"])
+      .where("kind", "=", PROFILE_PHOTO_JOB_KIND)
+      .where(sql<boolean>`payload->>'key' = ${key}`)
+      .execute();
+    expect(jobs).toEqual([{ payload: { key }, status: "queued" }]);
+    await db
+      .deleteFrom("jobs")
+      .where("kind", "=", PROFILE_PHOTO_JOB_KIND)
+      .where(sql<boolean>`payload->>'key' = ${key}`)
+      .execute();
 
     const removed = await client.request("/v1/me", { method: "PATCH", body: { photoKey: null } });
     expect(((await removed.json()) as { photoKey: null }).photoKey).toBeNull();
+  });
+
+  it.each([
+    (id: string) => `u/${id}/${"a".repeat(32)}.jpg`,
+    (id: string) => `u/${id}/${"a".repeat(32)}/original`,
+    (id: string) => `u/${id}/${"a".repeat(31)}`,
+  ])("refuses a key that isn't a photo key: %#", async (makeKey) => {
+    const photos = new FakePhotoStore();
+    const { app } = testApp(db, mock, {}, { photos });
+    const client = await signIn(app);
+    await putUsername(client, uniqueUsername());
+    const key = makeKey(client.id);
+    photos.stored.add(key);
+    photos.stored.add(photoOriginalKey(key));
+
+    const res = await client.request("/v1/me", { method: "PATCH", body: { photoKey: key } });
+
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: "photo_not_found" });
   });
 
   it("refuses another user's photo key", async () => {
@@ -613,7 +645,7 @@ describe("profile photo", () => {
         body: { contentType: "image/jpeg", contentLength: 1000 },
       })
     ).json()) as { key: string };
-    photos.stored.add(key);
+    photos.stored.add(photoOriginalKey(key));
 
     const res = await other.request("/v1/me", { method: "PATCH", body: { photoKey: key } });
 

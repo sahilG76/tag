@@ -283,8 +283,8 @@ export interface components {
             name: string;
             onboardingStep: components["schemas"]["OnboardingStep"];
             /**
-             * @description The profile photo's key in the images bucket, or null.
-             * @example u/0193b0a0-0000-7000-8000-000000000000/3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b.jpg
+             * @description The profile photo's key, or null. A prefix, like a product's image key: load `<img>/<photoKey>/<width>.webp` with a width of 96, 240 or 480. Each is a square crop. A photo set moments ago may answer 404 for a second while it is resized.
+             * @example u/0193b0a0-0000-7000-8000-000000000000/3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
              */
             photoKey: string | null;
             /**

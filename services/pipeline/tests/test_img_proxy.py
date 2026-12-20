@@ -7,6 +7,7 @@ import pytest
 from tag_pipeline.img_proxy import ImageProxy
 
 KEY = f"p/{'a' * 64}/540.webp"
+PHOTO = f"u/0193b0a0-0000-7000-8000-000000000000/{'c' * 32}"
 
 
 class RecordingStore:
@@ -33,7 +34,7 @@ class RecordingStore:
 
 @pytest.fixture
 def store() -> RecordingStore:
-    return RecordingStore({KEY: b"RIFF....WEBP"})
+    return RecordingStore({KEY: b"RIFF....WEBP", f"{PHOTO}/240.webp": b"RIFF..PHOTO", f"{PHOTO}/original": b"JPEG"})
 
 
 @pytest.fixture
@@ -85,6 +86,10 @@ def test_a_missing_image_is_a_briefly_cached_404(base: str) -> None:
         f"/p/../{'a' * 64}/540.webp",
         f"/p/%2e%2e/{'a' * 64}/540.webp",
         "/profile/x.webp",
+        f"/{PHOTO}/original",
+        f"/{PHOTO}",
+        f"/{PHOTO}/1080.webp",
+        f"/u/not-a-user/{'c' * 32}/240.webp",
     ],
 )
 def test_paths_that_are_not_image_keys_never_reach_the_bucket(base: str, store: RecordingStore, path: str) -> None:
@@ -92,6 +97,21 @@ def test_paths_that_are_not_image_keys_never_reach_the_bucket(base: str, store: 
 
     assert response.status_code == 404
     assert store.reads == []
+
+
+def test_serves_a_profile_photo_size(base: str) -> None:
+    response = httpx.get(f"{base}/{PHOTO}/240.webp")
+
+    assert response.status_code == 200
+    assert response.content == b"RIFF..PHOTO"
+    assert response.headers["Cache-Control"] == "public, max-age=31536000, immutable"
+
+
+def test_a_profile_photo_not_resized_yet_is_an_uncached_404(base: str) -> None:
+    response = httpx.get(f"{base}/{PHOTO}/96.webp")
+
+    assert response.status_code == 404
+    assert response.headers["Cache-Control"] == "no-store"
 
 
 def test_writes_are_not_allowed(base: str) -> None:

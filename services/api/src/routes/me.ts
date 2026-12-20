@@ -11,7 +11,7 @@ import type { AppleConfig, Auth } from "../auth/auth.js";
 import type { Db } from "../db.js";
 import { requireSession, type SessionEnv, type SessionUser } from "../middleware/session.js";
 import type { PhotoStore } from "../photos.js";
-import type { Profiles } from "../schema.js";
+import type { Json, Profiles } from "../schema.js";
 import { isValidUsername, normalizeUsername, suggestUsernames } from "../usernames.js";
 import { createRouter, defineRoute, sessionResponses, sessionSecurity } from "./define-route.js";
 
@@ -47,8 +47,9 @@ const MeSchema = z
     }),
     pronouns: z.string().nullable().openapi({ description: "Display only.", example: "she/her" }),
     photoKey: z.string().nullable().openapi({
-      description: "The profile photo's key in the images bucket, or null.",
-      example: "u/0193b0a0-0000-7000-8000-000000000000/3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b.jpg",
+      description:
+        "The profile photo's key, or null. A prefix, like a product's image key: load `<img>/<photoKey>/<width>.webp` with a width of 96, 240 or 480. Each is a square crop. A photo set moments ago may answer 404 for a second while it is resized.",
+      example: "u/0193b0a0-0000-7000-8000-000000000000/3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b",
     }),
     onboardingStep: OnboardingStepSchema,
   })
@@ -101,11 +102,6 @@ const UsernameErrorSchema = z
   .openapi("UsernameError");
 
 const photoContentTypes = ["image/jpeg", "image/png", "image/heic"] as const;
-const photoExtensions: Record<(typeof photoContentTypes)[number], string> = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/heic": "heic",
-};
 
 const PostPhotoSchema = z
   .object({
@@ -317,8 +313,21 @@ async function loadMe(db: Db, user: SessionUser): Promise<Me> {
   };
 }
 
-function photoKeyPrefix(userId: string): string {
-  return `u/${userId}/`;
+/** The `jobs` kind that resizes an uploaded profile photo; the pipeline worker runs it. */
+export const PROFILE_PHOTO_JOB_KIND = "profile_photo";
+
+function isOwnPhotoKey(userId: string, key: string): boolean {
+  return new RegExp(`^u/${userId}/[0-9a-f]{32}$`).test(key);
+}
+
+/**
+ * Where the upload for a profile photo is stored. It is never served: `img` serves only the sizes.
+ *
+ * @param key - The photo's key, as in `profiles.photo_key`.
+ * @returns `<key>/original`.
+ */
+export function photoOriginalKey(key: string): string {
+  return `${key}/original`;
 }
 
 function isUniqueViolation(error: unknown): boolean {
@@ -350,10 +359,10 @@ export function meRoutes({ db, auth, apple, photos }: MeRoutesDeps) {
       if (!profile) return c.json({ error: "profile_required" as const }, 409);
 
       if (typeof body.photoKey === "string") {
-        if (!body.photoKey.startsWith(photoKeyPrefix(user.id)) || !photos) {
+        if (!isOwnPhotoKey(user.id, body.photoKey) || !photos) {
           return c.json({ error: "photo_not_found" as const }, 422);
         }
-        if (!(await photos.exists(body.photoKey))) {
+        if (!(await photos.exists(photoOriginalKey(body.photoKey)))) {
           return c.json({ error: "photo_not_found" as const }, 422);
         }
       }
@@ -365,7 +374,18 @@ export function meRoutes({ db, auth, apple, photos }: MeRoutesDeps) {
         ...(body.onboardingStep !== undefined ? { onboarding_step: body.onboardingStep } : {}),
       };
       if (Object.keys(changes).length > 0) {
-        await db.updateTable("profiles").set(changes).where("user_id", "=", user.id).execute();
+        await db.transaction().execute(async (trx) => {
+          await trx.updateTable("profiles").set(changes).where("user_id", "=", user.id).execute();
+          if (typeof body.photoKey === "string") {
+            await trx
+              .insertInto("jobs")
+              .values({
+                kind: PROFILE_PHOTO_JOB_KIND,
+                payload: sql<Json>`jsonb_build_object('key', ${body.photoKey}::text)`,
+              })
+              .execute();
+          }
+        });
       }
       return c.json(await loadMe(db, user), 200);
     })
@@ -414,9 +434,9 @@ export function meRoutes({ db, auth, apple, photos }: MeRoutesDeps) {
     .openapi(postPhotoRoute, async (c) => {
       if (!photos) return c.json({ error: "photo_unavailable" as const }, 503);
       const { contentType, contentLength } = c.req.valid("json");
-      const key = `${photoKeyPrefix(c.get("user").id)}${randomBytes(16).toString("hex")}.${photoExtensions[contentType]}`;
+      const key = `u/${c.get("user").id}/${randomBytes(16).toString("hex")}`;
       const upload = await photos.presignUpload(
-        key,
+        photoOriginalKey(key),
         contentType,
         contentLength,
         PHOTO_UPLOAD_TTL_SECONDS,

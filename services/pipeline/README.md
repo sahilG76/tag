@@ -52,9 +52,19 @@ Per [Tech Spec §4.2](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968
 - **Keys:** `p/<sha256 of the source bytes>` in `image_key` and `product_images.key`; each width is `<key>/<width>.webp`. A photo already in the bucket isn't encoded again, and a changed photo gets a new key while the old objects stay.
 - **Failures:** a photo that can't be fetched or decoded in a way retrying won't fix (a 4xx other than 429, not an image, over 25 MB or 60 megapixels, not https) is skipped: the product keeps its previous main image and is not retried until the feed changes its photos. A 429, 5xx or network error leaves the product for the next run. A bucket error fails the job, which retries.
 - **Retention (`prune_images`, daily):** every key in use is marked used; images unused for 90 days are deleted. `stored_images` records every key before its upload.
-- **Serving (`img` service, `img_proxy.py`):** Railway buckets can't be public, so a small proxy reads them with read-only credentials. `GET`/`HEAD` of `/p/<sha256>/<width>.webp` only, query strings ignored, `Cache-Control: public, max-age=31536000, immutable`. Any other path, or a missing image, is a 404 cached for 60 s; a bucket error is an uncached 502. Nothing lists the bucket. Clients load `https://img.<domain>/<key>/<width>.webp`.
+- **Serving (`img` service, `img_proxy.py`):** Railway buckets can't be public, so a small proxy reads them with read-only credentials. `GET`/`HEAD` of `/p/<sha256>/<width>.webp` and of profile photo sizes `/u/<user id>/<32 hex>/<96|240|480>.webp` only, query strings ignored, `Cache-Control: public, max-age=31536000, immutable`. A missing profile photo size is an uncached 404, since its sizes appear a moment after it is set; any other path, or a missing product image, is a 404 cached for 60 s; a bucket error is an uncached 502. Nothing lists the bucket. Clients load `https://img.<domain>/<key>/<width>.webp`.
 
 Run by hand with `insert into jobs (kind) values ('copy_images')`.
+
+### Profile photos
+
+[`profile_photos.py`](src/tag_pipeline/profile_photos.py). The API presigns each upload (JPEG, PNG or HEIC, decoded with `pillow-heif`) to `u/<user id>/<32 hex>/original`, sets that key without `/original` as `profiles.photo_key`, and queues a `profile_photo` job (`{"key": …}`) in the same transaction.
+
+- **Sizes:** the job writes `<key>/96.webp`, `240.webp` and `480.webp`: the centered square, after EXIF orientation, at exactly that size (a smaller upload is enlarged). Sizes already in the bucket are kept.
+- **Skipped** when no profile has the key as its photo any more (replaced, removed, or the account deleted), so nothing is written under a deleted user's prefix.
+- **Failures:** a missing upload, or one that isn't a readable image, fails the job without retrying. A bucket error retries.
+- **Private until resized:** `img` never serves `original`, and keys carry 128 random bits.
+- **Deleting a user's photos:** everything a user uploaded, current photo or not, is under `u/<user id>/`.
 
 ## Labels
 

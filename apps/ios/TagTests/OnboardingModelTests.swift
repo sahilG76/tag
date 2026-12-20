@@ -11,7 +11,7 @@ private struct BackendFailure: Error {}
 private final class FakeAccountBackend: AccountBackend {
     var profileResult: Result<AccountProfile, any Error> = .success(AccountProfile(name: "Alex Rivera", username: nil, pronouns: nil, photoKey: nil))
     var availability: [String: UsernameAvailability] = [:]
-    var setUsernameResult: Result<UsernameUpdate, any Error> = .success(.saved)
+    var setUsernameResult: Result<UsernameUpdate, any Error> = .success(.saved(madeProfile: true))
     var updateResult: Result<Void, any Error> = .success(())
     var uploadResult: Result<String, any Error> = .success("u/1/abc")
     var labels: [TasteLabel] = []
@@ -20,7 +20,7 @@ private final class FakeAccountBackend: AccountBackend {
     var whileChecking: (() -> Void)?
     private(set) var checked: [String] = []
     private(set) var usernamesSet: [(username: String, name: String)] = []
-    private(set) var updates: [(name: String?, pronouns: String?, photoKey: String?, step: Components.Schemas.OnboardingStep?)] = []
+    private(set) var updates: [ProfilePatch] = []
     private(set) var tastes: [(ids: [String], lean: [Department]?)] = []
 
     func profile() async throws -> AccountProfile { try profileResult.get() }
@@ -36,8 +36,8 @@ private final class FakeAccountBackend: AccountBackend {
         return try setUsernameResult.get()
     }
 
-    func updateProfile(name: String?, pronouns: String?, photoKey: String?, onboardingStep: Components.Schemas.OnboardingStep?) async throws {
-        updates.append((name, pronouns, photoKey, onboardingStep))
+    func updateProfile(_ patch: ProfilePatch) async throws {
+        updates.append(patch)
         try updateResult.get()
     }
 
@@ -157,11 +157,7 @@ struct MakeProfileModelTests {
         #expect(await model.save())
         #expect(backend.usernamesSet.map(\.username) == ["alex"])
         #expect(backend.usernamesSet.map(\.name) == ["Alex"])
-        #expect(backend.updates.count == 1)
-        #expect(backend.updates.first?.name == "Alex")
-        #expect(backend.updates.first?.pronouns == "they/them")
-        #expect(backend.updates.first?.photoKey == nil)
-        #expect(backend.updates.first?.step == .taste)
+        #expect(backend.updates == [ProfilePatch(name: .set("Alex"), pronouns: .set("they/them"), photoKey: .keep, onboardingStep: .taste)])
         #expect(log.events.map(\.0) == [.signedUp, .onboardingStepCompleted])
     }
 
@@ -172,13 +168,38 @@ struct MakeProfileModelTests {
         model.usernameChanged()
         await model.checkUsername()
         #expect(await model.save())
-        #expect(backend.updates.first?.pronouns == nil)
+        #expect(backend.updates.first?.pronouns == .keep)
     }
 
-    @Test func resumingDoesNotCountAsASignUp() async {
-        backend.profileResult = .success(AccountProfile(name: "Alex", username: "alex", pronouns: nil, photoKey: nil))
+    @Test func clearingSavedPronounsSendsAClear() async {
+        backend.profileResult = .success(AccountProfile(name: "Alex", username: "alex", pronouns: "she/her", photoKey: nil))
         let model = makeModel()
         await model.load()
+        model.usernameChanged()
+        await model.checkUsername()
+        model.pronouns = "  "
+        #expect(await model.save())
+        #expect(backend.updates.first?.pronouns == .clear)
+    }
+
+    @Test func pronounsClearedAfterAnEarlierSaveAreClearedToo() async {
+        let model = makeModel()
+        await model.load()
+        model.username = "alex"
+        model.pronouns = "they/them"
+        model.usernameChanged()
+        await model.checkUsername()
+        #expect(await model.save())
+        model.pronouns = ""
+        #expect(await model.save())
+        #expect(backend.updates.map(\.pronouns) == [.set("they/them"), .clear])
+    }
+
+    @Test func changingAnExistingProfileDoesNotCountAsASignUp() async {
+        backend.setUsernameResult = .success(.saved(madeProfile: false))
+        let model = makeModel()
+        await model.load()
+        model.username = "alex"
         model.usernameChanged()
         await model.checkUsername()
         #expect(await model.save())
@@ -206,36 +227,79 @@ struct MakeProfileModelTests {
         await model.checkUsername()
         #expect(await model.save() == false)
         #expect(model.saveError == MakeProfileModel.saveFailedMessage)
-        #expect(log.events.isEmpty)
+        #expect(log.events.map(\.0) == [.signedUp])
     }
 
     @Test func anUploadedPhotoIsSavedWithTheProfile() async throws {
         let model = makeModel()
         await model.load()
         await model.pickPhoto(try #require(Self.pngData()))
-        guard case .uploaded(_, let key) = model.photo else {
-            Issue.record("photo not uploaded: \(model.photo)")
-            return
-        }
-        #expect(key == "u/1/abc")
+        #expect(model.photo?.key == "u/1/abc")
+        #expect(model.uploadingPhoto == nil)
         model.username = "alex"
         model.usernameChanged()
         await model.checkUsername()
         #expect(await model.save())
-        #expect(backend.updates.first?.photoKey == "u/1/abc")
+        #expect(backend.updates.first?.photoKey == .set("u/1/abc"))
     }
 
     @Test func anUnreadablePhotoFails() async {
         let model = makeModel()
         await model.pickPhoto(Data("not an image".utf8))
-        #expect(model.photo == .failed)
+        #expect(model.photoFailed)
+        #expect(model.photo == nil)
     }
 
     @Test func aFailedUploadFails() async throws {
         backend.uploadResult = .failure(AccountError.photoUploadFailed)
         let model = makeModel()
         await model.pickPhoto(try #require(Self.pngData()))
-        #expect(model.photo == .failed)
+        #expect(model.photoFailed)
+        #expect(model.photo == nil)
+        #expect(model.uploadingPhoto == nil)
+    }
+
+    @Test func aFailedNewPickKeepsTheEarlierPhoto() async throws {
+        let model = makeModel()
+        await model.pickPhoto(try #require(Self.pngData()))
+        backend.uploadResult = .failure(AccountError.photoUploadFailed)
+        await model.pickPhoto(try #require(Self.pngData()))
+        #expect(model.photoFailed)
+        #expect(model.photo?.key == "u/1/abc")
+        #expect(model.shownPhoto != nil)
+        await model.pickPhoto(nil)
+        #expect(model.photo?.key == "u/1/abc")
+    }
+
+    @Test func aCaseOnlyEditKeepsTheUsernameStatus() async {
+        let model = makeModel()
+        model.username = "alex"
+        model.usernameChanged()
+        await model.checkUsername()
+        #expect(model.usernameStatus == .available)
+        model.username = "Alex"
+        model.usernameChanged()
+        #expect(model.usernameStatus == .available)
+        #expect(backend.checked == ["alex"])
+    }
+
+    @Test func countsLengthsInUTF16LikeTheAPI() async {
+        let model = makeModel()
+        await model.load()
+        model.username = "alex"
+        model.usernameChanged()
+        await model.checkUsername()
+        model.name = String(repeating: "😀", count: 25)
+        #expect(!model.nameTooLong)
+        model.name = String(repeating: "😀", count: 26)
+        #expect(model.nameTooLong)
+        #expect(!model.canContinue)
+        model.name = "Alex"
+        model.pronouns = String(repeating: "é", count: 30)
+        #expect(!model.pronounsTooLong)
+        model.pronouns = String(repeating: "👋🏽", count: 8)
+        #expect(model.pronounsTooLong)
+        #expect(!model.canContinue)
     }
 
     @Test func aFailedLoadOffersRetry() async {
@@ -329,7 +393,7 @@ struct PickTasteModelTests {
         #expect(await model.save())
         #expect(backend.tastes.first?.ids == ["s1", "s2", "s3", "s4", "c2"])
         #expect(backend.tastes.first?.lean == [.women])
-        #expect(backend.updates.map(\.step) == [.friends])
+        #expect(backend.updates.map(\.onboardingStep) == [.friends])
         #expect(log.events.map(\.0) == [.tasteSaved, .onboardingStepCompleted])
     }
 
@@ -360,7 +424,7 @@ struct AddFriendsModelTests {
         let log = EventLog()
         let model = AddFriendsModel(backend: backend, capture: log.capture)
         #expect(await model.skip())
-        #expect(backend.updates.map(\.step) == [.done])
+        #expect(backend.updates.map(\.onboardingStep) == [.done])
         #expect(log.events.map(\.1) == [["step": "friends"]])
     }
 
@@ -382,5 +446,33 @@ struct ProfileAvatarTests {
 
     @Test func noCDNMeansNoURL() {
         #expect(ProfileAvatar.url(photoKey: "u/1/abc", width: .small, base: nil) == nil)
+    }
+}
+
+struct ProfilePatchTests {
+    @Test func leavesOutKeptFieldsAndSendsNullToClear() throws {
+        let patch = ProfilePatch(name: .set("Alex"), pronouns: .clear, photoKey: .keep, onboardingStep: .taste)
+        let json = String(decoding: try patch.jsonData(), as: UTF8.self)
+        #expect(json == #"{"name":"Alex","onboardingStep":"taste","pronouns":null}"#)
+    }
+
+    @Test func aStepOnlyPatchSendsOnlyTheStep() throws {
+        let json = String(decoding: try ProfilePatch(onboardingStep: .done).jsonData(), as: UTF8.self)
+        #expect(json == #"{"onboardingStep":"done"}"#)
+    }
+}
+
+@MainActor
+struct StorageErrorCodeTests {
+    @Test func readsOnlyTheS3ErrorCode() {
+        let body = Data("""
+        <?xml version="1.0" encoding="UTF-8"?><Error><Code>SignatureDoesNotMatch</Code><Message>secret detail</Message></Error>
+        """.utf8)
+        #expect(APIAccountBackend.storageErrorCode(in: body) == "SignatureDoesNotMatch")
+    }
+
+    @Test(arguments: ["", "not xml", "<Code></Code>", "<Code>has space</Code>", "<Code>unterminated"])
+    func ignoresAnythingElse(_ body: String) {
+        #expect(APIAccountBackend.storageErrorCode(in: Data(body.utf8)) == nil)
     }
 }

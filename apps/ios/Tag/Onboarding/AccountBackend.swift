@@ -24,7 +24,8 @@ enum UsernameAvailability: Equatable, Sendable {
 
 /// The answer to setting a username.
 enum UsernameUpdate: Equatable, Sendable {
-    case saved
+    /// Saved. `madeProfile` is true when this call made the profile, the user's first username.
+    case saved(madeProfile: Bool)
     case taken(suggestions: [String])
     case invalid(suggestions: [String])
 }
@@ -48,6 +49,35 @@ struct TasteLabel: Identifiable, Equatable, Sendable {
     let kind: Kind
 }
 
+/// One profile field in a `PATCH /v1/me`: left out, set, or sent as `null` to clear it.
+enum FieldUpdate<Value: Equatable & Sendable>: Equatable, Sendable {
+    case keep
+    case set(Value)
+    case clear
+}
+
+/// The JSON body of a `PATCH /v1/me`. Unlike the generated `PatchMe`, it can send an explicit `null`, which is how the API clears a field.
+struct ProfilePatch: Equatable, Sendable {
+    var name: FieldUpdate<String> = .keep
+    var pronouns: FieldUpdate<String> = .keep
+    var photoKey: FieldUpdate<String> = .keep
+    var onboardingStep: Components.Schemas.OnboardingStep?
+
+    /// The body to send.
+    func jsonData() throws -> Data {
+        var object: [String: Any] = [:]
+        for (field, update) in [("name", name), ("pronouns", pronouns), ("photoKey", photoKey)] {
+            switch update {
+            case .keep: break
+            case .set(let value): object[field] = value
+            case .clear: object[field] = NSNull()
+            }
+        }
+        if let onboardingStep { object["onboardingStep"] = onboardingStep.rawValue }
+        return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+}
+
 /// Why an account call failed in a way the screen shows as a retryable error.
 enum AccountError: Error, Equatable {
     case unexpectedResponse
@@ -69,23 +99,14 @@ protocol AccountBackend {
     ///   - username: The username, already trimmed and lowercased.
     ///   - name: The display name.
     func setUsername(_ username: String, name: String) async throws -> UsernameUpdate
-    /// Changes only the fields given and records where onboarding resumes.
+    /// Changes only the fields the patch sets or clears, and records where onboarding resumes.
     ///
-    /// - Parameters:
-    ///   - name: The display name, or `nil` to keep it.
-    ///   - pronouns: The pronouns, or `nil` to keep them.
-    ///   - photoKey: A key from ``uploadPhoto(_:)``, or `nil` to keep the photo.
-    ///   - onboardingStep: Where onboarding resumes, or `nil` to keep it.
-    func updateProfile(
-        name: String?,
-        pronouns: String?,
-        photoKey: String?,
-        onboardingStep: Components.Schemas.OnboardingStep?
-    ) async throws
+    /// - Parameter patch: The changes. A photo key comes from ``uploadPhoto(_:)``.
+    func updateProfile(_ patch: ProfilePatch) async throws
     /// Uploads a JPEG profile photo to the images bucket.
     ///
     /// - Parameter jpeg: The photo, at most 5 MB.
-    /// - Returns: The key to set with ``updateProfile(name:pronouns:photoKey:onboardingStep:)``.
+    /// - Returns: The key to set with ``updateProfile(_:)``.
     func uploadPhoto(_ jpeg: Data) async throws -> String
     /// The labels to pick from, in the order to show them.
     func onboardingLabels() async throws -> [TasteLabel]
@@ -102,7 +123,7 @@ extension AccountBackend {
     ///
     /// - Parameter step: The next step.
     func setOnboardingStep(_ step: Components.Schemas.OnboardingStep) async throws {
-        try await updateProfile(name: nil, pronouns: nil, photoKey: nil, onboardingStep: step)
+        try await updateProfile(ProfilePatch(onboardingStep: step))
     }
 }
 
@@ -134,7 +155,9 @@ struct APIAccountBackend: AccountBackend {
     func setUsername(_ username: String, name: String) async throws -> UsernameUpdate {
         switch try await api.client.putUsername(body: .json(.init(name: name, username: username))) {
         case .ok:
-            return .saved
+            return .saved(madeProfile: false)
+        case .created:
+            return .saved(madeProfile: true)
         case .conflict(let conflict):
             return .taken(suggestions: try conflict.body.json.suggestions)
         case .unprocessableContent(let invalid):
@@ -145,14 +168,20 @@ struct APIAccountBackend: AccountBackend {
         }
     }
 
-    func updateProfile(
-        name: String?,
-        pronouns: String?,
-        photoKey: String?,
-        onboardingStep: Components.Schemas.OnboardingStep?
-    ) async throws {
-        let body = Components.Schemas.PatchMe(name: name, onboardingStep: onboardingStep, photoKey: photoKey, pronouns: pronouns)
-        guard case .ok = try await api.client.patchMe(body: .json(body)) else { throw AccountError.unexpectedResponse }
+    func updateProfile(_ patch: ProfilePatch) async throws {
+        let token = api.tokens.read()
+        var request = URLRequest(url: api.environment.baseURL.appending(path: "v1/me"))
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let version = TagAPI.bundleAppVersion {
+            request.setValue(version, forHTTPHeaderField: AppHeadersMiddleware.appVersionField.rawName)
+        }
+        request.httpBody = try patch.jsonData()
+        let (_, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if status == 401, let token { api.onTokenRejected?(token) }
+        guard status == 200 else { throw AccountError.unexpectedResponse }
     }
 
     func uploadPhoto(_ jpeg: Data) async throws -> String {
@@ -168,10 +197,25 @@ struct APIAccountBackend: AccountBackend {
         let (body, response) = try await session.upload(for: request, from: jpeg)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            Self.log.error("Photo upload answered \(status): \(String(decoding: body.prefix(500), as: UTF8.self), privacy: .public)")
+            let code = Self.storageErrorCode(in: body) ?? "none"
+            Self.log.error("Photo upload answered \(status) with error code \(code, privacy: .public)")
             throw AccountError.photoUploadFailed
         }
         return upload.key
+    }
+
+    /// The `<Code>` of an S3 error body, such as `SignatureDoesNotMatch`, and nothing else from it.
+    ///
+    /// - Parameter body: The bucket's response body.
+    /// - Returns: The code, when the body is an S3 error with a well-formed one.
+    static func storageErrorCode(in body: Data) -> String? {
+        let text = String(decoding: body.prefix(4096), as: UTF8.self)
+        guard let start = text.range(of: "<Code>"), let end = text.range(of: "</Code>", range: start.upperBound..<text.endIndex) else {
+            return nil
+        }
+        let code = text[start.upperBound..<end.lowerBound]
+        guard (1...64).contains(code.count), code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
+        return String(code)
     }
 
     func onboardingLabels() async throws -> [TasteLabel] {

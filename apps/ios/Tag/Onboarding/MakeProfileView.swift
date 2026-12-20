@@ -47,13 +47,18 @@ struct MakeProfileView: View {
                     )
                     VStack(alignment: .leading, spacing: Theme.Spacing.space4) {
                         photoPicker
-                        field("Name") {
+                        field("Name", error: model.nameTooLong ? MakeProfileModel.nameTooLongMessage : nil) {
                             TextField("", text: $model.name, prompt: Text("Your name").foregroundStyle(Theme.colors.muted))
                                 .textContentType(.name)
                                 .textInputAutocapitalization(.words)
                         }
                         usernameField
-                        field("Pronouns", optional: true, footnote: "Shown on your profile. Never used for what you see.") {
+                        field(
+                            "Pronouns",
+                            optional: true,
+                            footnote: "Shown on your profile. Never used for what you see.",
+                            error: model.pronounsTooLong ? MakeProfileModel.pronounsTooLongMessage : nil
+                        ) {
                             TextField(
                                 "",
                                 text: $model.pronouns,
@@ -91,30 +96,23 @@ struct MakeProfileView: View {
                 photoCircle
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(photoImage == nil ? "Add a photo" : "Change photo")
-            if model.photo == .failed {
+            .accessibilityLabel(model.shownPhoto == nil ? "Add a photo" : "Change photo")
+            if model.photoFailed {
                 InlineError(message: MakeProfileModel.photoFailedMessage)
             }
         }
         .frame(maxWidth: .infinity)
     }
 
-    private var photoImage: UIImage? {
-        switch model.photo {
-        case .uploading(let image), .uploaded(let image, _): image
-        case .none, .failed: nil
-        }
-    }
-
     private var photoCircle: some View {
         ZStack {
-            if let image = photoImage {
+            if let image = model.shownPhoto {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
                     .frame(width: 80, height: 80)
                     .clipShape(Circle())
-                if case .uploading = model.photo {
+                if model.uploadingPhoto != nil {
                     Circle().fill(Theme.colors.ground.opacity(0.5))
                     ProgressView().tint(Theme.colors.text)
                 }
@@ -195,11 +193,17 @@ struct MakeProfileView: View {
         _ title: String,
         optional: Bool = false,
         footnote: String? = nil,
+        error: String? = nil,
         @ViewBuilder input: () -> some View
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             fieldLabel(title, optional: optional)
             fieldBox(input)
+            if let error {
+                Text(error)
+                    .font(Theme.Typography.label.font)
+                    .foregroundStyle(Theme.colors.redText)
+            }
             if let footnote {
                 Text(footnote)
                     .font(Theme.Typography.caption.font)

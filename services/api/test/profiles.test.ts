@@ -143,7 +143,7 @@ describe("PUT /v1/me/username", () => {
 
     const res = await putUsername(client, username);
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201);
     expect(await res.json()).toMatchObject({ id: client.id, username, name: "Sam Park" });
     const row = await db
       .selectFrom("profiles")
@@ -161,7 +161,7 @@ describe("PUT /v1/me/username", () => {
 
     const res = await putUsername(client, `  @${username.toUpperCase()} `);
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201);
     expect(((await res.json()) as { username: string }).username).toBe(username);
   });
 
@@ -185,7 +185,7 @@ describe("PUT /v1/me/username", () => {
     const first = await signIn(app);
     const second = await signIn(app);
     const username = uniqueUsername();
-    expect((await putUsername(first, username)).status).toBe(200);
+    expect((await putUsername(first, username)).status).toBe(201);
 
     const res = await putUsername(second, username.toUpperCase());
 
@@ -228,7 +228,7 @@ describe("PUT /v1/me/username", () => {
     expect(after.username_changed_at?.getTime()).toBeGreaterThanOrEqual(
       before.username_changed_at?.getTime() ?? 0,
     );
-    expect((await putUsername(second, original)).status).toBe(200);
+    expect((await putUsername(second, original)).status).toBe(201);
   });
 
   it("keeps the change time when the username is set to what it already is", async () => {
@@ -269,6 +269,22 @@ describe("PUT /v1/me/username", () => {
     expect(profile).toBeUndefined();
   });
 
+  it("answers 201 when it makes the profile and 200 when it changes the username", async () => {
+    const { app } = testApp(db, mock);
+    const client = await signIn(app);
+
+    const made = await putUsername(client, uniqueUsername());
+    const renamed = await putUsername(client, uniqueUsername());
+    const unchanged = await putUsername(
+      client,
+      ((await renamed.json()) as { username: string }).username,
+    );
+
+    expect(made.status).toBe(201);
+    expect(renamed.status).toBe(200);
+    expect(unchanged.status).toBe(200);
+  });
+
   it("makes the profile with the name sent", async () => {
     const { app } = testApp(db, mock);
     const nameless = await signIn(app, "");
@@ -283,7 +299,7 @@ describe("PUT /v1/me/username", () => {
       body: { username: uniqueUsername(), name: "Chosen Name" },
     });
 
-    expect(first.status).toBe(200);
+    expect(first.status).toBe(201);
     expect(((await first.json()) as { name: string }).name).toBe("Rio");
     expect(((await second.json()) as { name: string }).name).toBe("Chosen Name");
   });

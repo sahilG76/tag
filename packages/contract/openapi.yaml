@@ -112,6 +112,38 @@ components:
       required:
         - error
       type: object
+    OnboardingLabel:
+      properties:
+        id:
+          format: uuid
+          type: string
+        kind:
+          enum:
+            - style
+            - category
+          type: string
+        name:
+          example: Minimal
+          type: string
+        slug:
+          example: minimal
+          type: string
+      required:
+        - id
+        - slug
+        - name
+        - kind
+      type: object
+    OnboardingLabels:
+      properties:
+        labels:
+          description: The labels to pick from, in the order to show them.
+          items:
+            $ref: "#/components/schemas/OnboardingLabel"
+          type: array
+      required:
+        - labels
+      type: object
     OutNotFound:
       properties:
         error:
@@ -260,6 +292,46 @@ components:
       type:
         - object
         - "null"
+    Taste:
+      properties:
+        browseLean:
+          description: The departments picked under "What do you usually browse?". Null or
+            missing means no lean, and clears an earlier one.
+          items:
+            enum:
+              - men
+              - women
+              - unisex
+            type: string
+          minItems: 1
+          type:
+            - array
+            - "null"
+        labelIds:
+          description: "Picked label ids from `GET /v1/onboarding/labels`: at least 5
+            distinct, with at least one style and one category. Replaces earlier
+            picks."
+          items:
+            format: uuid
+            type: string
+          maxItems: 100
+          type: array
+      required:
+        - labelIds
+      type: object
+    TasteError:
+      properties:
+        error:
+          enum:
+            - profile_required
+            - unknown_label
+            - too_few_picks
+            - no_style_picked
+            - no_category_picked
+          type: string
+      required:
+        - error
+      type: object
     Unauthorized:
       properties:
         error:
@@ -448,6 +520,92 @@ paths:
       summary: Store Apple's refresh token after Sign in with Apple
       tags:
         - me
+  /v1/me/taste:
+    put:
+      description: Saves Pick your taste. Each newly picked label adds 1 to its score
+        in the taste vector, and each label no longer picked loses 1; labels
+        picked both times keep their score.
+      operationId: putTaste
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Taste"
+        required: true
+      responses:
+        "204":
+          description: The picks and lean are saved.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TasteError"
+          description: "The user has no profile yet: make the profile first."
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TasteError"
+          description: A label isn't on the onboarding list, there are fewer than 5
+            distinct picks, or no style or no category is picked.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Save taste picks and the browse lean
+      tags:
+        - onboarding
+  /v1/onboarding/labels:
+    get:
+      operationId: getOnboardingLabels
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnboardingLabels"
+          description: The onboarding list's visible labels, in order.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: List the labels for Pick your taste
+      tags:
+        - onboarding
   /v1/out/{productId}:
     get:
       description: The View at [store] link. Logs a click, with the user when a

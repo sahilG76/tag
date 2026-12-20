@@ -78,6 +78,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/taste": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save taste picks and the browse lean
+         * @description Saves Pick your taste. Each newly picked label adds 1 to its score in the taste vector, and each label no longer picked loses 1; labels picked both times keep their score.
+         */
+        put: operations["putTaste"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/onboarding/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the labels for Pick your taste */
+        get: operations["getOnboardingLabels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/out/{productId}": {
         parameters: {
             query?: never;
@@ -180,6 +217,20 @@ export interface components {
             /** @enum {string} */
             error: "not_found";
         };
+        OnboardingLabel: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "style" | "category";
+            /** @example Minimal */
+            name: string;
+            /** @example minimal */
+            slug: string;
+        };
+        OnboardingLabels: {
+            /** @description The labels to pick from, in the order to show them. */
+            labels: components["schemas"]["OnboardingLabel"][];
+        };
         OutNotFound: {
             /** @enum {string} */
             error: "not_found";
@@ -265,6 +316,16 @@ export interface components {
             /** @example Minimal */
             name: string;
         } | null;
+        Taste: {
+            /** @description The departments picked under "What do you usually browse?". Null or missing means no lean, and clears an earlier one. */
+            browseLean?: ("men" | "women" | "unisex")[] | null;
+            /** @description Picked label ids from `GET /v1/onboarding/labels`: at least 5 distinct, with at least one style and one category. Replaces earlier picks. */
+            labelIds: string[];
+        };
+        TasteError: {
+            /** @enum {string} */
+            error: "profile_required" | "unknown_label" | "too_few_picks" | "no_style_picked" | "no_category_picked";
+        };
         Unauthorized: {
             /** @enum {string} */
             error: "unauthorized";
@@ -491,6 +552,120 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppleAuthorizationError"];
+                };
+            };
+        };
+    };
+    putTaste: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Taste"];
+            };
+        };
+        responses: {
+            /** @description The picks and lean are saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The user has no profile yet: make the profile first. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TasteError"];
+                };
+            };
+            /** @description A label isn't on the onboarding list, there are fewer than 5 distinct picks, or no style or no category is picked. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TasteError"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    getOnboardingLabels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The onboarding list's visible labels, in order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingLabels"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
                 };
             };
         };

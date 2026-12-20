@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping
 from uuid import UUID
 
 from psycopg import Connection
+from pydantic import TypeAdapter, ValidationError
 
 from tag_pipeline import images, importer, labeling, labels
 from tag_pipeline.admin.sources import IMPORT_JOB_KIND
@@ -99,26 +100,25 @@ def poll_label_batch(conn: Connection, job: Jobs) -> None:
     labeling.collect_batch(conn, client, label_batch_id)
 
 
+_COPY_CURSOR = TypeAdapter(images.CopyCursor)
+
+
 def copy_images(conn: Connection, job: Jobs) -> None:
     """Copy the images of one batch of products that need it, then enqueue the next batch if there may be more.
 
     Args:
         conn: Database connection.
-        job: The claimed job. Its payload's optional `has_image` and `before` are the `images.CopyCursor` to
-            continue from. Any other payload starts from the top.
+        job: The claimed job. A payload with `started_at` is the `images.CopyCursor` to continue from. Any
+            other payload starts a new run.
 
     Raises:
-        PermanentJobError: The payload has a `before` that is not a UUID.
+        PermanentJobError: The payload has a `started_at` but isn't a valid cursor.
     """
     payload = job.payload if isinstance(job.payload, dict) else {}
     try:
-        cursor = (
-            images.CopyCursor(has_image=payload.get("has_image") is True, before=UUID(str(payload["before"])))
-            if payload.get("before")
-            else None
-        )
-    except ValueError as error:
-        raise PermanentJobError(f"payload has an invalid before: {job.payload!r}") from error
+        cursor = _COPY_CURSOR.validate_python(payload) if "started_at" in payload else None
+    except ValidationError as error:
+        raise PermanentJobError(f"payload has an invalid cursor: {job.payload!r}") from error
     report = images.copy_batch(conn, S3Store(BucketSettings.from_env()), cursor)
     log.info(
         "images: %d products copied, %d failed, %d deferred to the next run",
@@ -127,7 +127,7 @@ def copy_images(conn: Connection, job: Jobs) -> None:
         report.deferred,
     )
     if report.next is not None:
-        enqueue(conn, images.COPY_JOB_KIND, {"has_image": report.next.has_image, "before": str(report.next.before)})
+        enqueue(conn, images.COPY_JOB_KIND, _COPY_CURSOR.dump_python(report.next, mode="json"))
 
 
 def prune_images(conn: Connection, job: Jobs) -> None:

@@ -273,6 +273,69 @@ describe("PUT /v1/me/username", () => {
     expect(await changedAt()).toBe(before);
   });
 
+  it("needs a name to make the profile when sign-in gave none", async () => {
+    const { app } = testApp(db, mock);
+    const client = await signIn(app, "");
+    expect(((await (await client.request("/v1/me")).json()) as { name: string }).name).toBe("");
+
+    const res = await putUsername(client, uniqueUsername());
+
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: "name_required" });
+    const profile = await db
+      .selectFrom("profiles")
+      .select("user_id")
+      .where("user_id", "=", client.id)
+      .executeTakeFirst();
+    expect(profile).toBeUndefined();
+  });
+
+  it("makes the profile with the name sent", async () => {
+    const { app } = testApp(db, mock);
+    const nameless = await signIn(app, "");
+    const named = await signIn(app, "Sign-in Name");
+
+    const first = await nameless.request("/v1/me/username", {
+      method: "PUT",
+      body: { username: uniqueUsername(), name: "  Rio  " },
+    });
+    const second = await named.request("/v1/me/username", {
+      method: "PUT",
+      body: { username: uniqueUsername(), name: "Chosen Name" },
+    });
+
+    expect(first.status).toBe(200);
+    expect(((await first.json()) as { name: string }).name).toBe("Rio");
+    expect(((await second.json()) as { name: string }).name).toBe("Chosen Name");
+  });
+
+  it("doesn't need a name to rename an existing profile", async () => {
+    const { app } = testApp(db, mock);
+    const client = await signIn(app, "");
+    await client.request("/v1/me/username", {
+      method: "PUT",
+      body: { username: uniqueUsername(), name: "Rio" },
+    });
+
+    const res = await putUsername(client, uniqueUsername());
+
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { name: string }).name).toBe("Rio");
+  });
+
+  it.each(["", "   ", "x".repeat(51)])("refuses the name %j", async (name) => {
+    const { app } = testApp(db, mock);
+    const client = await signIn(app, "");
+
+    const res = await client.request("/v1/me/username", {
+      method: "PUT",
+      body: { username: uniqueUsername(), name },
+    });
+
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("invalid_request");
+  });
+
   it("keeps an edited name when the username changes", async () => {
     const { app } = testApp(db, mock);
     const client = await signIn(app, "Original Name");

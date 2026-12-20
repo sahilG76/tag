@@ -140,10 +140,26 @@ export class S3PhotoStore implements PhotoStore {
       await this.#client.send(new HeadObjectCommand({ Bucket: this.#bucket, Key: key }));
       return true;
     } catch (error) {
-      if (error instanceof S3ServiceException && error.$metadata.httpStatusCode === 404) {
-        return false;
-      }
+      if (isMissingObjectError(error)) return false;
       throw error;
     }
   }
+}
+
+const MISSING_OBJECT_NAMES = new Set(["NotFound", "NoSuchKey"]);
+const MISSING_OBJECT_STATUSES = new Set([403, 404]);
+
+/**
+ * Whether a bucket error means there is no object to read. S3 answers a `HEAD` of a missing key
+ * with `404 NotFound`, or `403` when the key may not list the bucket; some servers say `NoSuchKey`.
+ *
+ * @param error - What the S3 client threw.
+ * @returns True when the object should be treated as missing.
+ */
+export function isMissingObjectError(error: unknown): boolean {
+  if (!(error instanceof S3ServiceException)) return false;
+  return (
+    MISSING_OBJECT_NAMES.has(error.name) ||
+    MISSING_OBJECT_STATUSES.has(error.$metadata.httpStatusCode ?? 0)
+  );
 }

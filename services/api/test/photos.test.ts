@@ -1,5 +1,11 @@
+import { S3ServiceException } from "@aws-sdk/client-s3";
 import { describe, expect, it } from "vitest";
-import { loadBucketConfig, PHOTO_CACHE_CONTROL, S3PhotoStore } from "../src/photos.js";
+import {
+  isMissingObjectError,
+  loadBucketConfig,
+  PHOTO_CACHE_CONTROL,
+  S3PhotoStore,
+} from "../src/photos.js";
 
 const env = {
   IMAGES_BUCKET: "images-test",
@@ -49,5 +55,32 @@ describe("S3PhotoStore.presignUpload", () => {
       "Content-Length": "4096",
       "Cache-Control": PHOTO_CACHE_CONTROL,
     });
+  });
+});
+
+function s3Error(name: string, httpStatusCode: number) {
+  return new S3ServiceException({ name, $fault: "client", $metadata: { httpStatusCode } });
+}
+
+describe("isMissingObjectError", () => {
+  it.each([
+    ["NotFound", 404],
+    ["NoSuchKey", 404],
+    ["Forbidden", 403],
+    ["AccessDenied", 403],
+    ["NoSuchKey", 400],
+  ])("treats %s (%i) as missing", (name, status) => {
+    expect(isMissingObjectError(s3Error(name, status))).toBe(true);
+  });
+
+  it.each([
+    ["InternalError", 500],
+    ["SlowDown", 503],
+  ])("rethrows %s (%i)", (name, status) => {
+    expect(isMissingObjectError(s3Error(name, status))).toBe(false);
+  });
+
+  it("rethrows errors that aren't from S3", () => {
+    expect(isMissingObjectError(new Error("socket hang up"))).toBe(false);
   });
 });

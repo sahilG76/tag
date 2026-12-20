@@ -76,7 +76,7 @@ const PatchMeSchema = z
   .openapi("PatchMe");
 
 const ProfileErrorSchema = z
-  .object({ error: z.enum(["profile_required", "photo_not_found"]) })
+  .object({ error: z.enum(["profile_required", "photo_not_found", "name_required"]) })
   .openapi("ProfileError");
 
 const PutUsernameSchema = z
@@ -85,6 +85,10 @@ const PutUsernameSchema = z
       description:
         "3–20 characters from `a–z 0–9 . _`. Trimmed, a leading `@` dropped and lowercased before checking.",
       example: "alex",
+    }),
+    name: NameSchema.optional().openapi({
+      description: `The display name, 1–${NAME_MAX} characters after trimming. Used only when this call makes the profile; required then if Apple or Google gave no name.`,
+      example: "Alex Kim",
     }),
   })
   .openapi("PutUsername");
@@ -185,7 +189,7 @@ const putUsernameRoute = defineRoute({
   tags: ["me"],
   summary: "Set or change the username",
   description:
-    "The first call makes the profile, with the name from Apple or Google. A username can change any time (Q13); the old one is free for others at once.",
+    "The first call makes the profile, with `name` or else the name from Apple or Google. A username can change any time (Q13); the old one is free for others at once.",
   security: sessionSecurity,
   request: {
     body: { required: true, content: { "application/json": { schema: PutUsernameSchema } } },
@@ -201,8 +205,11 @@ const putUsernameRoute = defineRoute({
       content: { "application/json": { schema: UsernameErrorSchema } },
     },
     422: {
-      description: "The username breaks the rules.",
-      content: { "application/json": { schema: UsernameErrorSchema } },
+      description:
+        "The username breaks the rules (`username_invalid`), or this call would make the profile without a name (`name_required`): send `name`.",
+      content: {
+        "application/json": { schema: z.union([UsernameErrorSchema, ProfileErrorSchema]) },
+      },
     },
   },
 });
@@ -364,10 +371,21 @@ export function meRoutes({ db, auth, apple, photos }: MeRoutesDeps) {
     })
     .openapi(putUsernameRoute, async (c) => {
       const user = c.get("user");
-      const username = normalizeUsername(c.req.valid("json").username);
+      const body = c.req.valid("json");
+      const username = normalizeUsername(body.username);
       if (!isValidUsername(username)) {
-        const suggestions = await suggestUsernames(db, username, user.name);
+        const suggestions = await suggestUsernames(db, username, body.name ?? user.name);
         return c.json({ error: "username_invalid" as const, suggestions }, 422);
+      }
+
+      const existing = await db
+        .selectFrom("profiles")
+        .select("user_id")
+        .where("user_id", "=", user.id)
+        .executeTakeFirst();
+      const name = body.name ?? user.name.trim().slice(0, NAME_MAX);
+      if (!existing && name.length === 0) {
+        return c.json({ error: "name_required" as const }, 422);
       }
 
       try {
@@ -376,7 +394,7 @@ export function meRoutes({ db, auth, apple, photos }: MeRoutesDeps) {
           .values({
             user_id: user.id,
             username,
-            name: user.name.trim().slice(0, NAME_MAX),
+            name,
             username_changed_at: new Date(),
           })
           .onConflict((oc) =>
@@ -388,7 +406,7 @@ export function meRoutes({ db, auth, apple, photos }: MeRoutesDeps) {
           .execute();
       } catch (error) {
         if (!isUniqueViolation(error)) throw error;
-        const suggestions = await suggestUsernames(db, username, user.name);
+        const suggestions = await suggestUsernames(db, username, name);
         return c.json({ error: "username_taken" as const, suggestions }, 409);
       }
       return c.json(await loadMe(db, user), 200);

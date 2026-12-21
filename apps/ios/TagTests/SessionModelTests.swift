@@ -266,6 +266,23 @@ struct SessionModelTests {
         #expect(model.deleteAccountError == nil)
         #expect(model.phase == .signedOut)
     }
+
+    @Test func showsTheNextOnboardingStepOnceSignedIn() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .profile)))
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: {})
+        await model.restore()
+        model.showOnboardingStep(.taste)
+        #expect(model.phase == .signedIn(onboardingStep: .taste))
+        model.showOnboardingStep(.done)
+        #expect(model.phase == .signedIn(onboardingStep: .done))
+    }
+
+    @Test func ignoresAnOnboardingStepWhileSignedOut() async {
+        let model = SessionModel(backend: FakeBackend(), identify: { _ in }, resetAnalytics: {})
+        await model.restore()
+        model.showOnboardingStep(.taste)
+        #expect(model.phase == .signedOut)
+    }
 }
 
 struct KeychainTokenStoreTests {

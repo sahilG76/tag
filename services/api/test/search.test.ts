@@ -1,0 +1,415 @@
+import { sql } from "kysely";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { FixedWindowLimiter } from "../src/rate-limit.js";
+import { mockProviders, type ProviderMock, testApp } from "./auth.js";
+import { testDb } from "./db.js";
+
+const id = (n: number) => `01900000-0000-7000-8000-00000042${String(n).padStart(4, "0")}`;
+const sourceId = id(1);
+const shirt = id(101);
+const dress = id(102);
+const coat = id(103);
+const tote = id(104);
+const scarf = id(105);
+const loaferA = id(111);
+const loaferB = id(112);
+const styleLabel = id(201);
+const renamedLabel = id(202);
+const tasteA = id(211);
+const tasteB = id(212);
+const labelIds = [styleLabel, renamedLabel, tasteA, tasteB];
+const productIds = [shirt, dress, coat, tote, scarf, loaferA, loaferB];
+const word = "quillfeather";
+
+type Card = { id: string; tagged: boolean; priceCents: number | null };
+type Results = { products: Card[]; total: number; nextCursor: string | null };
+
+describe("search routes", () => {
+  const db = testDb();
+  let mock: ProviderMock;
+  let app: ReturnType<typeof testApp>["app"];
+  const emails: string[] = [];
+  let bearer: string;
+  let userId: string;
+
+  async function signIn(email: string) {
+    emails.push(email);
+    const res = await app.request("/api/auth/sign-in/social", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        provider: "google",
+        idToken: { token: await mock.googleIdToken({ email }) },
+      }),
+    });
+    const token = res.headers.get("set-auth-token") ?? "";
+    const user = await db
+      .selectFrom("user")
+      .select("id")
+      .where("email", "=", email)
+      .executeTakeFirstOrThrow();
+    return { token, id: user.id };
+  }
+
+  const get = (path: string, token = bearer) =>
+    app.request(path, { headers: { authorization: `Bearer ${token}` } });
+
+  async function search(params: Record<string, string>) {
+    const res = await get(`/v1/search?${new URLSearchParams(params)}`);
+    expect(res.status).toBe(200);
+    return (await res.json()) as Results;
+  }
+
+  async function count(params: Record<string, string>) {
+    const res = await get(`/v1/search/count?${new URLSearchParams(params)}`);
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { count: number }).count;
+  }
+
+  const deleteStoredQueries = () =>
+    db
+      .deleteFrom("search_queries")
+      .where((eb) =>
+        eb.or([
+          eb("query", "like", `%${word}%`),
+          eb("query", "like", "%velvetine%"),
+          eb("query", "like", "%quilfeather%"),
+          eb("query", "in", ["gossamerish", "gossamerih", "brambleton", "thornwick"]),
+        ]),
+      )
+      .execute();
+
+  const ids = (results: Results) => results.products.map((product) => product.id);
+
+  async function setTaste(scores: Record<string, number>) {
+    await db.deleteFrom("user_taste").where("user_id", "=", userId).execute();
+    await db
+      .insertInto("user_taste")
+      .values(
+        Object.entries(scores).map(([dim_id, score]) => ({
+          user_id: userId,
+          dim: "label" as const,
+          dim_id,
+          score,
+        })),
+      )
+      .execute();
+  }
+
+  beforeAll(async () => {
+    await deleteStoredQueries();
+    mock = await mockProviders();
+    ({ app } = testApp(db, mock));
+    ({ token: bearer, id: userId } = await signIn("search-test@example.com"));
+
+    await db
+      .insertInto("sources")
+      .values({ id: sourceId, kind: "shopify", name: "Search Test", domain: "search.example" })
+      .execute();
+    await db
+      .insertInto("labels")
+      .values([
+        {
+          id: styleLabel,
+          slug: "st-gossamer",
+          name: "Gossamerish",
+          kind: "style",
+          status: "visible",
+        },
+        {
+          id: renamedLabel,
+          slug: "st-renamed",
+          name: "Brambleton",
+          kind: "style",
+          status: "hidden",
+        },
+        { id: tasteA, slug: "st-taste-a", name: "Taste A", kind: "style", status: "proposed" },
+        { id: tasteB, slug: "st-taste-b", name: "Taste B", kind: "style", status: "proposed" },
+      ])
+      .execute();
+    const product = (
+      productId: string,
+      title: string,
+      price: number,
+      department: string[],
+      extra: { listed?: boolean; label_ids?: string[]; brand?: string; product_type?: string } = {},
+    ) => ({
+      id: productId,
+      source_id: sourceId,
+      external_id: productId,
+      title,
+      brand: extra.brand ?? "Marlow",
+      store_name: "Search Test Supply",
+      url: `https://search.example/${productId}`,
+      price_cents: price,
+      currency: "USD",
+      department,
+      listed: extra.listed ?? true,
+      label_ids: extra.label_ids ?? [],
+      product_type: extra.product_type ?? "",
+    });
+    await db
+      .insertInto("products")
+      .values([
+        product(shirt, `${word} Linen Shirt`, 4500, ["men"], {
+          label_ids: [styleLabel],
+          product_type: "Shirts",
+        }),
+        product(dress, `${word} Linen Dress`, 12000, ["women"], { brand: "Ostra" }),
+        product(coat, `${word} Wool Coat`, 25000, ["unisex"], {
+          label_ids: [renamedLabel],
+        }),
+        product(tote, `${word} Canvas Tote`, 7500, ["men", "women"]),
+        product(scarf, `${word} Hidden Scarf`, 3000, ["men"], { listed: false }),
+        product(loaferA, "Velvetine Tiebreak Loafer", 9000, ["men"]),
+        product(loaferB, "Velvetine Tiebreak Loafer", 9000, ["men"]),
+      ])
+      .execute();
+    await sql`
+      update products set first_seen_at = now() - make_interval(days => age.days)
+      from (values (${shirt}::uuid, 40), (${dress}::uuid, 30), (${coat}::uuid, 20), (${tote}::uuid, 10))
+        as age(id, days)
+      where products.id = age.id
+    `.execute(db);
+    await db
+      .insertInto("product_labels")
+      .values([
+        { product_id: loaferA, label_id: tasteA, weight: 0.9, label_version: 1 },
+        { product_id: loaferB, label_id: tasteB, weight: 0.9, label_version: 1 },
+      ])
+      .execute();
+    await db
+      .insertInto("tags")
+      .values({ user_id: userId, product_id: dress, source: "search" })
+      .execute();
+  });
+
+  afterAll(async () => {
+    await db.deleteFrom("tags").where("user_id", "=", userId).execute();
+    await db.deleteFrom("user_taste").where("user_id", "=", userId).execute();
+    await db.deleteFrom("user").where("email", "in", emails).execute();
+    await db.deleteFrom("product_labels").where("product_id", "in", productIds).execute();
+    await db.deleteFrom("products").where("source_id", "=", sourceId).execute();
+    await db.deleteFrom("labels").where("id", "in", labelIds).execute();
+    await db.deleteFrom("sources").where("id", "=", sourceId).execute();
+    await deleteStoredQueries();
+    await db.destroy();
+  });
+
+  it("needs a session", async () => {
+    expect((await app.request(`/v1/search?q=${word}`)).status).toBe(401);
+    expect((await app.request(`/v1/search/count?q=${word}`)).status).toBe(401);
+    expect((await app.request("/v1/search/suggestions")).status).toBe(401);
+  });
+
+  it("matches listed products only, with tagged for the viewer", async () => {
+    const results = await search({ q: word });
+    expect(ids(results).sort()).toEqual([shirt, dress, coat, tote].sort());
+    expect(results.total).toBe(4);
+    expect(results.nextCursor).toBeNull();
+    const tagged = results.products.filter((product) => product.tagged).map((p) => p.id);
+    expect(tagged).toEqual([dress]);
+  });
+
+  it("matches brand, store, product type and label names", async () => {
+    expect(ids(await search({ q: `${word} ostra` }))).toEqual([dress]);
+    expect(ids(await search({ q: `${word} shirts` }))).toEqual([shirt]);
+    expect(ids(await search({ q: "gossamerish" }))).toEqual([shirt]);
+    expect(await count({ q: `${word} "search test supply"` })).toBe(4);
+  });
+
+  it("tolerates typos", async () => {
+    expect(ids(await search({ q: "quilfeather" })).sort()).toEqual(
+      [shirt, dress, coat, tote].sort(),
+    );
+    expect(ids(await search({ q: "gossamerih" }))).toEqual([shirt]);
+    expect(ids(await search({ q: "velvetin" })).sort()).toEqual([loaferA, loaferB].sort());
+  });
+
+  it("keeps label names current when a label is renamed or retired", async () => {
+    expect(ids(await search({ q: "brambleton" }))).toEqual([coat]);
+    await db
+      .updateTable("labels")
+      .set({ name: "Thornwick" })
+      .where("id", "=", renamedLabel)
+      .execute();
+    expect(ids(await search({ q: "brambleton" }))).toEqual([]);
+    expect(ids(await search({ q: "thornwick" }))).toEqual([coat]);
+    await db
+      .updateTable("labels")
+      .set({ status: "retired" })
+      .where("id", "=", renamedLabel)
+      .execute();
+    expect(ids(await search({ q: "thornwick" }))).toEqual([]);
+  });
+
+  it("keeps the search text current when the pipeline changes a product", async () => {
+    await db
+      .updateTable("products")
+      .set({ title: `${word} Canvas Satchel` })
+      .where("id", "=", tote)
+      .execute();
+    expect(ids(await search({ q: `${word} satchel` }))).toEqual([tote]);
+    expect(ids(await search({ q: `${word} tote` }))).toEqual([]);
+    await db
+      .updateTable("products")
+      .set({ title: `${word} Canvas Tote` })
+      .where("id", "=", tote)
+      .execute();
+  });
+
+  it("filters by any of the picked departments", async () => {
+    expect(ids(await search({ q: word, dept: "men" })).sort()).toEqual([shirt, tote].sort());
+    expect(ids(await search({ q: word, dept: "women,unisex" })).sort()).toEqual(
+      [dress, coat, tote].sort(),
+    );
+    expect((await get(`/v1/search?q=${word}&dept=kids`)).status).toBe(400);
+  });
+
+  it("filters by a price range or a preset", async () => {
+    expect(ids(await search({ q: word, price_min: "5000", price_max: "12000" })).sort()).toEqual(
+      [dress, tote].sort(),
+    );
+    expect(ids(await search({ q: word, price_min: "12001" })).sort()).toEqual([coat]);
+    expect(ids(await search({ q: word, price: "under_50" }))).toEqual([shirt]);
+    expect(ids(await search({ q: word, price: "50_100" }))).toEqual([tote]);
+    expect(ids(await search({ q: word, price: "100_200" }))).toEqual([dress]);
+    expect(ids(await search({ q: word, price: "200_plus" }))).toEqual([coat]);
+  });
+
+  it("rejects a preset with a range, and a minimum above the maximum", async () => {
+    const both = await get(`/v1/search?q=${word}&price=under_50&price_min=100`);
+    expect(both.status).toBe(400);
+    expect(await both.json()).toMatchObject({
+      error: "invalid_request",
+      issues: [{ path: "price" }],
+    });
+    const inverted = await get(`/v1/search/count?q=${word}&price_min=500&price_max=100`);
+    expect(inverted.status).toBe(400);
+    expect((await get("/v1/search?q=%20%20")).status).toBe(400);
+  });
+
+  it("sorts by price up, price down and newest", async () => {
+    expect(ids(await search({ q: word, sort: "price_asc" }))).toEqual([shirt, tote, dress, coat]);
+    expect(ids(await search({ q: word, sort: "price_desc" }))).toEqual([coat, dress, tote, shirt]);
+    expect(ids(await search({ q: word, sort: "newest" }))).toEqual([tote, coat, dress, shirt]);
+  });
+
+  it("sorts by relevance, with the viewer's taste breaking ties", async () => {
+    expect(
+      ids(await search({ q: `${word} linen` }))
+        .slice(0, 2)
+        .sort(),
+    ).toEqual([shirt, dress].sort());
+    expect(ids(await search({ q: `${word} linen shirt` }))[0]).toBe(shirt);
+
+    await setTaste({ [tasteB]: 2, [tasteA]: 1 });
+    expect(ids(await search({ q: "velvetine loafer" }))).toEqual([loaferB, loaferA]);
+    await setTaste({ [tasteA]: 2, [tasteB]: 1 });
+    expect(ids(await search({ q: "velvetine loafer" }))).toEqual([loaferA, loaferB]);
+  });
+
+  it("pages with a cursor, and the count matches the total", async () => {
+    for (const sort of ["relevance", "price_asc", "price_desc", "newest"]) {
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      let total = 0;
+      do {
+        const page: Results = await search({
+          q: word,
+          sort,
+          limit: "3",
+          ...(cursor ? { cursor } : {}),
+        });
+        seen.push(...ids(page));
+        total = page.total;
+        cursor = page.nextCursor;
+      } while (cursor);
+      expect(seen).toHaveLength(4);
+      expect(new Set(seen).size).toBe(4);
+      expect(total).toBe(await count({ q: word }));
+    }
+    const combos: Record<string, string>[] = [
+      { q: word },
+      { q: word, dept: "men" },
+      { q: word, price: "50_100" },
+      { q: word, dept: "women", price_max: "20000" },
+      { q: "quilfeather", dept: "men,unisex", price_min: "1000" },
+      { q: "nothingmatcheszz" },
+    ];
+    for (const params of combos) {
+      expect((await search(params)).total).toBe(await count(params));
+    }
+    expect((await search({ q: word, cursor: "40" })).total).toBe(4);
+  });
+
+  it("suggests visible styles and popular queries that still have results", async () => {
+    const searchTimes = async (q: string, times: number) => {
+      for (let i = 0; i < times; i += 1) await search({ q });
+    };
+    await searchTimes(`  ${word.toUpperCase()}   Wool  `, 3);
+    await searchTimes(`${word} canvas`, 2);
+    await searchTimes("nothingmatcheszz", 3);
+    await searchTimes(`${word} linen dress`, 3);
+    await search({ q: `${word} linen dress`, cursor: "3" });
+    await db
+      .insertInto("search_queries")
+      .values([
+        { query: `${word} vanished`, day: sql<Date>`date_trunc('day', now(), 'UTC')`, searches: 9 },
+        { query: "gossamerish", day: sql<Date>`date_trunc('day', now(), 'UTC')`, searches: 9 },
+        {
+          query: `${word} old`,
+          day: sql<Date>`date_trunc('day', now(), 'UTC') - interval '30 days'`,
+          searches: 9,
+        },
+      ])
+      .onConflict((oc) => oc.columns(["query", "day"]).doUpdateSet({ searches: 9 }))
+      .execute();
+
+    const res = await get("/v1/search/suggestions");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      styles: { id: string; name: string }[];
+      popular: string[];
+    };
+    expect(body.styles).toContainEqual({ id: styleLabel, name: "Gossamerish" });
+    expect(body.styles.map((style) => style.id)).not.toContain(tasteA);
+    expect(body.popular).toContain(`${word} wool`);
+    expect(body.popular).toContain(`${word} linen dress`);
+    expect(body.popular).not.toContain(`${word} canvas`);
+    expect(body.popular).not.toContain("nothingmatcheszz");
+    expect(body.popular).not.toContain(`${word} vanished`);
+    expect(body.popular).not.toContain("gossamerish");
+    expect(body.popular).not.toContain(`${word} old`);
+
+    const stored = await db
+      .selectFrom("search_queries")
+      .select(["query", "searches"])
+      .where("query", "=", `${word} linen dress`)
+      .execute();
+    expect(stored).toEqual([{ query: `${word} linen dress`, searches: 3 }]);
+  });
+
+  it("doesn't store queries longer than 60 characters", async () => {
+    const long = `${word} ${"linen ".repeat(10)}`.trim();
+    await search({ q: long });
+    const stored = await db
+      .selectFrom("search_queries")
+      .select("query")
+      .where("query", "=", long.toLowerCase())
+      .execute();
+    expect(stored).toEqual([]);
+  });
+
+  it("limits searches and counts per user", async () => {
+    const limited = testApp(db, mock, {}, { searchLimiter: new FixedWindowLimiter(2, 60_000) }).app;
+    const call = (path: string) =>
+      limited.request(path, { headers: { authorization: `Bearer ${bearer}` } });
+    expect((await call(`/v1/search?q=${word}`)).status).toBe(200);
+    expect((await call(`/v1/search/count?q=${word}`)).status).toBe(200);
+    const blocked = await call(`/v1/search?q=${word}`);
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("retry-after")).toBeTruthy();
+    expect((await call("/v1/search/suggestions")).status).toBe(200);
+  });
+});

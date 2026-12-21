@@ -11,10 +11,12 @@ import { healthRoutes } from "./routes/health.js";
 import { meRoutes } from "./routes/me.js";
 import { outRoutes } from "./routes/out.js";
 import { productRoutes } from "./routes/products.js";
+import { searchRoutes } from "./routes/search.js";
 import { tasteRoutes } from "./routes/taste.js";
 import { usernameRoutes } from "./routes/usernames.js";
 
 const USERNAME_CHECKS_PER_MINUTE = 60;
+const SEARCHES_PER_MINUTE = 120;
 
 /** Dependencies the API is built from. */
 export interface AppDeps {
@@ -31,12 +33,14 @@ export interface AppDeps {
   photos?: PhotoStore | null;
   /** Limits username availability checks per user. Defaults to 60 a minute. */
   usernameLimiter?: FixedWindowLimiter;
+  /** Limits searches and search counts per user. Defaults to 120 a minute. */
+  searchLimiter?: FixedWindowLimiter;
 }
 
 /**
  * Builds the API application: Better Auth under `/api/auth` and every other route under `/v1`.
  *
- * @param deps - The database, sign-in, allowed web origins, the minimum accepted app version, whether to mount developer-only routes, the photo store and the username check limiter.
+ * @param deps - The database, sign-in, allowed web origins, the minimum accepted app version, whether to mount developer-only routes, the photo store, the username check limiter and the search limiter.
  * @returns The Hono app, ready to serve or to generate OpenAPI from.
  */
 export function createApp({
@@ -48,6 +52,7 @@ export function createApp({
   devRoutes,
   photos = null,
   usernameLimiter = new FixedWindowLimiter(USERNAME_CHECKS_PER_MINUTE, 60_000),
+  searchLimiter = new FixedWindowLimiter(SEARCHES_PER_MINUTE, 60_000),
 }: AppDeps) {
   const v1 = new OpenAPIHono();
   v1.openAPIRegistry.registerComponent("securitySchemes", BEARER_AUTH, {
@@ -62,6 +67,7 @@ export function createApp({
   v1.route("/", usernameRoutes({ db, auth, limiter: usernameLimiter }));
   v1.route("/", outRoutes({ db, auth }));
   v1.route("/", tasteRoutes({ db, auth }));
+  v1.route("/", searchRoutes({ db, auth, limiter: searchLimiter }));
   if (devRoutes) {
     v1.route("/", devProductRoutes(db));
     v1.route("/", productRoutes(db));

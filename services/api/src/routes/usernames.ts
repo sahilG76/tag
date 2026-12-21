@@ -22,7 +22,8 @@ const UsernameAvailabilitySchema = z
   })
   .openapi("UsernameAvailability");
 
-const RateLimitedSchema = z
+/** Body of a `429` response from a rate-limited route. */
+export const RateLimitedSchema = z
   .object({
     error: z.literal("rate_limited"),
     retryAfter: z.number().int().openapi({ description: "Seconds until checks work again." }),

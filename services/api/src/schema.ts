@@ -213,6 +213,7 @@ export interface Products {
   label_failures: Generated<number>;
   label_failed_at: Timestamp | null;
   text_imported_at: Timestamp | null;
+  search_text: string | null;
 }
 
 export interface Profiles {
@@ -232,6 +233,12 @@ export interface PushTokens {
   user_id: string;
   env: "sandbox" | "production";
   updated_at: Generated<Timestamp>;
+}
+
+export interface SearchQueries {
+  query: string;
+  day: Timestamp;
+  searches: Generated<number>;
 }
 
 export interface Session {
@@ -327,6 +334,7 @@ export interface Database {
   products: Products;
   profiles: Profiles;
   push_tokens: PushTokens;
+  search_queries: SearchQueries;
   session: Session;
   sources: Sources;
   stored_images: StoredImages;

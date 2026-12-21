@@ -859,9 +859,9 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FriendRequestError"
-          description: You have no profile yet (`profile_required`), you're already
-            friends (`already_friends`), or they've already asked you
-            (`request_received`, with its id).
+          description: You haven't finished making your profile (`profile_required`),
+            you're already friends (`already_friends`), or they've already asked
+            you (`request_received`, with its id).
         "422":
           content:
             application/json:

@@ -1,6 +1,7 @@
 import { z } from "@hono/zod-openapi";
 import { sql } from "kysely";
 import type { Auth } from "../auth/auth.js";
+import { profileCardColumns, toProfileCard } from "../authz.js";
 import type { Db } from "../db.js";
 import { connectionsTo, findableProfile } from "../friends.js";
 import { requireSession, type SessionEnv } from "../middleware/session.js";
@@ -13,7 +14,7 @@ import {
   sessionResponses,
   sessionSecurity,
 } from "./define-route.js";
-import { toUserCard, UserCardSchema, userCardColumns } from "./user-card.js";
+import { toUserCard, UserCardSchema } from "./user-card.js";
 
 /** Most users one search returns. */
 export const USER_SEARCH_LIMIT = 20;
@@ -101,7 +102,7 @@ export function userSearchRoutes({ db, auth, limiter }: UserSearchRoutesDeps) {
     const pattern = `${prefix.replace(/_/g, "\\_")}%`;
     const rows = await db
       .selectFrom("profiles")
-      .select(userCardColumns)
+      .select(profileCardColumns)
       .where(findableProfile())
       .where("profiles.user_id", "<>", viewerId)
       .where(sql<boolean>`profiles.username::text like ${pattern}`)
@@ -119,7 +120,7 @@ export function userSearchRoutes({ db, auth, limiter }: UserSearchRoutesDeps) {
     const users = rows.map((row) => {
       const connection = connections.get(row.user_id) ?? { status: "none" as const };
       return {
-        ...toUserCard(row),
+        ...toUserCard(toProfileCard(row)),
         connection: connection.status,
         requestId: "requestId" in connection ? connection.requestId : null,
       };

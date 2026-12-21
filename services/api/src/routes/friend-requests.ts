@@ -1,6 +1,7 @@
 import { z } from "@hono/zod-openapi";
 import { sql } from "kysely";
 import type { Auth } from "../auth/auth.js";
+import { profileCardColumns, toProfileCard } from "../authz.js";
 import type { Db } from "../db.js";
 import { connectionsTo, findableProfile, friendshipPair } from "../friends.js";
 import { requireSession, type SessionEnv } from "../middleware/session.js";
@@ -13,7 +14,7 @@ import {
   sessionResponses,
   sessionSecurity,
 } from "./define-route.js";
-import { FriendSchema, toUserCard, UserCardSchema, userCardColumns } from "./user-card.js";
+import { FriendSchema, toUserCard, UserCardSchema } from "./user-card.js";
 
 const FriendRequestSchema = z
   .object({
@@ -120,7 +121,7 @@ const postFriendRequestRoute = defineRoute({
     },
     409: {
       description:
-        "You have no profile yet (`profile_required`), you're already friends (`already_friends`), or they've already asked you (`request_received`, with its id).",
+        "You haven't finished making your profile (`profile_required`), you're already friends (`already_friends`), or they've already asked you (`request_received`, with its id).",
       content: { "application/json": { schema: FriendRequestErrorSchema } },
     },
     422: {
@@ -199,10 +200,11 @@ function requestsWithUsers(db: Db, userColumn: "from_id" | "to_id") {
         userColumn === "from_id" ? "friend_requests.from_id" : "friend_requests.to_id",
       ),
     )
+    .where(findableProfile())
     .select([
       "friend_requests.id",
       sql<Date>`friend_requests.created_at`.as("created_at"),
-      ...userCardColumns,
+      ...profileCardColumns,
     ])
     .orderBy("friend_requests.created_at", "desc")
     .orderBy("friend_requests.id", "desc");
@@ -216,7 +218,11 @@ function toFriendRequest(row: {
   name: string;
   photo_key: string | null;
 }): FriendRequest {
-  return { id: row.id, user: toUserCard(row), createdAt: row.created_at.toISOString() };
+  return {
+    id: row.id,
+    user: toUserCard(toProfileCard(row)),
+    createdAt: row.created_at.toISOString(),
+  };
 }
 
 /** What the friend request routes are built from. */
@@ -286,6 +292,7 @@ export function friendRequestRoutes({ db, auth, limiter }: FriendRequestRoutesDe
         .selectFrom("profiles")
         .select("user_id")
         .where("user_id", "=", viewerId)
+        .where(findableProfile())
         .executeTakeFirst();
       if (!sender) return c.json({ error: "profile_required" as const }, 409);
 
@@ -352,10 +359,13 @@ export function friendRequestRoutes({ db, auth, limiter }: FriendRequestRoutesDe
 
       const friend = await db
         .selectFrom("profiles")
-        .select([...userCardColumns, "profiles.pronouns"])
+        .select([...profileCardColumns, "profiles.pronouns"])
         .where("profiles.user_id", "=", fromId)
         .executeTakeFirstOrThrow();
-      return c.json({ friend: { ...toUserCard(friend), pronouns: friend.pronouns } }, 200);
+      return c.json(
+        { friend: { ...toUserCard(toProfileCard(friend)), pronouns: friend.pronouns } },
+        200,
+      );
     })
     .openapi(declineRoute, async (c) => {
       const declined = await db

@@ -92,7 +92,7 @@ Per [Tech Spec §3 and §5.3](https://linear.app/sahbuilds/document/mvp-tech-spe
 
 ### Friend routes
 
-Per [Product Spec §3](https://linear.app/sahbuilds/document/mvp-product-spec-0932d2131439) and [Tech Spec §5.3](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de). All need a session. Other people appear as `UserCard` (`id`, `username`, `name`, `photoKey`); friends as `Friend`, which adds `pronouns`. Only profiles past the `profile` onboarding step can be found or asked (`src/friends.ts`, `findableProfile`).
+Per [Product Spec §3](https://linear.app/sahbuilds/document/mvp-product-spec-0932d2131439) and [Tech Spec §5.3](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de). All need a session. Other people appear as `UserCard` (`id`, `username`, `name`, `photoKey`); friends as `Friend`, which adds `pronouns`. Only profiles past the `profile` onboarding step can be found, send or receive requests, or appear in request lists (`src/friends.ts`, `findableProfile`). Friendship checks and user cards come from `src/authz.ts` (`isFriendOf`, `ProfileCard`).
 
 - `POST /v1/friend-requests` with exactly one of `username` or `userId` returns `201` with the new `FriendRequest`, or `200` with yours when it still shows as Requested (pending, or silently declined). `409 profile_required`, `409 already_friends`, `409 request_received` (with their `requestId`), `422 cannot_add_self`, `404 user_not_found`. 30 an hour per user, then `429`.
 - `GET /v1/friend-requests` returns `incoming` (pending, to you) and `outgoing` (yours that show as Requested, declined ones included).

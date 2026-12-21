@@ -1,4 +1,5 @@
 import { type ExpressionBuilder, sql } from "kysely";
+import { isFriendOf } from "./authz.js";
 import type { Database, Db } from "./db.js";
 
 /**
@@ -62,14 +63,10 @@ export async function connectionsTo(
   const high = sql`greatest(friend_requests.from_id, friend_requests.to_id)`;
   const [friends, latest] = await Promise.all([
     db
-      .selectFrom("friendships")
-      .select(["user_a", "user_b"])
-      .where((eb) =>
-        eb.or([
-          eb.and([eb("user_a", "=", viewerId), eb("user_b", "in", userIds)]),
-          eb.and([eb("user_b", "=", viewerId), eb("user_a", "in", userIds)]),
-        ]),
-      )
+      .selectFrom("profiles")
+      .select("profiles.user_id")
+      .where("profiles.user_id", "in", userIds)
+      .where((eb) => isFriendOf(viewerId, eb.ref("profiles.user_id")))
       .execute(),
     db
       .selectFrom("friend_requests")
@@ -96,8 +93,6 @@ export async function connectionsTo(
       connections.set(request.from_id, { status: "incoming", requestId: request.id });
     }
   }
-  for (const row of friends) {
-    connections.set(row.user_a === viewerId ? row.user_b : row.user_a, { status: "friend" });
-  }
+  for (const friend of friends) connections.set(friend.user_id, { status: "friend" });
   return connections;
 }

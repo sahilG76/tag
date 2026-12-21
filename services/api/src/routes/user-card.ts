@@ -1,4 +1,5 @@
 import { z } from "@hono/zod-openapi";
+import type { ProfileCard } from "../authz.js";
 
 const photoKeyDescription =
   "The profile photo's key, or null. Load `<img>/<photoKey>/<width>.webp` with a width of 96, 240 or 480.";
@@ -18,25 +19,12 @@ export const FriendSchema = UserCardSchema.extend({
   pronouns: z.string().nullable().openapi({ description: "Display only.", example: "she/her" }),
 }).openapi("Friend");
 
-/** The columns {@link toUserCard} reads, selected from `profiles`. */
-export const userCardColumns = [
-  "profiles.user_id",
-  "profiles.username",
-  "profiles.name",
-  "profiles.photo_key",
-] as const;
-
 /**
- * Shapes a `profiles` row as a {@link UserCardSchema}.
+ * Shapes a profile card as a {@link UserCardSchema}.
  *
- * @param row - A row with {@link userCardColumns}.
+ * @param card - The card from `authz.ts`.
  * @returns The user card.
  */
-export function toUserCard(row: {
-  user_id: string;
-  username: string;
-  name: string;
-  photo_key: string | null;
-}): z.infer<typeof UserCardSchema> {
-  return { id: row.user_id, username: row.username, name: row.name, photoKey: row.photo_key };
+export function toUserCard(card: ProfileCard): z.infer<typeof UserCardSchema> {
+  return { id: card.userId, username: card.username, name: card.name, photoKey: card.photoKey };
 }

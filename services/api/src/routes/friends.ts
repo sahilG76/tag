@@ -1,11 +1,12 @@
 import { z } from "@hono/zod-openapi";
 import { sql } from "kysely";
 import type { Auth } from "../auth/auth.js";
+import { isFriendOf, profileCardColumns, toProfileCard } from "../authz.js";
 import type { Db } from "../db.js";
 import { friendshipPair } from "../friends.js";
 import { requireSession, type SessionEnv } from "../middleware/session.js";
 import { createRouter, defineRoute, sessionResponses, sessionSecurity } from "./define-route.js";
-import { FriendSchema, toUserCard, userCardColumns } from "./user-card.js";
+import { FriendSchema, toUserCard } from "./user-card.js";
 
 const FriendsSchema = z
   .object({
@@ -71,26 +72,16 @@ export function friendRoutes({ db, auth }: FriendRoutesDeps) {
     .openapi(getFriendsRoute, async (c) => {
       const viewerId = c.get("user").id;
       const rows = await db
-        .selectFrom("friendships")
-        .innerJoin("profiles", (join) =>
-          join.on((eb) =>
-            eb.or([
-              eb.and([
-                eb("friendships.user_a", "=", viewerId),
-                eb("profiles.user_id", "=", eb.ref("friendships.user_b")),
-              ]),
-              eb.and([
-                eb("friendships.user_b", "=", viewerId),
-                eb("profiles.user_id", "=", eb.ref("friendships.user_a")),
-              ]),
-            ]),
-          ),
-        )
-        .select([...userCardColumns, "profiles.pronouns"])
+        .selectFrom("profiles")
+        .where((eb) => isFriendOf(viewerId, eb.ref("profiles.user_id")))
+        .select([...profileCardColumns, "profiles.pronouns"])
         .orderBy(sql`lower(profiles.name)`)
         .orderBy("profiles.username")
         .execute();
-      const friends = rows.map((row) => ({ ...toUserCard(row), pronouns: row.pronouns }));
+      const friends = rows.map((row) => ({
+        ...toUserCard(toProfileCard(row)),
+        pronouns: row.pronouns,
+      }));
       return c.json({ friends }, 200);
     })
     .openapi(deleteFriendRoute, async (c) => {

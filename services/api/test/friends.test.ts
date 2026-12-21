@@ -338,11 +338,14 @@ describe("friend routes", () => {
       expect(await res.json()).toEqual({ error: "cannot_add_self" });
     });
 
-    it("needs the sender's profile", async () => {
-      const res = await send(noProfile, maya);
+    it("needs the sender to have finished Make your profile", async () => {
+      for (const sender of [noProfile, halfway]) {
+        const res = await send(sender, maya);
 
-      expect(res.status).toBe(409);
-      expect(await res.json()).toEqual({ error: "profile_required" });
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: "profile_required" });
+      }
+      expect(await requests(maya)).toEqual({ incoming: [], outgoing: [] });
     });
 
     it("can't reach unknown users or profiles still on Make your profile", async () => {
@@ -432,6 +435,30 @@ describe("friend routes", () => {
 
       expect((await call(maya, "POST", `/friend-requests/${id}/accept`)).status).toBe(404);
       expect(await friendsOf(maya)).toEqual([]);
+    });
+  });
+
+  describe("GET /v1/friend-requests", () => {
+    it("leaves out people back on Make your profile, both ways", async () => {
+      const toAlex = await sendOk(sam, alex);
+      const fromAlex = await sendOk(alex, maya);
+      expect((await requests(alex)).incoming.map((r) => r.id)).toEqual([toAlex]);
+      expect((await requests(alex)).outgoing.map((r) => r.id)).toEqual([fromAlex]);
+
+      const setStep = (person: Person, step: "profile" | "phone" | "done") =>
+        db
+          .updateTable("profiles")
+          .set({ onboarding_step: step })
+          .where("user_id", "=", person.id)
+          .execute();
+      await setStep(sam, "profile");
+      await setStep(maya, "profile");
+      try {
+        expect(await requests(alex)).toEqual({ incoming: [], outgoing: [] });
+      } finally {
+        await setStep(sam, "phone");
+        await setStep(maya, "done");
+      }
     });
   });
 

@@ -65,6 +65,29 @@ def test_claim_takes_the_earliest_job_first(conn: Connection) -> None:
     assert second is not None and second.id == later
 
 
+def test_claim_takes_first_kinds_ahead_of_earlier_jobs(conn: Connection) -> None:
+    catalog = conn.execute(
+        "insert into jobs (kind, run_after) values ('copy_images', now() - interval '1 minute') returning id"
+    ).fetchone()
+    assert catalog is not None
+    photo = enqueue(conn, "profile_photo")
+
+    first = claim(conn, ("profile_photo",))
+    second = claim(conn, ("profile_photo",))
+
+    assert first is not None and first.id == photo
+    assert second is not None and second.id == catalog[0]
+
+
+def test_claim_still_waits_for_run_after_of_first_kinds(conn: Connection) -> None:
+    conn.execute("insert into jobs (kind, run_after) values ('profile_photo', now() + interval '1 minute')")
+    catalog = enqueue(conn, "copy_images")
+
+    job = claim(conn, ("profile_photo",))
+
+    assert job is not None and job.id == catalog
+
+
 def test_claim_skips_rows_locked_by_another_worker(conn: Connection, database_url: str) -> None:
     locked = enqueue(conn, "heartbeat")
     free = enqueue(conn, "heartbeat")

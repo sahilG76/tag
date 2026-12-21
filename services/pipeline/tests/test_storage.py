@@ -1,3 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+import boto3
 import pytest
 from botocore.stub import Stubber
 
@@ -28,6 +32,25 @@ def test_names_every_missing_setting() -> None:
         BucketSettings.from_env(
             {k: v for k, v in ENV.items() if k not in {"IMAGES_REGION", "IMAGES_SECRET_ACCESS_KEY"}}
         )
+
+
+def test_stores_can_be_made_in_parallel_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    def shared_session() -> None:
+        raise AssertionError("the default boto3 session is shared across threads")
+
+    monkeypatch.setattr(boto3, "_get_default_session", shared_session)
+    threads = 16
+    barrier = Barrier(threads)
+
+    def make_store(_: int) -> S3Store:
+        barrier.wait()
+        return S3Store(BucketSettings.from_env(ENV))
+
+    with ThreadPoolExecutor(threads) as pool:
+        stores = list(pool.map(make_store, range(threads)))
+
+    assert len({id(store._client) for store in stores}) == threads
+    assert all(store._client.meta.region_name == "auto" for store in stores)
 
 
 @pytest.fixture

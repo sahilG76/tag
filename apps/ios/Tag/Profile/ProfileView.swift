@@ -30,23 +30,35 @@ struct ProfileView: View {
     @ViewBuilder private var header: some View {
         HStack(spacing: 14) {
             if let profile {
-                ProfileAvatar(name: profile.name, photoKey: profile.photoKey, size: 56)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(profile.name)
-                        .font(.custom(Theme.Typography.family, size: 20).weight(.bold))
-                        .foregroundStyle(Theme.colors.text)
-                    if let username = profile.username {
-                        Text("@\(username)")
-                            .font(.custom(Theme.Typography.family, size: 13))
-                            .foregroundStyle(Theme.colors.muted)
+                HStack(spacing: 14) {
+                    ProfileAvatar(name: profile.name, photoKey: profile.photoKey, size: 56)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(profile.name)
+                            .font(.custom(Theme.Typography.family, size: 20).weight(.bold))
+                            .foregroundStyle(Theme.colors.text)
+                        if let username = profile.username {
+                            Text("@\(username)")
+                                .font(.custom(Theme.Typography.family, size: 13))
+                                .foregroundStyle(Theme.colors.muted)
+                        }
                     }
                 }
+                .accessibilityElement(children: .combine)
             }
             Spacer(minLength: 0)
+            NavigationLink {
+                SettingsView()
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 20))
+                    .foregroundStyle(Theme.colors.text)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Settings")
         }
         .frame(height: 56)
         .padding(.horizontal, Theme.Spacing.space6)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -104,5 +116,6 @@ private struct EmptyProfileCard: View {
 #Preview {
     ProfileView {}
         .environment(APIStore())
+        .environment(SessionModel(backend: APISessionBackend(api: APIStore())))
         .preferredColorScheme(.dark)
 }

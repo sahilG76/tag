@@ -63,6 +63,18 @@ The two `openapi:*` scripts also run from the repo root. Regenerate and commit t
 
 Tests verify real ID tokens against mocked provider keys (`test/auth.ts`); nothing in the app skips verification.
 
+## Authorization
+
+Every read of Tags, boards and other people's profiles goes through `src/authz.ts`, per [Tech Spec §5.4](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de). Each helper returns a Kysely query to narrow and select from, so the rule runs inside the same query as the read and an unfriend takes effect on the next request.
+
+- `ownTags(db, viewerId)`: the viewer's own Tags list. Owner only.
+- `visibleBoards(db, viewerId)`: every board the viewer may see: their own, and friends-visible boards of their friends. Add `.where("boards.owner_id", "=", userId)` for one person's boards.
+- `visibleBoardItems(db, viewerId, boardId)`: a board's items, empty when the viewer may not see the board.
+- `findProfileCard(db, viewerId, username)`: the fields anyone signed in may see (`userId`, `username`, `name`, `photoKey`) and the `relation` (`self`, `friend`, `none`).
+- `relationTo(db, viewerId, userId)` and `isFriendOf(viewerId, userIdExpression)`: the friendship check, as a value or as a condition for other queries.
+
+Tests for each rule are in `test/authz.test.ts`.
+
 ## Routes
 
 Every route is defined with `defineRoute` and registered on a `createRouter()` router (`src/routes/define-route.ts`) under `/v1`. `defineRoute` adds the shared `400` (`BadRequest`: `invalid_app_version` or `invalid_request`) and `426` responses to the spec and throws if a route declares its own; `createRouter` answers request validation failures with the `invalid_request` body. Requests without the header pass through; a header that is not `MAJOR.MINOR[.PATCH]` gets `400`.

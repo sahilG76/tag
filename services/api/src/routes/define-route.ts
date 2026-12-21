@@ -42,6 +42,9 @@ export const UnauthorizedSchema = z
   })
   .openapi("Unauthorized");
 
+/** Body of a `404` response: nothing with this id, or nothing the viewer may see. */
+export const NotFoundSchema = z.object({ error: z.literal("not_found") }).openapi("NotFound");
+
 /** Name of the bearer security scheme in `openapi.yaml`. */
 export const BEARER_AUTH = "bearerAuth";
 

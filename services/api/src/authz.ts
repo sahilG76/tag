@@ -73,21 +73,37 @@ export function visibleBoards(db: Db, viewerId: string) {
 }
 
 /**
- * The items of one board, only when the viewer may see the board, as a query to select from and
- * page. The board check and the items read are one query, so a page fetched after an unfriend
- * comes back empty.
+ * The items of one board, only when the viewer may see the board and only Tags of the board's
+ * owner, as a query over `board_items` alone to select from and page. The board check and the items
+ * read are one query, so a page fetched after an unfriend comes back empty.
  *
  * @param db - The database.
  * @param viewerId - The signed-in user.
  * @param boardId - The board.
- * @returns A select query over `board_items` joined to `boards`.
+ * @returns A select query over `board_items`.
  */
 export function visibleBoardItems(db: Db, viewerId: string, boardId: string) {
   return db
     .selectFrom("board_items")
-    .innerJoin("boards", "boards.id", "board_items.board_id")
     .where("board_items.board_id", "=", boardId)
-    .where(boardVisibleTo(viewerId));
+    .where((eb) =>
+      eb.exists(
+        eb
+          .selectFrom("boards")
+          .select(eb.lit(1).as("one"))
+          .whereRef("boards.id", "=", "board_items.board_id")
+          .where(boardVisibleTo(viewerId))
+          .where((inner) =>
+            inner.exists(
+              inner
+                .selectFrom("tags")
+                .select(inner.lit(1).as("one"))
+                .whereRef("tags.id", "=", "board_items.tag_id")
+                .whereRef("tags.user_id", "=", "boards.owner_id"),
+            ),
+          ),
+      ),
+    );
 }
 
 /**

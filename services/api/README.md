@@ -69,7 +69,7 @@ Every read of Tags, boards and other people's profiles goes through `src/authz.t
 
 - `ownTags(db, viewerId)`: the viewer's own Tags list. Owner only.
 - `visibleBoards(db, viewerId)`: every board the viewer may see: their own, and friends-visible boards of their friends. Add `.where("boards.owner_id", "=", userId)` for one person's boards.
-- `visibleBoardItems(db, viewerId, boardId)`: a board's items, empty when the viewer may not see the board.
+- `visibleBoardItems(db, viewerId, boardId)`: a board's `board_items` rows (no join, so `selectAll()` and `orderBy("position")` work), only Tags of the board's owner, and none when the viewer may not see the board.
 - `findProfileCard(db, viewerId, username)`: the fields anyone signed in may see (`userId`, `username`, `name`, `photoKey`) and the `relation` (`self`, `friend`, `none`).
 - `relationTo(db, viewerId, userId)` and `isFriendOf(viewerId, userIdExpression)`: the friendship check, as a value or as a condition for other queries.
 

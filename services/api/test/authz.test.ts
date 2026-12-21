@@ -213,6 +213,33 @@ describe("friends-visible boards", () => {
   });
 });
 
+describe("board items", () => {
+  it("are board_items rows only, so selectAll and position order work", async () => {
+    const rows = await visibleBoardItems(db, friend.id, friendsBoardId)
+      .selectAll()
+      .orderBy("position")
+      .execute();
+    expect(rows.map((row) => [row.tag_id, row.position])).toEqual([
+      [ownerTagIds[1], "a0"],
+      [ownerTagIds[2], "a1"],
+    ]);
+    expect(Object.keys(rows[0] ?? {}).sort()).toEqual([
+      "added_at",
+      "board_id",
+      "position",
+      "tag_id",
+    ]);
+  });
+
+  it("leave out a Tag that belongs to someone other than the board's owner", async () => {
+    const boardId = await createBoard(owner.id, "friends", [ownerTagIds[1] ?? "", friendTagId]);
+
+    expect(await itemTagIdsSeenBy(friend.id, boardId)).toEqual([ownerTagIds[1]]);
+    expect(await itemTagIdsSeenBy(owner.id, boardId)).toEqual([ownerTagIds[1]]);
+    await db.deleteFrom("boards").where("id", "=", boardId).execute();
+  });
+});
+
 describe("profiles", () => {
   it("give a non-friend only name, username and photo, and no boards", async () => {
     const found = await findProfileCard(db, stranger.id, owner.username);

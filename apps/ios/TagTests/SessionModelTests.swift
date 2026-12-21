@@ -20,7 +20,11 @@ private final class FakeBackend: SessionBackend {
     var tokens: any SessionTokenStore { store }
     var exchangeResult: Result<String, any Error> = .success("bearer")
     var currentUserResult: Result<CurrentUser, any Error>
+    var signOutResult: Result<Void, any Error> = .success(())
+    var deleteResult: Result<AccountDeletion, any Error> = .success(.deleted)
     private(set) var exchanged: [ProviderCredential] = []
+    private(set) var signedOutTokens: [String] = []
+    private(set) var deletions = 0
 
     init(token: String? = nil, currentUser: Result<CurrentUser, any Error> = .success(.unauthorized)) {
         store = MemoryTokenStore(token: token)
@@ -34,6 +38,16 @@ private final class FakeBackend: SessionBackend {
 
     func currentUser() async throws -> CurrentUser {
         try currentUserResult.get()
+    }
+
+    func signOut(token: String) async throws {
+        signedOutTokens.append(token)
+        try signOutResult.get()
+    }
+
+    func deleteAccount() async throws -> AccountDeletion {
+        deletions += 1
+        return try deleteResult.get()
     }
 }
 
@@ -172,6 +186,85 @@ struct SessionModelTests {
         #expect(model.signInError != nil)
         await model.signIn { nil }
         #expect(model.signInError == nil)
+    }
+
+    private func signedIn(_ backend: FakeBackend, resets: @escaping @MainActor () -> Void = {}) async -> SessionModel {
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: resets)
+        await model.restore()
+        return model
+    }
+
+    @Test func signOutForgetsTheSessionEndsItOnTheServerAndResetsAnalytics() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
+        var resets = 0
+        let model = await signedIn(backend) { resets += 1 }
+        await model.signOut()
+        #expect(model.phase == .signedOut)
+        #expect(backend.store.token == nil)
+        #expect(backend.signedOutTokens == ["bearer"])
+        #expect(resets == 1)
+    }
+
+    @Test func signOutStillSignsOutWhenTheServerCallFails() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
+        backend.signOutResult = .failure(URLError(.notConnectedToInternet))
+        let model = await signedIn(backend)
+        await model.signOut()
+        #expect(model.phase == .signedOut)
+        #expect(backend.store.token == nil)
+    }
+
+    @Test func deletingTheAccountForgetsTheSessionAndResetsAnalytics() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
+        var resets = 0
+        let model = await signedIn(backend) { resets += 1 }
+        await model.deleteAccount()
+        #expect(backend.deletions == 1)
+        #expect(model.phase == .signedOut)
+        #expect(backend.store.token == nil)
+        #expect(model.deleteAccountError == nil)
+        #expect(!model.isDeletingAccount)
+        #expect(resets == 1)
+    }
+
+    @Test(arguments: [
+        Result<AccountDeletion, any Error>.success(.refused),
+        .failure(URLError(.notConnectedToInternet)),
+        .failure(SignInError.unexpectedResponse),
+    ])
+    func aRefusedDeletionKeepsTheAccountAndShowsTheInlineError(result: Result<AccountDeletion, any Error>) async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
+        var resets = 0
+        let model = await signedIn(backend) { resets += 1 }
+        backend.deleteResult = result
+        await model.deleteAccount()
+        #expect(model.phase == .signedIn(onboardingStep: .done))
+        #expect(backend.store.token == "bearer")
+        #expect(model.deleteAccountError == SessionModel.deleteAccountFailedMessage)
+        #expect(resets == 0)
+    }
+
+    @Test func aDeletionAnswered401ShowsWelcome() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
+        let model = await signedIn(backend)
+        backend.deleteResult = .success(.unauthorized)
+        await model.deleteAccount()
+        #expect(model.phase == .signedOut)
+        #expect(backend.store.token == nil)
+    }
+
+    @Test func retryingADeletionClearsTheLastError() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
+        let model = await signedIn(backend)
+        backend.deleteResult = .success(.refused)
+        await model.deleteAccount()
+        #expect(model.deleteAccountError != nil)
+        model.clearDeleteAccountError()
+        #expect(model.deleteAccountError == nil)
+        backend.deleteResult = .success(.deleted)
+        await model.deleteAccount()
+        #expect(model.deleteAccountError == nil)
+        #expect(model.phase == .signedOut)
     }
 }
 

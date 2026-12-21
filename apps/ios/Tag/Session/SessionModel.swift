@@ -18,10 +18,14 @@ final class SessionModel {
 
     /// Red inline copy under the sign-in buttons when sign-in fails.
     static let signInFailedMessage = "Couldn't sign in. Try again."
+    /// Red inline copy in the Delete account sheet when the API keeps the account.
+    static let deleteAccountFailedMessage = "Couldn't delete your account. Try again."
 
     private(set) var phase: Phase = .restoring
     private(set) var isSigningIn = false
     private(set) var signInError: String?
+    private(set) var isDeletingAccount = false
+    private(set) var deleteAccountError: String?
 
     @ObservationIgnored private let backend: any SessionBackend
     @ObservationIgnored private let identify: @MainActor (UUID) -> Void
@@ -83,6 +87,42 @@ final class SessionModel {
     func tokenRejected(_ token: String) {
         guard backend.tokens.read() == token else { return }
         forgetSession()
+    }
+
+    /// Forgets the session on this device and shows Welcome, then ends it on the server. A failed server call
+    /// still leaves the device signed out.
+    func signOut() async {
+        guard let token = backend.tokens.read() else { return }
+        forgetSession()
+        try? await backend.signOut(token: token)
+    }
+
+    /// Deletes the account with `DELETE /v1/me` and shows Welcome. When the API keeps the account, the session stays
+    /// and ``deleteAccountError`` is set.
+    func deleteAccount() async {
+        guard !isDeletingAccount else { return }
+        isDeletingAccount = true
+        deleteAccountError = nil
+        defer { isDeletingAccount = false }
+        do {
+            switch try await backend.deleteAccount() {
+            case .deleted, .unauthorized:
+                if backend.tokens.read() != nil {
+                    forgetSession()
+                } else {
+                    phase = .signedOut
+                }
+            case .refused:
+                deleteAccountError = Self.deleteAccountFailedMessage
+            }
+        } catch {
+            if !TagAPI.isCancellation(error) { deleteAccountError = Self.deleteAccountFailedMessage }
+        }
+    }
+
+    /// Clears the Delete account sheet's error when the sheet closes.
+    func clearDeleteAccountError() {
+        deleteAccountError = nil
     }
 
     private func route() async {

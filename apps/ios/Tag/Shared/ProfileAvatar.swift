@@ -4,13 +4,21 @@ import NukeUI
 import OSLog
 import SwiftUI
 
-/// A round profile photo from the image CDN, or the name's initial on lavender when there is no photo.
+/// A round profile photo from the image CDN, or the name's initial on lavender when there is no photo. A photo picked on
+/// this device shows until its size loads, and the CDN is asked again every ``pickedRetryDelay`` until then.
 struct ProfileAvatar: View {
     private static let log = Logger(subsystem: "com.sahbuilds.tag", category: "profile-photo")
+
+    /// How long to wait before asking the CDN again for a picked photo that isn't resized yet.
+    static let pickedRetryDelay: Duration = .seconds(2)
+    /// How many times to ask the CDN again for a picked photo.
+    static let pickedRetryLimit = 30
 
     let name: String
     let photoKey: String?
     let size: CGFloat
+
+    @State private var attempt = 0
 
     /// The square sizes, in pixels, the pipeline makes of each profile photo.
     enum PhotoWidth: Int {
@@ -46,7 +54,7 @@ struct ProfileAvatar: View {
     }
 
     var body: some View {
-        initials
+        placeholder
             .overlay {
                 if let photoKey, let request = Self.imageRequest(photoKey: photoKey, width: size > 48 ? .medium : .small) {
                     LazyImage(request: request) { state in
@@ -57,13 +65,31 @@ struct ProfileAvatar: View {
                     .onCompletion { result in
                         if case .failure(let error) = result {
                             Self.log.debug("Profile photo \(request.url?.absoluteString ?? "", privacy: .private) failed: \(error.localizedDescription, privacy: .public)")
+                            retryWhilePicked(photoKey)
                         }
                     }
+                    .id(attempt)
                 }
             }
             .frame(width: size, height: size)
             .clipShape(Circle())
             .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var placeholder: some View {
+        if let photoKey, let picked = PickedProfilePhotos.image(for: photoKey) {
+            Image(uiImage: picked).resizable().scaledToFill()
+        } else {
+            initials
+        }
+    }
+
+    private func retryWhilePicked(_ photoKey: String) {
+        guard PickedProfilePhotos.image(for: photoKey) != nil, attempt < Self.pickedRetryLimit else { return }
+        Task {
+            try? await Task.sleep(for: Self.pickedRetryDelay)
+            attempt += 1
+        }
     }
 
     private var initials: some View {

@@ -243,6 +243,12 @@ struct MakeProfileModelTests {
         #expect(backend.updates.first?.photoKey == .set("u/1/abc"))
     }
 
+    @Test func anUploadedPhotoIsKeptToShowUntilItsSizesLoad() async throws {
+        let model = makeModel()
+        await model.pickPhoto(try #require(Self.pngData()))
+        #expect(PickedProfilePhotos.image(for: "u/1/abc") === model.photo?.image)
+    }
+
     @Test func anUnreadablePhotoFails() async {
         let model = makeModel()
         await model.pickPhoto(Data("not an image".utf8))

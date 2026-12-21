@@ -165,7 +165,8 @@ final class MakeProfileModel {
         await checkUsername()
     }
 
-    /// Shrinks a picked photo to a JPEG and uploads it. If it fails, the photo uploaded before stays.
+    /// Shrinks a picked photo to a JPEG and uploads it, and keeps it in ``PickedProfilePhotos`` to show until its sizes
+    /// load. If it fails, the photo uploaded before stays.
     ///
     /// - Parameter data: The picked photo's data, in any format UIKit reads, or `nil` when it couldn't be read.
     func pickPhoto(_ data: Data?) async {
@@ -185,6 +186,7 @@ final class MakeProfileModel {
         uploadingPhoto = nil
         if let key {
             photo = UploadedPhoto(image: image, key: key)
+            PickedProfilePhotos.remember(image, for: key)
         } else {
             photoFailed = true
         }

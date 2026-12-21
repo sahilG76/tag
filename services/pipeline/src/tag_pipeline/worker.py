@@ -345,7 +345,7 @@ def main() -> None:
         signal.signal(signum, lambda *_: stop.set())
     liveness = Liveness(LIVENESS_MAX_AGE_SECONDS)
     first_liveness = Liveness(LIVENESS_MAX_AGE_SECONDS)
-    server = InternalServer(settings.port, liveness)
+    server = InternalServer(settings.port, (liveness, first_liveness))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     log.info("worker started; internal server on port %d", server.port)
     enqueue_startup_jobs(settings)

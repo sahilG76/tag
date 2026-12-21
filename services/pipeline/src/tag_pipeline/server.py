@@ -2,6 +2,7 @@
 
 import json
 import socket
+from collections.abc import Sequence
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast, override
@@ -17,7 +18,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._respond(HTTPStatus.NOT_FOUND, {"status": "not found"})
 
     def _health(self) -> None:
-        liveness = cast(InternalServer, self.server).liveness
+        liveness = max(cast(InternalServer, self.server).livenesses, key=lambda each: each.age_seconds())
         age = round(liveness.age_seconds(), 1)
         if liveness.is_fresh():
             self._respond(HTTPStatus.OK, {"status": "ok", "last_beat_seconds_ago": age})
@@ -44,20 +45,21 @@ class InternalServer(ThreadingHTTPServer):
     """A dual-stack (IPv6 and IPv4) HTTP server for the worker's internal endpoints.
 
     Railway's private network resolves service names to IPv6, so the server binds `::`.
-    `GET /health` answers 200 while `liveness` is fresh and 503 once it goes stale.
+    `GET /health` answers 200 while every run loop's liveness is fresh and 503 once any goes stale, reporting
+    the stalest one.
     """
 
     address_family = socket.AF_INET6
     daemon_threads = True
 
-    def __init__(self, port: int, liveness: Liveness) -> None:
+    def __init__(self, port: int, livenesses: Sequence[Liveness]) -> None:
         """Bind on all interfaces.
 
         Args:
             port: Port to listen on; 0 picks a free one.
-            liveness: The run loop's liveness, reported by `/health`.
+            livenesses: Each run loop's liveness, reported by `/health`.
         """
-        self.liveness = liveness
+        self.livenesses = livenesses
         super().__init__(("::", port), _Handler)
 
     @override

@@ -90,13 +90,13 @@ class S3Store:
     """An `ImageStore` on an S3-compatible bucket."""
 
     def __init__(self, settings: BucketSettings) -> None:
-        """Make a client for the bucket.
+        """Make a client for the bucket, from its own boto3 session so stores can be made in parallel threads.
 
         Args:
             settings: The bucket and its credentials.
         """
         self._bucket = settings.bucket
-        self._client = boto3.client(
+        self._client = boto3.session.Session().client(
             "s3",
             endpoint_url=settings.endpoint,
             region_name=settings.region,

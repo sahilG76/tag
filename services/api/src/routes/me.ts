@@ -193,7 +193,11 @@ const putUsernameRoute = defineRoute({
   },
   responses: {
     200: {
-      description: "The user with the new username.",
+      description: "The user with the new username, on an existing profile.",
+      content: { "application/json": { schema: MeSchema } },
+    },
+    201: {
+      description: "The user, with the profile this call made.",
       content: { "application/json": { schema: MeSchema } },
     },
     ...sessionResponses,
@@ -555,7 +559,7 @@ export function meRoutes({ db, auth, apple, photos }: MeRoutesDeps) {
         const suggestions = await suggestUsernames(db, username, name);
         return c.json({ error: "username_taken" as const, suggestions }, 409);
       }
-      return c.json(await loadMe(db, user), 200);
+      return c.json(await loadMe(db, user), existing ? 200 : 201);
     })
     .openapi(postPhotoRoute, async (c) => {
       if (!photos) return c.json({ error: "photo_unavailable" as const }, 503);

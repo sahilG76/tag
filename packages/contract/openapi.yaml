@@ -1110,8 +1110,11 @@ paths:
         - signals
   /v1/products/{id}:
     get:
-      description: Unlisted products stay readable, so existing Tags keep working.
-        Served only outside production, without a session, until sign-in exists.
+      description: Unlisted products stay readable, so existing Tags keep working. A
+        Shopify product not refreshed in the last hour is refreshed from its
+        store first, waiting at most 1.5 s; past that the stored data is
+        returned and the refresh finishes in the background. Served only outside
+        production, without a session, until sign-in exists.
       operationId: getProduct
       parameters:
         - in: path

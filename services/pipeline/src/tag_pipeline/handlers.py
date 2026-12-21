@@ -4,10 +4,11 @@ import logging
 from collections.abc import Callable, Mapping
 from uuid import UUID
 
+import httpx
 from psycopg import Connection
 from pydantic import TypeAdapter, ValidationError
 
-from tag_pipeline import images, importer, labeling, labels, profile_photos
+from tag_pipeline import images, importer, labeling, labels, profile_photos, refresh
 from tag_pipeline.admin.sources import IMPORT_JOB_KIND
 from tag_pipeline.jobs import PermanentJobError, enqueue
 from tag_pipeline.schema import Jobs
@@ -161,6 +162,34 @@ def resize_profile_photo(conn: Connection, job: Jobs) -> None:
         raise PermanentJobError(str(error)) from error
 
 
+def refresh_product(conn: Connection, job: Jobs) -> None:
+    """Refresh the product named by the payload's `product_id`, unless it was refreshed after the job was queued.
+
+    Args:
+        conn: Database connection.
+        job: The claimed job.
+
+    Raises:
+        PermanentJobError: The payload has no valid `product_id`, the product doesn't exist or can't be
+            refreshed, or the store answered with a client error other than 429.
+    """
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    try:
+        product_id = UUID(str(payload["product_id"]))
+    except (KeyError, ValueError) as error:
+        raise PermanentJobError(f"payload has no valid product_id: {job.payload!r}") from error
+    try:
+        result = refresh.refresh_product(conn, product_id, unless_refreshed_since=job.created_at)
+    except (refresh.ProductNotFoundError, refresh.NotRefreshableError) as error:
+        raise PermanentJobError(f"product {product_id} can't be refreshed: {error}") from error
+    except httpx.HTTPStatusError as error:
+        status = error.response.status_code
+        if 400 <= status < 500 and status != 429:
+            raise PermanentJobError(f"{error.request.url} answered {status}") from error
+        raise
+    log.info("product %s refresh: %s", product_id, result.value)
+
+
 HANDLERS: Mapping[str, Handler] = {
     "heartbeat": heartbeat,
     "sync_labels": sync_labels,
@@ -170,6 +199,7 @@ HANDLERS: Mapping[str, Handler] = {
     images.COPY_JOB_KIND: copy_images,
     images.PRUNE_JOB_KIND: prune_images,
     profile_photos.JOB_KIND: resize_profile_photo,
+    refresh.JOB_KIND: refresh_product,
 }
 
-FIRST_KINDS: tuple[str, ...] = (profile_photos.JOB_KIND,)
+FIRST_KINDS: tuple[str, ...] = (profile_photos.JOB_KIND, refresh.JOB_KIND)

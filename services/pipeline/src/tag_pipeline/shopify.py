@@ -1,10 +1,12 @@
 """Shopify stores: fetch `products.json` politely and normalize it to `catalog.FeedProduct`."""
 
 import re
+import threading
 import time
 from collections.abc import Callable, Iterator
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
@@ -119,6 +121,44 @@ class Throttle:
         self._last = self._clock()
 
 
+class DomainThrottles:
+    """One `Throttle` per domain, safe to share between threads.
+
+    Calls for the same domain wait their turn; calls for different domains never wait on each other.
+
+    Args:
+        interval: Minimum seconds between the starts of two calls to one domain.
+        clock: Monotonic clock, `time.monotonic` by default.
+        sleep: Sleep function, `time.sleep` by default.
+    """
+
+    def __init__(
+        self,
+        interval: float,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._interval = interval
+        self._clock = clock
+        self._sleep = sleep
+        self._lock = threading.Lock()
+        self._domains: dict[str, tuple[threading.Lock, Throttle]] = {}
+
+    def wait(self, domain: str) -> None:
+        """Block until the next call to `domain` is allowed, then record it.
+
+        Args:
+            domain: The store's domain.
+        """
+        key = domain.lower()
+        with self._lock:
+            if key not in self._domains:
+                self._domains[key] = (threading.Lock(), Throttle(self._interval, self._clock, self._sleep))
+            domain_lock, throttle = self._domains[key]
+        with domain_lock:
+            throttle.wait()
+
+
 def client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
     """An HTTP client that names Tag in its User-Agent.
 
@@ -188,6 +228,34 @@ def fetch_products(http: httpx.Client, domain: str, throttle: Throttle) -> Itera
         if len(products) < PAGE_SIZE:
             return
     raise TooManyPagesError(f"{domain} has more than {MAX_PAGES} pages of products")
+
+
+def fetch_product(http: httpx.Client, domain: str, handle: str, throttles: DomainThrottles) -> dict[str, object] | None:
+    """Fetch one product from the store's `/products/<handle>.json`.
+
+    Args:
+        http: Client from `client`.
+        domain: The store's domain.
+        handle: The product's handle.
+        throttles: Throttles shared by every caller in the process, at most one request per
+            `MIN_REQUEST_INTERVAL` per domain.
+
+    Returns:
+        The raw product object, or None when the store answers 404 for the handle.
+
+    Raises:
+        httpx.HTTPError: The request failed.
+        MalformedResponseError: The response isn't a JSON object with a product.
+    """
+    throttles.wait(domain)
+    response = http.get(f"https://{domain}/products/{quote(handle, safe='')}.json")
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    product = _json_object(response).get("product")
+    if not isinstance(product, dict):
+        raise MalformedResponseError(f"{response.request.url} has no product")
+    return product
 
 
 def _json_object(response: httpx.Response) -> dict[str, Any]:

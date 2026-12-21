@@ -1,5 +1,6 @@
 import { z } from "@hono/zod-openapi";
 import type { Db } from "../db.js";
+import { type RefreshProduct, refreshIfStale } from "../product-refresh.js";
 import { createRouter, defineRoute } from "./define-route.js";
 import { ProductCardSchema, productCardColumns, toProductCard } from "./product-card.js";
 
@@ -48,7 +49,7 @@ const getProductRoute = defineRoute({
   tags: ["products"],
   summary: "Get a product for Tag detail",
   description:
-    "Unlisted products stay readable, so existing Tags keep working. Served only outside production, without a session, until sign-in exists.",
+    "Unlisted products stay readable, so existing Tags keep working. A Shopify product not refreshed in the last hour is refreshed from its store first, waiting at most 1.5 s; past that the stored data is returned and the refresh finishes in the background. Served only outside production, without a session, until sign-in exists.",
   request: {
     params: z.object({
       id: z.uuid().openapi({ param: { name: "id", in: "path" } }),
@@ -92,11 +93,26 @@ export async function topVisibleStyleLabel(db: Db, productId: string) {
  * Routes for `GET /v1/products/{id}`. Mount only outside production (or in production with `DEV_ROUTES_IN_PRODUCTION=1`) until sessions exist; see {@link devRoutesEnabled}.
  *
  * @param db - The database to read products from.
+ * @param refreshProduct - Asks the pipeline to refresh a stale product, or null to only queue a refresh job.
  * @returns A router to mount under `/v1`.
  */
-export function productRoutes(db: Db) {
+export function productRoutes(db: Db, refreshProduct: RefreshProduct | null = null) {
   return createRouter().openapi(getProductRoute, async (c) => {
     const { id } = c.req.valid("param");
+    const state = await db
+      .selectFrom("products")
+      .innerJoin("sources", "sources.id", "products.source_id")
+      .select([
+        "products.id",
+        "products.refreshed_at as refreshedAt",
+        "products.handle",
+        "sources.kind as sourceKind",
+      ])
+      .where("products.id", "=", id)
+      .executeTakeFirst();
+    if (!state) return c.json({ error: "not_found" as const }, 404);
+    await refreshIfStale(db, refreshProduct, state);
+
     const row = await db
       .selectFrom("products")
       .select([...productCardColumns, "department", "fit_note"])

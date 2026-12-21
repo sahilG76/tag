@@ -43,6 +43,7 @@ The two `openapi:*` scripts also run from the repo root. Regenerate and commit t
 | `RAILWAY_ENVIRONMENT_ID` | set by Railway | With `PRODUCTION_ENVIRONMENT_ID`, decides whether developer-only routes are mounted |
 | `PRODUCTION_ENVIRONMENT_ID` | from `.railway/railway.ts` | The production environment's id |
 | `DEV_ROUTES` | unset | Off Railway only: `1` mounts developer-only routes. Any other value, or unset, leaves them off |
+| `PIPELINE_URL` | unset | The pipeline worker's private origin, e.g. `http://pipeline-worker.railway.internal:8080`. Tag detail calls its `POST /internal/refresh/{productId}` for a Shopify product not refreshed in the last hour, waiting at most 1.5 s, and queues a `refresh_product` job when that fails. Unset, it only queues the job |
 | `BETTER_AUTH_SECRET` | required | At least 32 random characters. On Railway, `.railway/railway.ts` has Railway generate it (`${{secret(48)}}`) once and keep it. Signs session cookies and bearer tokens and encrypts stored provider tokens. Changing it signs everyone out |
 | `BETTER_AUTH_URL` | `https://$RAILWAY_PUBLIC_DOMAIN` | The API's public origin. Required off Railway |
 | `WEB_ORIGINS` | none | Comma-separated web origins allowed to call the API with cookies (CORS) and to be redirected to after web sign-in |

@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import timedelta
 from functools import partial
+from uuid import UUID
 
 import psycopg
 from psycopg import Connection
@@ -25,6 +26,7 @@ from tag_pipeline.jobs import (
     renew,
 )
 from tag_pipeline.liveness import Liveness
+from tag_pipeline.refresh import Refresh, refresh_product
 from tag_pipeline.schema import Jobs
 from tag_pipeline.server import InternalServer
 
@@ -336,6 +338,23 @@ def enqueue_startup_jobs(settings: Settings, kinds: tuple[str, ...] = STARTUP_JO
         log.exception("startup jobs not enqueued")
 
 
+def refresher(settings: Settings) -> Callable[[UUID], Refresh]:
+    """Refresh products on a connection of their own, for the internal server's request threads.
+
+    Args:
+        settings: Pipeline settings.
+
+    Returns:
+        A function that refreshes one product and says what it did.
+    """
+
+    def refresh(product_id: UUID) -> Refresh:
+        with connect(settings.database_url) as conn:
+            return refresh_product(conn, product_id)
+
+    return refresh
+
+
 def main() -> None:
     """Entry point for `pipeline-worker`: serve the internal HTTP endpoints and run jobs until SIGTERM."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -345,7 +364,7 @@ def main() -> None:
         signal.signal(signum, lambda *_: stop.set())
     liveness = Liveness(LIVENESS_MAX_AGE_SECONDS)
     first_liveness = Liveness(LIVENESS_MAX_AGE_SECONDS)
-    server = InternalServer(settings.port, (liveness, first_liveness))
+    server = InternalServer(settings.port, (liveness, first_liveness), refresher(settings))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     log.info("worker started; internal server on port %d", server.port)
     enqueue_startup_jobs(settings)

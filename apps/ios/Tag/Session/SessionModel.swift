@@ -85,6 +85,15 @@ final class SessionModel {
         forgetSession()
     }
 
+    /// Shows another onboarding step, or the tabs for `.done`, after a step was saved or Back was tapped.
+    /// Does nothing unless signed in.
+    ///
+    /// - Parameter step: The step to show.
+    func showOnboardingStep(_ step: Components.Schemas.OnboardingStep) {
+        guard case .signedIn = phase else { return }
+        phase = .signedIn(onboardingStep: step)
+    }
+
     private func route() async {
         do {
             let user = try await backend.currentUser()

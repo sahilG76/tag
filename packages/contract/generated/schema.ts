@@ -1009,8 +1009,17 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The user with the new username. */
+            /** @description The user with the new username, on an existing profile. */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description The user, with the profile this call made. */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

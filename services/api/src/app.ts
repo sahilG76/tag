@@ -5,6 +5,7 @@ import type { Db } from "./db.js";
 import { appVersion } from "./middleware/app-version.js";
 import type { PhotoStore } from "./photos.js";
 import { FixedWindowLimiter } from "./rate-limit.js";
+import { boardRoutes } from "./routes/boards.js";
 import { BEARER_AUTH } from "./routes/define-route.js";
 import { devProductRoutes } from "./routes/dev-products.js";
 import { healthRoutes } from "./routes/health.js";
@@ -12,6 +13,7 @@ import { meRoutes } from "./routes/me.js";
 import { outRoutes } from "./routes/out.js";
 import { productRoutes } from "./routes/products.js";
 import { searchRoutes } from "./routes/search.js";
+import { tagRoutes } from "./routes/tags.js";
 import { tasteRoutes } from "./routes/taste.js";
 import { usernameRoutes } from "./routes/usernames.js";
 
@@ -68,9 +70,11 @@ export function createApp({
   v1.route("/", outRoutes({ db, auth }));
   v1.route("/", tasteRoutes({ db, auth }));
   v1.route("/", searchRoutes({ db, auth, limiter: searchLimiter }));
+  v1.route("/", tagRoutes({ db, auth }));
+  v1.route("/", boardRoutes({ db, auth }));
   if (devRoutes) {
-    v1.route("/", devProductRoutes(db));
-    v1.route("/", productRoutes(db));
+    v1.route("/", devProductRoutes({ db, auth }));
+    v1.route("/", productRoutes({ db, auth }));
   }
 
   const app = new OpenAPIHono();

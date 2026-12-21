@@ -35,3 +35,25 @@ export function requireSession(auth: Auth): MiddlewareHandler<SessionEnv> {
     for (const cookie of headers.getSetCookie()) c.res.headers.append("set-cookie", cookie);
   };
 }
+
+/** Hono environment for routes behind {@link optionalSession}. */
+export interface OptionalSessionEnv {
+  Variables: {
+    user: SessionUser | undefined;
+  };
+}
+
+/**
+ * Reads a session when the request carries one, for routes that also serve signed-out callers,
+ * and gives handlers the user as `c.get("user")`, or undefined.
+ *
+ * @param auth - The Better Auth instance that issued the session.
+ * @returns Middleware that never rejects a request.
+ */
+export function optionalSession(auth: Auth): MiddlewareHandler<OptionalSessionEnv> {
+  return async (c, next) => {
+    const result = await auth.api.getSession({ headers: c.req.raw.headers });
+    c.set("user", result?.user);
+    await next();
+  };
+}

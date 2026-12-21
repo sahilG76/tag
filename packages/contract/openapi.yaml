@@ -2,6 +2,20 @@
 components:
   parameters: {}
   schemas:
+    AlreadyTagged:
+      properties:
+        error:
+          enum:
+            - already_tagged
+          type: string
+        tagId:
+          description: The viewer's Tag of this product.
+          format: uuid
+          type: string
+      required:
+        - error
+        - tagId
+      type: object
     AppleAuthorization:
       properties:
         authorizationCode:
@@ -33,6 +47,133 @@ components:
       oneOf:
         - $ref: "#/components/schemas/InvalidAppVersion"
         - $ref: "#/components/schemas/InvalidRequest"
+    Board:
+      properties:
+        cover:
+          description: Main photos of the board's first 3 Tags in board order, for the
+            cover collage. Tags without a photo are skipped.
+          items:
+            $ref: "#/components/schemas/ProductImage"
+          type: array
+        createdAt:
+          format: date-time
+          type: string
+        id:
+          format: uuid
+          type: string
+        name:
+          example: Summer linen
+          type: string
+        tagCount:
+          example: 7
+          type: integer
+        updatedAt:
+          description: When the board's Tags last changed.
+          format: date-time
+          type: string
+        visibility:
+          description: "`private`: only the owner sees it. `friends`: the owner's friends
+            see it too."
+          enum:
+            - private
+            - friends
+          type: string
+      required:
+        - id
+        - name
+        - visibility
+        - tagCount
+        - cover
+        - createdAt
+        - updatedAt
+      type: object
+    BoardError:
+      properties:
+        error:
+          enum:
+            - unknown_tag
+            - board_full
+            - unknown_sibling
+          type: string
+      required:
+        - error
+      type: object
+    BoardItem:
+      properties:
+        addedAt:
+          format: date-time
+          type: string
+        product:
+          $ref: "#/components/schemas/ProductCard"
+        tagId:
+          format: uuid
+          type: string
+      required:
+        - tagId
+        - product
+        - addedAt
+      type: object
+    BoardItemsAdded:
+      properties:
+        added:
+          type: integer
+      required:
+        - added
+      type: object
+    BoardOwner:
+      properties:
+        name:
+          type: string
+        photoKey:
+          type:
+            - string
+            - "null"
+        userId:
+          format: uuid
+          type: string
+        username:
+          type: string
+      required:
+        - userId
+        - username
+        - name
+        - photoKey
+      type: object
+    BoardPage:
+      properties:
+        board:
+          allOf:
+            - $ref: "#/components/schemas/Board"
+            - properties:
+                owner:
+                  $ref: "#/components/schemas/BoardOwner"
+              required:
+                - owner
+              type: object
+        items:
+          description: The board's Tags in board order.
+          items:
+            $ref: "#/components/schemas/BoardItem"
+          type: array
+        nextCursor:
+          description: Pass as `cursor` for the next page. Null on the last page.
+          type:
+            - string
+            - "null"
+      required:
+        - board
+        - items
+        - nextCursor
+      type: object
+    Boards:
+      properties:
+        boards:
+          items:
+            $ref: "#/components/schemas/Board"
+          type: array
+      required:
+        - boards
+      type: object
     DeleteMeError:
       properties:
         error:
@@ -216,6 +357,20 @@ components:
       required:
         - error
       type: object
+    PatchBoard:
+      properties:
+        name:
+          description: Needn't be unique.
+          example: Summer linen
+          maxLength: 60
+          minLength: 1
+          type: string
+        visibility:
+          enum:
+            - private
+            - friends
+          type: string
+      type: object
     PatchMe:
       properties:
         name:
@@ -278,6 +433,40 @@ components:
         - headers
         - expiresAt
       type: object
+    PlaceAfter:
+      properties:
+        after:
+          description: The sibling to place it right after, or null to place it first.
+          format: uuid
+          type:
+            - string
+            - "null"
+      required:
+        - after
+      type: object
+    PostBoard:
+      properties:
+        name:
+          description: Needn't be unique.
+          example: Summer linen
+          maxLength: 60
+          minLength: 1
+          type: string
+      required:
+        - name
+      type: object
+    PostBoardItems:
+      properties:
+        tagIds:
+          items:
+            format: uuid
+            type: string
+          maxItems: 200
+          minItems: 1
+          type: array
+      required:
+        - tagIds
+      type: object
     PostPhoto:
       properties:
         contentLength:
@@ -294,6 +483,38 @@ components:
       required:
         - contentType
         - contentLength
+      type: object
+    PostTag:
+      properties:
+        boardIds:
+          description: "The viewer's boards to put the Tag on. Empty means Skip: Tags only."
+          items:
+            format: uuid
+            type: string
+          maxItems: 50
+          type: array
+        productId:
+          format: uuid
+          type: string
+        source:
+          enum:
+            - explore
+            - search
+            - feed
+            - friend_board
+            - detail
+          type: string
+        sourceRef:
+          description: What the source was, such as the friend's board id for
+            `friend_board`.
+          maxLength: 200
+          type:
+            - string
+            - "null"
+      required:
+        - productId
+        - boardIds
+        - source
       type: object
     ProductCard:
       properties:
@@ -323,7 +544,7 @@ components:
           description: The store's display name.
           type: string
         tagged:
-          description: Whether the viewer has tagged it. Always false until Tags exist.
+          description: Whether the viewer has tagged it. False when signed out.
           type: boolean
         title:
           type: string
@@ -428,6 +649,18 @@ components:
           type: string
       required:
         - error
+      type: object
+    PutTagBoards:
+      properties:
+        boardIds:
+          description: "The viewer's boards to put the Tag on. Empty means Skip: Tags only."
+          items:
+            format: uuid
+            type: string
+          maxItems: 50
+          type: array
+      required:
+        - boardIds
       type: object
     PutUsername:
       properties:
@@ -535,6 +768,88 @@ components:
       type:
         - object
         - "null"
+    Tag:
+      properties:
+        boards:
+          description: The viewer's boards this Tag is on, first added first. Empty means
+            "Not on a board".
+          items:
+            $ref: "#/components/schemas/TagBoard"
+          type: array
+        createdAt:
+          format: date-time
+          type: string
+        id:
+          format: uuid
+          type: string
+        priceCentsAtSave:
+          description: The product's price when it was tagged.
+          example: 18800
+          type:
+            - integer
+            - "null"
+        product:
+          $ref: "#/components/schemas/ProductCard"
+        source:
+          description: Where the product was tagged from.
+          enum:
+            - explore
+            - search
+            - feed
+            - friend_board
+            - detail
+          type: string
+      required:
+        - id
+        - product
+        - source
+        - priceCentsAtSave
+        - createdAt
+        - boards
+      type: object
+    TagBoard:
+      properties:
+        id:
+          format: uuid
+          type: string
+        name:
+          example: Summer linen
+          type: string
+      required:
+        - id
+        - name
+      type: object
+    TagError:
+      properties:
+        boardId:
+          description: The board that is full.
+          format: uuid
+          type: string
+        error:
+          enum:
+            - unknown_product
+            - product_unavailable
+            - unknown_board
+            - board_full
+          type: string
+      required:
+        - error
+      type: object
+    TagsPage:
+      properties:
+        nextCursor:
+          description: Pass as `cursor` for the next page. Null on the last page.
+          type:
+            - string
+            - "null"
+        tags:
+          items:
+            $ref: "#/components/schemas/Tag"
+          type: array
+      required:
+        - tags
+        - nextCursor
+      type: object
     Taste:
       properties:
         browseLean:
@@ -654,10 +969,443 @@ info:
   version: 1.0.0
 openapi: 3.1.0
 paths:
+  /v1/boards:
+    post:
+      description: New boards start private and empty, first in the Custom order.
+      operationId: postBoard
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PostBoard"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Board"
+          description: The new board.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Create a board
+      tags:
+        - boards
+  /v1/boards/{id}:
+    delete:
+      description: Its Tags stay in the viewer's Tags and on their other boards (Q11).
+      operationId: deleteBoard
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "204":
+          description: The board is gone.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotFound"
+          description: The viewer has no board with this id.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Delete a board
+      tags:
+        - boards
+    get:
+      description: The viewer's own board, or a friend's friends-visible board. Cards'
+        `tagged` is for the viewer.
+      operationId: getBoard
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: uuid
+            type: string
+        - description: "`nextCursor` from the previous page."
+          in: query
+          name: cursor
+          required: false
+          schema:
+            description: "`nextCursor` from the previous page."
+            type: string
+        - in: query
+          name: limit
+          required: false
+          schema:
+            default: 50
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BoardPage"
+          description: The board and one page of its Tags.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotFound"
+          description: No board with this id that the viewer may see, such as one made
+            private or whose owner unfriended the viewer.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Open a board
+      tags:
+        - boards
+    patch:
+      description: Fields left out stay as they are. The first time a board is
+        friends-visible with at least one Tag, it is marked shared for the
+        Friends feed (Q5).
+      operationId: patchBoard
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchBoard"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Board"
+          description: The board after the change.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotFound"
+          description: The viewer has no board with this id.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Rename a board or change who can see it
+      tags:
+        - boards
+  /v1/boards/{id}/items:
+    post:
+      description: Appends the viewer's Tags to the end of the board in the given
+        order, from the Add Tags picker. Tags already on the board stay where
+        they are.
+      operationId: postBoardItems
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PostBoardItems"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BoardItemsAdded"
+          description: How many Tags were added.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotFound"
+          description: The viewer has no board with this id.
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BoardError"
+          description: A Tag isn't the viewer's (`unknown_tag`), or the board would hold
+            more than 200 Tags (`board_full`).
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Add Tags to a board
+      tags:
+        - boards
+  /v1/boards/{id}/items/{tagId}:
+    delete:
+      description: The Tag stays in the viewer's Tags and on their other boards.
+      operationId: deleteBoardItem
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: uuid
+            type: string
+        - in: path
+          name: tagId
+          required: true
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "204":
+          description: The Tag is off the board.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotFound"
+          description: The viewer has no board with this id, or the Tag isn't on it.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Remove a Tag from a board
+      tags:
+        - boards
+  /v1/boards/{id}/items/{tagId}/position:
+    put:
+      operationId: putBoardItemPosition
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: uuid
+            type: string
+        - in: path
+          name: tagId
+          required: true
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlaceAfter"
+        required: true
+      responses:
+        "204":
+          description: The Tag is moved.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotFound"
+          description: The viewer has no board with this id, or the Tag isn't on it.
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BoardError"
+          description: "`after` isn't another Tag on this board."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Move a Tag within a board
+      tags:
+        - boards
+  /v1/boards/{id}/position:
+    put:
+      operationId: putBoardPosition
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlaceAfter"
+        required: true
+      responses:
+        "204":
+          description: The board is moved.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotFound"
+          description: The viewer has no board with this id.
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BoardError"
+          description: "`after` isn't another of the viewer's boards."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Move a board in the Custom order
+      tags:
+        - boards
   /v1/dev/products:
     get:
-      description: Served only outside production, without a session. The real product
-        endpoints replace it.
+      description: Served only outside production. A session is optional and only sets
+        `tagged` for the viewer. The real product endpoints replace it.
       operationId: listDevProducts
       responses:
         "200":
@@ -679,6 +1427,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/UpgradeRequired"
           description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+        - {}
       summary: List seed products for the developer-only Explore screen
       tags:
         - dev
@@ -911,6 +1662,53 @@ paths:
       summary: Store Apple's refresh token after Sign in with Apple
       tags:
         - me
+  /v1/me/boards:
+    get:
+      description: Every board the viewer owns. `recent` puts the board whose Tags
+        changed most recently first; `custom` is the order set with `PUT
+        /v1/boards/{id}/position` (Q14).
+      operationId: listMyBoards
+      parameters:
+        - in: query
+          name: sort
+          required: false
+          schema:
+            default: recent
+            enum:
+              - recent
+              - custom
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Boards"
+          description: The boards.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: List the viewer's boards
+      tags:
+        - boards
   /v1/me/photo:
     post:
       description: Returns a pre-signed URL that uploads one photo straight to the
@@ -960,6 +1758,59 @@ paths:
       summary: Start a profile photo upload
       tags:
         - me
+  /v1/me/tags:
+    get:
+      description: Every Tag the viewer saved, newest first, with the boards each is
+        on. Owner only.
+      operationId: listMyTags
+      parameters:
+        - description: "`nextCursor` from the previous page."
+          in: query
+          name: cursor
+          required: false
+          schema:
+            description: "`nextCursor` from the previous page."
+            format: uuid
+            type: string
+        - in: query
+          name: limit
+          required: false
+          schema:
+            default: 50
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TagsPage"
+          description: One page of Tags.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: List the viewer's Tags
+      tags:
+        - tags
   /v1/me/taste:
     put:
       description: Saves Pick your taste. Each newly picked label adds 1 to its score
@@ -1169,7 +2020,9 @@ paths:
   /v1/products/{id}:
     get:
       description: Unlisted products stay readable, so existing Tags keep working.
-        Served only outside production, without a session, until sign-in exists.
+        With a session, `tagged` and `styleLabel` are for the viewer; without
+        one, both are empty. Served only outside production until the signed-in
+        product endpoints replace it.
       operationId: getProduct
       parameters:
         - in: path
@@ -1204,6 +2057,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/UpgradeRequired"
           description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+        - {}
       summary: Get a product for Tag detail
       tags:
         - products
@@ -1477,6 +2333,172 @@ paths:
       summary: Suggestions for Search before searching
       tags:
         - search
+  /v1/tags:
+    post:
+      description: "Saves the product to the viewer's Tags and appends it to each
+        picked board. With no boards it is Skip: saved privately to Tags only.
+        The price at save is read from the product. One Tag per person per
+        product."
+      operationId: postTag
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PostTag"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tag"
+          description: The new Tag.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlreadyTagged"
+          description: "The viewer already tagged this product: change its boards instead."
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TagError"
+          description: No product has this id (`unknown_product`), the store stopped
+            listing it (`product_unavailable`), a board isn't the viewer's
+            (`unknown_board`), or a board would hold more than 200 Tags
+            (`board_full`).
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Tag a product from the save sheet
+      tags:
+        - tags
+  /v1/tags/{id}:
+    delete:
+      description: Removes it from Tags and from every board it is on.
+      operationId: deleteTag
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "204":
+          description: The Tag is gone.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotFound"
+          description: The viewer has no Tag with this id.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Remove a Tag
+      tags:
+        - tags
+  /v1/tags/{id}/boards:
+    put:
+      description: Replaces the Tag's boards from the save sheet (Q3). Boards it joins
+        get it at the end; boards it leaves keep their other Tags. An empty list
+        leaves it in Tags only.
+      operationId: putTagBoards
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutTagBoards"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tag"
+          description: The Tag with its new boards.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotFound"
+          description: The viewer has no Tag with this id.
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TagError"
+          description: A board isn't the viewer's (`unknown_board`), or would hold more
+            than 200 Tags (`board_full`).
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Change which boards a Tag is on
+      tags:
+        - tags
   /v1/usernames/{username}/available:
     get:
       description: The live check on Make your profile. Your own username counts as

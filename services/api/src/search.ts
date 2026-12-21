@@ -1,7 +1,11 @@
-import { type Expression, type ExpressionBuilder, type RawBuilder, sql } from "kysely";
-import { ownTags } from "./authz.js";
-import type { Database, Db } from "./db.js";
-import { type ProductCard, productCardColumns, toProductCard } from "./routes/product-card.js";
+import { type Expression, type RawBuilder, sql } from "kysely";
+import type { Db } from "./db.js";
+import {
+  type ProductCard,
+  productCardColumns,
+  taggedProductIds,
+  toProductCard,
+} from "./routes/product-card.js";
 
 /** Departments a search can be narrowed to (Product Spec §4.5). */
 export const searchDepartments = ["men", "women", "unisex"] as const;
@@ -108,18 +112,6 @@ function tasteScore(viewerId: string) {
   ), 0)`;
 }
 
-function taggedBy(db: Db, viewerId: string) {
-  return (eb: ExpressionBuilder<Database, "products">) =>
-    eb
-      .exists(
-        ownTags(db, viewerId)
-          .select(sql.lit(1).as("one"))
-          .where("tags.product_id", "=", eb.ref("products.id")),
-      )
-      .$castTo<boolean>()
-      .as("tagged");
-}
-
 /**
  * Finds one page of listed products matching the query and filters (Tech Spec §5.6). Every word
  * of the query must match, through full-text search or through trigram similarity for typos. Relevance is `ts_rank` plus
@@ -141,7 +133,6 @@ export async function searchProducts(
 ): Promise<SearchPage> {
   let query = matchingProducts(db, filters)
     .select(productCardColumns.map((column) => `products.${column}` as const))
-    .select(taggedBy(db, viewerId))
     .select(sql<string>`count(*) over ()`.as("total"));
   if (sort === "relevance") {
     query = query
@@ -159,8 +150,13 @@ export async function searchProducts(
       .orderBy("products.id");
   }
   const rows = await query.offset(page.offset).limit(page.limit).execute();
+  const tagged = await taggedProductIds(
+    db,
+    viewerId,
+    rows.map((row) => row.id),
+  );
   return {
-    products: rows.map((row) => ({ ...toProductCard(row), tagged: row.tagged })),
+    products: rows.map((row) => toProductCard(row, tagged.has(row.id))),
     total: rows.length > 0 ? Number(rows[0]?.total) : await countProducts(db, filters),
   };
 }

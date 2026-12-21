@@ -1,7 +1,7 @@
 import logging
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 
 import psycopg
@@ -14,7 +14,7 @@ from tag_pipeline.handlers import HANDLERS, Handler
 from tag_pipeline.jobs import MAX_ATTEMPTS, PermanentJobError, claim, complete, enqueue
 from tag_pipeline.liveness import Liveness
 from tag_pipeline.schema import Jobs
-from tag_pipeline.worker import ConnectionLost, connect, run, run_once, watch
+from tag_pipeline.worker import ConnectionLost, connect, run, run_lanes, run_once, watch
 
 
 def status_of(conn: Connection, kind: str) -> tuple[str, int, str | None]:
@@ -148,6 +148,49 @@ def test_run_processes_a_job_enqueued_from_sql_until_stopped(conn: Connection, d
     assert not thread.is_alive()
 
 
+def test_run_once_claims_only_the_given_kinds(conn: Connection, lock_conn: Connection) -> None:
+    enqueue(conn, "heartbeat")
+
+    assert not run_once(conn, lock_conn, only_kinds=("profile_photo",))
+    assert status_of(conn, "heartbeat")[0] == "queued"
+
+
+def test_run_lanes_processes_a_profile_photo_while_a_copy_images_chain_runs(
+    conn: Connection, database_url: str
+) -> None:
+    release = threading.Event()
+    copying = threading.Event()
+
+    def copy_images(handler_conn: Connection, job: Jobs) -> None:
+        copying.set()
+        release.wait(30)
+
+    handlers: dict[str, Handler] = {"copy_images": copy_images, "profile_photo": lambda handler_conn, job: None}
+    enqueue(conn, "copy_images")
+    enqueue(conn, "copy_images")
+    stop = threading.Event()
+    livenesses = (Liveness(60), Liveness(60))
+    thread = threading.Thread(target=run_lanes, args=(Settings(database_url=database_url), stop, handlers, livenesses))
+    thread.start()
+    try:
+        assert copying.wait(10)
+        queued_at = time.monotonic()
+        enqueue(conn, "profile_photo")
+        wait_for(lambda: status_of(conn, "profile_photo")[0] == "done")
+        waited = time.monotonic() - queued_at
+        copy_statuses = sorted(row[0] for row in conn.execute("select status from jobs where kind = 'copy_images'"))
+    finally:
+        release.set()
+        stop.set()
+        thread.join(timeout=60)
+
+    assert status_of(conn, "profile_photo")[0] == "done"
+    assert waited < 10
+    assert copy_statuses == ["queued", "running"]
+    assert all(liveness.is_fresh() for liveness in livenesses)
+    assert not thread.is_alive()
+
+
 def test_run_keeps_going_when_the_jobs_table_is_missing(
     unmigrated_database_url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -224,12 +267,14 @@ def test_run_survives_a_non_database_error_from_claim(
     monkeypatch.setattr(worker, "RECONNECT_DELAY_SECONDS", 0.05)
     calls = 0
 
-    def flaky_claim(claim_conn: Connection) -> Jobs | None:
+    def flaky_claim(
+        claim_conn: Connection, first_kinds: Sequence[str] = (), only_kinds: Sequence[str] | None = None
+    ) -> Jobs | None:
         nonlocal calls
         calls += 1
         if calls == 1:
             raise ValueError("row did not validate")
-        return claim(claim_conn)
+        return claim(claim_conn, first_kinds, only_kinds)
 
     monkeypatch.setattr(worker, "claim", flaky_claim)
     enqueue(conn, "heartbeat")

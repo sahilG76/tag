@@ -1,5 +1,6 @@
 """The `jobs` queue: enqueue, claim with `FOR UPDATE SKIP LOCKED`, complete and fail with retries."""
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from uuid import UUID
 
@@ -73,15 +74,18 @@ def enqueue_unless_pending(conn: Connection, kind: str) -> UUID | None:
         return enqueue(conn, kind)
 
 
-def claim(conn: Connection) -> Jobs | None:
+def claim(conn: Connection, first_kinds: Sequence[str] = (), only_kinds: Sequence[str] | None = None) -> Jobs | None:
     """Claim the next runnable job and mark it running.
 
     Runnable means queued with `run_after` in the past, or running with a lock older than
     `STALE_AFTER` (its worker died) and attempts left. A stale job out of attempts is marked
-    failed instead. Rows locked by another worker are skipped.
+    failed instead. Rows locked by another worker are skipped. Runnable jobs of `first_kinds` go
+    before all others; within each group the earliest `run_after` goes first.
 
     Args:
         conn: Database connection.
+        first_kinds: Job kinds claimed ahead of every other kind.
+        only_kinds: The only job kinds to claim; every kind when None.
 
     Returns:
         The claimed job, with `attempts` already counting this run, or None when nothing is runnable.
@@ -106,15 +110,21 @@ def claim(conn: Connection) -> Jobs | None:
             set status = 'running', attempts = attempts + 1, locked_at = clock_timestamp()
             where id = (
               select id from jobs
-              where (status = 'queued' and run_after <= now())
-                 or (status = 'running' and locked_at < now() - %(stale)s and attempts < %(max)s)
-              order by run_after
+              where ((status = 'queued' and run_after <= now())
+                 or (status = 'running' and locked_at < now() - %(stale)s and attempts < %(max)s))
+                and (%(only)s::text[] is null or kind = any(%(only)s::text[]))
+              order by kind = any(%(first)s::text[]) desc, run_after
               limit 1
               for update skip locked
             )
             returning *
             """,
-            {"max": MAX_ATTEMPTS, "stale": STALE_AFTER},
+            {
+                "max": MAX_ATTEMPTS,
+                "stale": STALE_AFTER,
+                "first": list(first_kinds),
+                "only": None if only_kinds is None else list(only_kinds),
+            },
         ).fetchone()
 
 

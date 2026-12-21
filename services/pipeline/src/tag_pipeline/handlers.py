@@ -171,3 +171,5 @@ HANDLERS: Mapping[str, Handler] = {
     images.PRUNE_JOB_KIND: prune_images,
     profile_photos.JOB_KIND: resize_profile_photo,
 }
+
+FIRST_KINDS: tuple[str, ...] = (profile_photos.JOB_KIND,)

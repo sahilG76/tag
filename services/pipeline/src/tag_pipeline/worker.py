@@ -5,7 +5,7 @@ import os
 import signal
 import threading
 import traceback
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import timedelta
 from functools import partial
@@ -14,7 +14,7 @@ import psycopg
 from psycopg import Connection
 
 from tag_pipeline.config import Settings
-from tag_pipeline.handlers import HANDLERS, Handler
+from tag_pipeline.handlers import FIRST_KINDS, HANDLERS, Handler
 from tag_pipeline.jobs import (
     HEARTBEAT_INTERVAL,
     PermanentJobError,
@@ -153,6 +153,8 @@ def run_once(
     handlers: Mapping[str, Handler] = HANDLERS,
     heartbeat_seconds: float = HEARTBEAT_INTERVAL.total_seconds(),
     liveness: Liveness | None = None,
+    first_kinds: Sequence[str] = FIRST_KINDS,
+    only_kinds: Sequence[str] | None = None,
 ) -> bool:
     """Claim one job and run it, recording the outcome.
 
@@ -165,6 +167,8 @@ def run_once(
         handlers: Handlers keyed by job kind.
         heartbeat_seconds: Seconds between lock renewals.
         liveness: Beaten on each lock renewal.
+        first_kinds: Job kinds claimed ahead of every other kind.
+        only_kinds: The only job kinds to claim; every kind when None.
 
     Returns:
         True if a job was claimed, False if none was runnable.
@@ -173,7 +177,7 @@ def run_once(
         ConnectionLost: After the job, either connection is closed or broken, or renewal failed.
             The job's outcome is not yet recorded.
     """
-    job = claim(conn)
+    job = claim(conn, first_kinds=first_kinds, only_kinds=only_kinds)
     if job is None:
         return False
     handler = handlers.get(job.kind)
@@ -215,6 +219,7 @@ def run(
     stop: threading.Event,
     handlers: Mapping[str, Handler] = HANDLERS,
     liveness: Liveness | None = None,
+    only_kinds: Sequence[str] | None = None,
 ) -> None:
     """Run jobs until `stop` is set, rebuilding both connections after any error.
 
@@ -226,6 +231,7 @@ def run(
         stop: Set to finish the current job and return.
         handlers: Handlers keyed by job kind.
         liveness: Beaten after every poll, lock renewal and error backoff.
+        only_kinds: The only job kinds to claim; every kind when None.
     """
     pending: ConnectionLost | None = None
     while not stop.is_set():
@@ -235,7 +241,7 @@ def run(
                     _record(pending.job, pending.outcome, conn)
                     pending = None
                 while not stop.is_set():
-                    ran = run_once(conn, lock_conn, handlers, liveness=liveness)
+                    ran = run_once(conn, lock_conn, handlers, liveness=liveness, only_kinds=only_kinds)
                     if liveness is not None:
                         liveness.beat()
                     if not ran:
@@ -250,6 +256,38 @@ def run(
                 liveness.beat()
     if pending is not None:
         _record_before_exit(settings, pending)
+
+
+def run_lanes(
+    settings: Settings,
+    stop: threading.Event,
+    handlers: Mapping[str, Handler] = HANDLERS,
+    livenesses: tuple[Liveness, Liveness] | None = None,
+) -> None:
+    """Run the main loop and a loop that claims only `FIRST_KINDS`, each on its own connections, until `stop` is set.
+
+    The main loop takes every kind, `FIRST_KINDS` first. The second loop runs those kinds while the main
+    loop is busy with a long catalog job, so a person never waits behind a batch.
+
+    Args:
+        settings: Pipeline settings.
+        stop: Set to finish both loops' current jobs and return.
+        handlers: Handlers keyed by job kind.
+        livenesses: The main loop's and the `FIRST_KINDS` loop's liveness, or None for neither.
+    """
+    main_liveness, first_liveness = livenesses or (None, None)
+    first_lane = threading.Thread(
+        target=run,
+        args=(settings, stop, handlers, first_liveness, FIRST_KINDS),
+        name="first-kinds",
+        daemon=True,
+    )
+    first_lane.start()
+    try:
+        run(settings, stop, handlers, main_liveness)
+    finally:
+        stop.set()
+        first_lane.join()
 
 
 def watch(
@@ -306,14 +344,16 @@ def main() -> None:
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, lambda *_: stop.set())
     liveness = Liveness(LIVENESS_MAX_AGE_SECONDS)
-    server = InternalServer(settings.port, liveness)
+    first_liveness = Liveness(LIVENESS_MAX_AGE_SECONDS)
+    server = InternalServer(settings.port, (liveness, first_liveness))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     log.info("worker started; internal server on port %d", server.port)
     enqueue_startup_jobs(settings)
-    liveness.beat()
-    threading.Thread(target=watch, args=(liveness, stop), name="watchdog", daemon=True).start()
+    for name, lane_liveness in (("watchdog", liveness), ("watchdog-first-kinds", first_liveness)):
+        lane_liveness.beat()
+        threading.Thread(target=watch, args=(lane_liveness, stop), name=name, daemon=True).start()
     try:
-        run(settings, stop, liveness=liveness)
+        run_lanes(settings, stop, livenesses=(liveness, first_liveness))
     finally:
         server.shutdown()
         server.server_close()

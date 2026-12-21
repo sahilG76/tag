@@ -1,9 +1,8 @@
 import DesignTokens
 import SwiftUI
 
-/// The Tag button on a product card's photo, untagged or tagged.
-///
-/// It only shows the state for now: tapping it opens the save sheet once tagging exists.
+/// The Tag button on a product's photo. Tapping it tags the product and opens the save sheet, or reopens the sheet
+/// when it is tagged already. It reads and changes the app-wide ``TagStore``, so the product shows the same state everywhere.
 struct TagButton: View {
     /// The button's diameter: 34 pt in Default and Wide, 24 pt in Compact, 28 pt on Friends feed cards.
     enum Size: CGFloat, Sendable {
@@ -16,10 +15,40 @@ struct TagButton: View {
 
         /// The gap between the button and the photo's corner.
         var inset: CGFloat { self == .compact ? 5 : 8 }
+
+        /// How far the 44 pt touch target reaches past the button on each side.
+        var touchOutset: CGFloat { (44 - rawValue) / 2 }
     }
 
-    let tagged: Bool
+    let product: ProductCard
     let size: Size
+    let source: TagSource
+
+    @Environment(TagStore.self) private var tags
+
+    var body: some View {
+        let tagged = tags.isTagged(product)
+        Button {
+            tags.tapTagButton(product, source: source)
+        } label: {
+            TagButtonFace(tagged: tagged, size: size)
+                .padding(size.touchOutset)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .padding(-size.touchOutset)
+        .disabled(!tagged && !product.available)
+        .opacity(!tagged && !product.available ? 0.4 : 1)
+        .sensoryFeedback(.selection, trigger: tagged)
+        .accessibilityLabel(tagged ? "Tagged" : "Tag this")
+        .accessibilityHint(tagged ? "Change boards or remove" : "Save to your Tags")
+    }
+}
+
+/// The Tag button's look: a gray chip with an outlined mark, or lavender with a filled mark once tagged.
+struct TagButtonFace: View {
+    let tagged: Bool
+    let size: TagButton.Size
 
     var body: some View {
         TagMark(filled: tagged)
@@ -27,8 +56,7 @@ struct TagButton: View {
             .frame(width: size.markHeight * 0.9, height: size.markHeight)
             .frame(width: size.rawValue, height: size.rawValue)
             .background(tagged ? Theme.colors.lavender : Theme.colors.photoChip, in: .circle)
-            .accessibilityElement()
-            .accessibilityLabel(tagged ? "Tagged" : "Tag this")
+            .accessibilityHidden(true)
     }
 }
 
@@ -99,11 +127,11 @@ struct TagMark: View {
 
 #Preview {
     HStack(spacing: 16) {
-        TagButton(tagged: false, size: .regular)
-        TagButton(tagged: true, size: .regular)
-        TagButton(tagged: false, size: .feed)
-        TagButton(tagged: false, size: .compact)
-        TagButton(tagged: true, size: .compact)
+        TagButtonFace(tagged: false, size: .regular)
+        TagButtonFace(tagged: true, size: .regular)
+        TagButtonFace(tagged: false, size: .feed)
+        TagButtonFace(tagged: false, size: .compact)
+        TagButtonFace(tagged: true, size: .compact)
     }
     .padding()
     .background(Theme.colors.surfaceRaised)

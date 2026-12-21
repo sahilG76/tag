@@ -1,0 +1,75 @@
+import DesignTokens
+import SwiftUI
+
+/// The tagging toast: an olive dot for success with OK, a red dot with Retry for a failure. It hides itself after a few seconds.
+struct ToastView: View {
+    let toast: TagStore.Toast
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(toast.kind == .success ? Theme.colors.oliveText : Theme.colors.redText)
+                .frame(width: 10, height: 10)
+                .accessibilityHidden(true)
+            Text(toast.message)
+                .font(.custom(Theme.Typography.family, size: 14))
+                .foregroundStyle(Theme.colors.text)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(toast.retry == nil ? "OK" : "Retry") {
+                toast.retry?()
+                dismiss()
+            }
+            .font(.custom(Theme.Typography.family, size: 14).weight(.bold))
+            .foregroundStyle(Theme.colors.lavender)
+            .frame(minWidth: 44, minHeight: 44)
+        }
+        .padding(.leading, Theme.Spacing.space4)
+        .padding(.trailing, Theme.Spacing.space2)
+        .frame(minHeight: 52)
+        .background(Theme.colors.inkRaised, in: .rect(cornerRadius: 16))
+        .padding(.horizontal, Theme.Spacing.space4)
+        .accessibilityElement(children: .contain)
+        .task(id: toast.id) {
+            try? await Task.sleep(for: toast.retry == nil ? .seconds(3) : .seconds(6))
+            guard !Task.isCancelled else { return }
+            dismiss()
+        }
+    }
+}
+
+extension View {
+    /// Shows the tagging toast and the save sheet over this view, from the ``TagStore`` in the environment.
+    func tagging(_ tags: TagStore) -> some View {
+        modifier(TaggingPresenter(tags: tags))
+    }
+}
+
+private struct TaggingPresenter: ViewModifier {
+    let tags: TagStore
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .bottom) {
+                if let toast = tags.toast {
+                    ToastView(toast: toast) { tags.dismissToast(toast) }
+                        .padding(.bottom, 88)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .onAppear { AccessibilityNotification.Announcement(toast.message).post() }
+                }
+            }
+            .animation(.snappy, value: tags.toast)
+            .sheet(item: sheet) { request in
+                SaveSheet(request: request)
+                    .environment(tags)
+            }
+    }
+
+    private var sheet: Binding<TagStore.SheetRequest?> {
+        Binding(
+            get: { tags.sheet },
+            set: { if $0 == nil { tags.cancelSheet() } }
+        )
+    }
+}

@@ -9,6 +9,8 @@ struct ProductCard: Identifiable, Hashable, Sendable {
     let price: String?
     let image: ProductImage?
     let available: Bool
+    /// Whether the viewer had tagged it when it was loaded. ``TagStore`` holds any change since.
+    var tagged = false
 }
 
 /// A product photo on the image CDN: its key, size and blurhash placeholder.
@@ -59,7 +61,8 @@ extension ProductCard {
             image: product.image.map {
                 ProductImage(key: $0.key, width: $0.width, height: $0.height, blurhash: $0.blurhash)
             },
-            available: product.available
+            available: product.available,
+            tagged: product.tagged
         )
     }
 

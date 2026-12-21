@@ -46,6 +46,10 @@ Signed out, the app shows Welcome; Continue with Google runs the [GoogleSignIn](
 
 Debug builds show seed products from `GET /v1/dev/products` on the Explore tab, without signing in. The screen and its sheet sit in `#if DEBUG`, so release builds leave them out, and the route answers `404` in production. Products show in a masonry grid with a Compact / Default / Wide switch, remembered on the device, and a tap opens Tag detail.
 
+## Tagging
+
+`Tag/Tagging/` holds the one way to save ([Product Spec §4.2](https://linear.app/sahbuilds/document/mvp-product-spec-0932d2131439)). The Tag button on every product card and on Tag detail reads the app-wide `TagStore`, which `RootView` owns and puts in the environment, so a product shows the same state on every screen. Tapping an untagged button turns it lavender at once and opens the save sheet: pick any boards (the last used ones are checked), + New board (a private board, checked) or Skip (Tags only); tapping outside undoes it. A tagged button reopens the sheet with its boards checked and Remove from my Tags. Calls run in the background: success shows an olive-dot toast, and a failure puts the button back with a red-dot toast and Retry. Tag detail shows the olive style label only while the product is tagged, reloading after a save to fetch it.
+
 ## Product photos
 
 Photos load from `<TAG_IMAGE_BASE_URL>/<key>/<width>.webp`: 360, 540 and 1080 px for Compact, Default and Wide, and 1440 px on Tag detail. Until the `TAG_IMAGE_BASE_URL` build setting names the image CDN, or when a product has no photo yet, cards show the blurhash or a neutral placeholder at the photo's size.

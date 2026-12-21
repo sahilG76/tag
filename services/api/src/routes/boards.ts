@@ -448,6 +448,10 @@ function decodeItemCursor(cursor: string): [string, string] | null {
   }
 }
 
+async function lockBoardOrder(trx: Kysely<Database>, ownerId: string) {
+  await sql`select pg_advisory_xact_lock(hashtext(${ownerId}))`.execute(trx);
+}
+
 async function lockOwnBoard(trx: Kysely<Database>, viewerId: string, boardId: string) {
   const [owned] = await lockOwnBoards(trx, viewerId, [boardId]);
   return owned !== undefined;
@@ -544,6 +548,7 @@ export function boardRoutes({ db, auth }: BoardRoutesDeps) {
       const viewerId = c.get("user").id;
       const { name } = c.req.valid("json");
       const id = await db.transaction().execute(async (trx) => {
+        await lockBoardOrder(trx, viewerId);
         const first = await trx
           .selectFrom("boards")
           .select("position")
@@ -616,6 +621,7 @@ export function boardRoutes({ db, auth }: BoardRoutesDeps) {
       const { id } = c.req.valid("param");
       const { after } = c.req.valid("json");
       const result = await db.transaction().execute(async (trx) => {
+        await lockBoardOrder(trx, viewerId);
         if (!(await lockOwnBoard(trx, viewerId, id))) return "not_found" as const;
         if (after === id) return "unknown_sibling" as const;
         const position = await keyAfterBoard(trx, viewerId, id, after);

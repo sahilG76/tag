@@ -6,6 +6,9 @@ import {
   BOARD_TAG_LIMIT,
   BoardFullError,
   lockOwnBoards,
+  lockTagAndBoards,
+  RETRY,
+  retryOnMove,
   touchBoards,
 } from "../board-items.js";
 import type { Db } from "../db.js";
@@ -331,27 +334,14 @@ export function tagRoutes({ db, auth }: TagRoutesDeps) {
       const boardIds = [...new Set(c.req.valid("json").boardIds)];
 
       try {
-        const result = await db.transaction().execute(async (trx) => {
-          const tag = await trx
-            .selectFrom("tags")
-            .select("id")
-            .where("id", "=", id)
-            .where("user_id", "=", viewerId)
-            .forUpdate()
-            .executeTakeFirst();
-          if (!tag) return "not_found" as const;
-          const current = await trx
-            .selectFrom("board_items")
-            .select("board_id")
-            .where("tag_id", "=", id)
-            .execute();
-          const currentIds = current.map((item) => item.board_id);
-          const owned = await lockOwnBoards(trx, viewerId, [
-            ...new Set([...boardIds, ...currentIds]),
-          ]);
-          if (boardIds.some((boardId) => !owned.includes(boardId))) return "unknown_board" as const;
+        const result = await retryOnMove(db, async (trx) => {
+          const lock = await lockTagAndBoards(trx, viewerId, id, boardIds, "no key update");
+          if (lock === "not_found" || lock === RETRY) return lock;
+          if (boardIds.some((boardId) => !lock.locked.includes(boardId))) {
+            return "unknown_board" as const;
+          }
 
-          const leaving = currentIds.filter((boardId) => !boardIds.includes(boardId));
+          const leaving = lock.current.filter((boardId) => !boardIds.includes(boardId));
           if (leaving.length > 0) {
             await trx
               .deleteFrom("board_items")
@@ -377,23 +367,13 @@ export function tagRoutes({ db, auth }: TagRoutesDeps) {
     .openapi(deleteTagRoute, async (c) => {
       const viewerId = c.get("user").id;
       const { id } = c.req.valid("param");
-      const deleted = await db.transaction().execute(async (trx) => {
-        const boards = await trx
-          .selectFrom("board_items")
-          .select("board_id")
-          .where("tag_id", "=", id)
-          .execute();
-        const tag = await trx
-          .deleteFrom("tags")
-          .where("id", "=", id)
-          .where("user_id", "=", viewerId)
-          .returning("id")
-          .executeTakeFirst();
-        if (!tag) return false;
-        await touchBoards(
-          trx,
-          boards.map((item) => item.board_id),
-        );
+      const deleted = await retryOnMove(db, async (trx) => {
+        const lock = await lockTagAndBoards(trx, viewerId, id, [], "update");
+        if (lock === "not_found") return false;
+        if (lock === RETRY) return lock;
+        await trx.deleteFrom("board_items").where("tag_id", "=", id).execute();
+        await touchBoards(trx, lock.current);
+        await trx.deleteFrom("tags").where("id", "=", id).execute();
         return true;
       });
       if (!deleted) return c.json({ error: "not_found" as const }, 404);

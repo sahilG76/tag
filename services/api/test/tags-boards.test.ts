@@ -620,6 +620,80 @@ describe("Tags and boards", () => {
     });
   });
 
+  describe("concurrent writes", () => {
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 200));
+
+    async function lockBoardAndAdd(
+      boardId: string,
+      tagId: string,
+      during: () => Response | Promise<Response>,
+    ) {
+      let pending: Response | Promise<Response> | undefined;
+      await db.transaction().execute(async (trx) => {
+        await trx.selectFrom("boards").select("id").where("id", "=", boardId).forUpdate().execute();
+        pending = during();
+        await pause();
+        await trx
+          .insertInto("board_items")
+          .values({ board_id: boardId, tag_id: tagId, position: "zz" })
+          .execute();
+      });
+      return pending as Response | Promise<Response>;
+    }
+
+    it("changes a Tag's boards while another request adds it to one of them", async () => {
+      const target = await createBoard(me, "Target");
+      const id = await tag(me, coat);
+
+      const res = await lockBoardAndAdd(target, id, () =>
+        call(me, "PUT", `/tags/${id}/boards`, { boardIds: [target] }),
+      );
+      expect(res.status).toBe(200);
+      expect(await boardItems(me, target)).toEqual([id]);
+    });
+
+    it("touches every board a removed Tag was on, including one it joined mid-request", async () => {
+      const home = await createBoard(me, "Home");
+      const joined = await createBoard(me, "Joined");
+      const id = await tag(me, coat, [home]);
+      await backdate(joined);
+
+      let pending: Response | Promise<Response> | undefined;
+      await db.transaction().execute(async (trx) => {
+        await trx.selectFrom("boards").select("id").where("id", "=", joined).forUpdate().execute();
+        await trx
+          .insertInto("board_items")
+          .values({ board_id: joined, tag_id: id, position: "zz" })
+          .execute();
+        pending = call(me, "DELETE", `/tags/${id}`);
+        await pause();
+      });
+      expect((await (pending as Response | Promise<Response>)).status).toBe(204);
+      expect((await boardRow(joined)).updated_at.toISOString()).not.toBe(
+        "2026-01-01T00:00:00.000Z",
+      );
+      expect(await boardItems(me, joined)).toEqual([]);
+    });
+
+    it("gives boards created or moved at the same time distinct Custom positions", async () => {
+      const created = await Promise.all(
+        Array.from({ length: 6 }, (_, i) => createBoard(me, `Board ${i}`)),
+      );
+      const positions = async () =>
+        (
+          await db.selectFrom("boards").select("position").where("owner_id", "=", me.id).execute()
+        ).map((board) => board.position);
+      expect(new Set(await positions()).size).toBe(created.length);
+
+      const [anchor, ...moving] = created as [string, ...string[]];
+      const moves = await Promise.all(
+        moving.map((id) => call(me, "PUT", `/boards/${id}/position`, { after: anchor })),
+      );
+      expect(moves.map((res) => res.status)).toEqual(moving.map(() => 204));
+      expect(new Set(await positions()).size).toBe(created.length);
+    });
+  });
+
   describe("visibility", () => {
     it("shows a friends-visible board to friends only, with tagged for the viewer", async () => {
       const shared = await createBoard(me, "Shared");

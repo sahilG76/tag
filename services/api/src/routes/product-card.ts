@@ -1,5 +1,7 @@
 import { z } from "@hono/zod-openapi";
 import type { Selectable } from "kysely";
+import { ownTags } from "../authz.js";
+import type { Db } from "../db.js";
 import type { Products } from "../schema.js";
 
 /** A product's main photo on the CDN, with its size and placeholder. */
@@ -32,7 +34,7 @@ export const ProductCardSchema = z
       description: "The main photo, or null before images are copied.",
     }),
     tagged: z.boolean().openapi({
-      description: "Whether the viewer has tagged it. Always false until Tags exist.",
+      description: "Whether the viewer has tagged it. False when signed out.",
     }),
     available: z.boolean().openapi({ description: "False once the store stops listing it." }),
   })
@@ -62,9 +64,10 @@ type ProductCardRow = Pick<Selectable<Products>, (typeof productCardColumns)[num
  * Builds a product card from a `products` row.
  *
  * @param row - The row, with at least {@link productCardColumns}.
- * @returns The card, with `tagged` false.
+ * @param tagged - Whether the viewer has tagged the product.
+ * @returns The card.
  */
-export function toProductCard(row: ProductCardRow): ProductCard {
+export function toProductCard(row: ProductCardRow, tagged: boolean): ProductCard {
   return {
     id: row.id,
     title: row.title,
@@ -76,7 +79,28 @@ export function toProductCard(row: ProductCardRow): ProductCard {
       row.image_key && row.image_w && row.image_h
         ? { key: row.image_key, width: row.image_w, height: row.image_h, blurhash: row.blurhash }
         : null,
-    tagged: false,
+    tagged,
     available: row.availability === "available",
   };
+}
+
+/**
+ * Finds which of some products the viewer has tagged, for the cards' `tagged` field.
+ *
+ * @param db - The database.
+ * @param viewerId - The signed-in user, or undefined when signed out.
+ * @param productIds - The products on the page.
+ * @returns The ids of the products the viewer has tagged.
+ */
+export async function taggedProductIds(
+  db: Db,
+  viewerId: string | undefined,
+  productIds: string[],
+): Promise<Set<string>> {
+  if (!viewerId || productIds.length === 0) return new Set();
+  const rows = await ownTags(db, viewerId)
+    .select("tags.product_id")
+    .where("tags.product_id", "in", productIds)
+    .execute();
+  return new Set(rows.map((row) => row.product_id));
 }

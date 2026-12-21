@@ -1,8 +1,15 @@
 import { z } from "@hono/zod-openapi";
+import type { Auth } from "../auth/auth.js";
 import type { Db } from "../db.js";
+import { type OptionalSessionEnv, optionalSession } from "../middleware/session.js";
 import { type RefreshProduct, refreshIfStale } from "../product-refresh.js";
-import { createRouter, defineRoute } from "./define-route.js";
-import { ProductCardSchema, productCardColumns, toProductCard } from "./product-card.js";
+import { createRouter, defineRoute, NotFoundSchema, sessionSecurity } from "./define-route.js";
+import {
+  ProductCardSchema,
+  productCardColumns,
+  taggedProductIds,
+  toProductCard,
+} from "./product-card.js";
 
 const ProductExtraImageSchema = z
   .object({
@@ -40,8 +47,6 @@ const ProductDetailSchema = ProductCardSchema.extend({
   }),
 }).openapi("ProductDetail");
 
-const NotFoundSchema = z.object({ error: z.literal("not_found") }).openapi("NotFound");
-
 const getProductRoute = defineRoute({
   method: "get",
   path: "/products/{id}",
@@ -49,7 +54,8 @@ const getProductRoute = defineRoute({
   tags: ["products"],
   summary: "Get a product for Tag detail",
   description:
-    "Unlisted products stay readable, so existing Tags keep working. A Shopify product not refreshed in the last hour is refreshed from its store first, waiting at most 1.5 s; past that the stored data is returned and the refresh finishes in the background. Served only outside production, without a session, until sign-in exists.",
+    "Unlisted products stay readable, so existing Tags keep working. With a session, `tagged` and `styleLabel` are for the viewer; without one, both are empty. A Shopify product not refreshed in the last hour is refreshed from its store first, waiting at most 1.5 s; past that the stored data is returned and the refresh finishes in the background. Served only outside production until the signed-in product endpoints replace it.",
+  security: [...sessionSecurity, {}],
   request: {
     params: z.object({
       id: z.uuid().openapi({ param: { name: "id", in: "path" } }),
@@ -89,15 +95,24 @@ export async function topVisibleStyleLabel(db: Db, productId: string) {
   return label ?? null;
 }
 
+/** What the product routes are built from. */
+export interface ProductRoutesDeps {
+  db: Db;
+  auth: Auth;
+  /** Asks the pipeline to refresh a stale product, or null to only queue a refresh job. */
+  refreshProduct?: RefreshProduct | null;
+}
+
 /**
- * Routes for `GET /v1/products/{id}`. Mount only outside production (or in production with `DEV_ROUTES_IN_PRODUCTION=1`) until sessions exist; see {@link devRoutesEnabled}.
+ * Routes for `GET /v1/products/{id}`. Mount only outside production (or in production with `DEV_ROUTES_IN_PRODUCTION=1`); see {@link devRoutesEnabled}.
  *
- * @param db - The database to read products from.
- * @param refreshProduct - Asks the pipeline to refresh a stale product, or null to only queue a refresh job.
+ * @param deps - The database to read products from, the Better Auth instance that reads the optional session, and the pipeline refresher for stale products.
  * @returns A router to mount under `/v1`.
  */
-export function productRoutes(db: Db, refreshProduct: RefreshProduct | null = null) {
-  return createRouter().openapi(getProductRoute, async (c) => {
+export function productRoutes({ db, auth, refreshProduct = null }: ProductRoutesDeps) {
+  const router = createRouter<OptionalSessionEnv>();
+  router.use("/products/*", optionalSession(auth));
+  return router.openapi(getProductRoute, async (c) => {
     const { id } = c.req.valid("param");
     const state = await db
       .selectFrom("products")
@@ -127,7 +142,8 @@ export function productRoutes(db: Db, refreshProduct: RefreshProduct | null = nu
       .orderBy("position")
       .execute();
 
-    const card = toProductCard(row);
+    const tagged = await taggedProductIds(db, c.get("user")?.id, [row.id]);
+    const card = toProductCard(row, tagged.has(row.id));
     return c.json(
       {
         ...card,

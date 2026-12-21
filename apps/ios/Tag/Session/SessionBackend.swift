@@ -20,6 +20,16 @@ enum CurrentUser: Equatable, Sendable {
     case unauthorized
 }
 
+/// What `DELETE /v1/me` answered.
+enum AccountDeletion: Equatable, Sendable {
+    /// The account and its session are gone.
+    case deleted
+    /// The session was no longer valid.
+    case unauthorized
+    /// The API kept the account, e.g. `500 apple_misconfigured` or `503 photo_unavailable`.
+    case refused
+}
+
 /// The server calls a ``SessionModel`` makes.
 @MainActor
 protocol SessionBackend {
@@ -35,6 +45,15 @@ protocol SessionBackend {
     ///
     /// - Throws: A transport error or an unexpected response.
     func currentUser() async throws -> CurrentUser
+    /// Ends a session on the server.
+    ///
+    /// - Parameter token: The bearer token of the session to end.
+    /// - Throws: A transport error or a refusal; the device forgets the session either way.
+    func signOut(token: String) async throws
+    /// Deletes the signed-in account and everything that belongs to it.
+    ///
+    /// - Throws: A transport error or an undocumented response.
+    func deleteAccount() async throws -> AccountDeletion
 }
 
 /// Why the API didn't return a session for an ID token.
@@ -76,6 +95,32 @@ struct APISessionBackend: SessionBackend {
             return .user(id: id, onboardingStep: me.onboardingStep)
         case .unauthorized:
             return .unauthorized
+        default:
+            throw SignInError.unexpectedResponse
+        }
+    }
+
+    func signOut(token: String) async throws {
+        var request = URLRequest(url: api.environment.baseURL.appending(path: "api/auth/sign-out"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let version = TagAPI.bundleAppVersion {
+            request.setValue(version, forHTTPHeaderField: AppHeadersMiddleware.appVersionField.rawName)
+        }
+        request.httpBody = Data("{}".utf8)
+        let (_, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SignInError.unexpectedResponse }
+    }
+
+    func deleteAccount() async throws -> AccountDeletion {
+        switch try await api.client.deleteMe() {
+        case .noContent:
+            return .deleted
+        case .unauthorized:
+            return .unauthorized
+        case .internalServerError, .serviceUnavailable:
+            return .refused
         default:
             throw SignInError.unexpectedResponse
         }

@@ -447,6 +447,13 @@ struct ProfileAvatarTests {
     @Test func noCDNMeansNoURL() {
         #expect(ProfileAvatar.url(photoKey: "u/1/abc", width: .small, base: nil) == nil)
     }
+
+    @Test func photoRequestsSkipTheLocalHTTPCacheSoAnEarly404DoesNotStick() throws {
+        let base = try #require(URL(string: "https://img.example.com"))
+        let request = try #require(ProfileAvatar.imageRequest(photoKey: "u/1/abc", width: .medium, base: base))
+        #expect(request.url?.absoluteString == "https://img.example.com/u/1/abc/240.webp")
+        #expect(request.urlRequest?.cachePolicy == .reloadIgnoringLocalCacheData)
+    }
 }
 
 struct ProfilePatchTests {

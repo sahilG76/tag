@@ -6,13 +6,17 @@ import SwiftUI
 struct ProductCardView: View {
     let product: ProductCard
     let layout: GridLayout
+    /// Where the card is, sent with a Tag saved from its button.
+    let source: TagSource
+
+    @Environment(TagStore.self) private var tags
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.space2) {
             ProductPhoto(image: product.image, cdnWidth: layout.cdnWidth)
                 .overlay(alignment: .topLeading) { priceChip }
                 .overlay(alignment: .bottomTrailing) {
-                    TagButton(tagged: false, size: layout.tagButtonSize)
+                    TagButton(product: product, size: layout.tagButtonSize, source: source)
                         .padding(layout.tagButtonSize.inset)
                 }
                 .clipShape(.rect(cornerRadius: Theme.Radius.md))
@@ -21,6 +25,9 @@ struct ProductCardView: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityAction(named: tags.isTagged(product) ? "Change Tag" : "Tag this") {
+            tags.tapTagButton(product, source: source)
+        }
     }
 
     @ViewBuilder private var priceChip: some View {
@@ -62,9 +69,10 @@ struct ProductCardView: View {
         available: true
     )
     HStack(alignment: .top, spacing: 12) {
-        ProductCardView(product: product, layout: .default)
-        ProductCardView(product: product, layout: .compact)
+        ProductCardView(product: product, layout: .default, source: .explore)
+        ProductCardView(product: product, layout: .compact, source: .explore)
     }
     .padding()
     .background(Theme.colors.ground)
+    .environment(TagStore.live(api: APIStore(), accountID: nil))
 }

@@ -220,4 +220,13 @@ private struct LoadFailed: Error {}
 
         #expect(model.phase == .loading)
     }
+
+    @Test func keepsTheLoadedProductWhenARefreshFails() async {
+        let model = TagDetailModel()
+        await model.load { product }
+
+        await model.load { throw LoadFailed() }
+
+        #expect(model.phase == .loaded(product))
+    }
 }

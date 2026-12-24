@@ -3,12 +3,34 @@ import SentrySwift
 import SwiftUI
 
 /// The app's three tabs on the system's floating tab bar: Friends, Explore and Profile. A deep link such as `tag://explore` selects a tab.
+///
+/// It owns the app-wide ``TagStore`` and the ``BoardsModel`` it shares with Profile, so tagged state and boards start
+/// fresh with each session, and shows the save sheet and toasts over every tab.
 struct RootView: View {
-    @State private var selection: AppTab
+    let initialTab: AppTab
+
+    @Environment(APIStore.self) private var api
+    @Environment(SessionModel.self) private var session
 
     /// - Parameter initialTab: The tab shown first.
     init(initialTab: AppTab = .explore) {
+        self.initialTab = initialTab
+    }
+
+    var body: some View {
+        Tabs(initialTab: initialTab) { [api, session] in
+            TagStore.live(api: api, accountID: session.userID?.uuidString.lowercased())
+        }
+    }
+}
+
+private struct Tabs: View {
+    @State private var selection: AppTab
+    @State private var tags: TagStore
+
+    init(initialTab: AppTab, makeTags: () -> TagStore) {
         _selection = State(initialValue: initialTab)
+        _tags = State(initialValue: makeTags())
     }
 
     var body: some View {
@@ -30,6 +52,9 @@ struct RootView: View {
             }
         }
         .tint(Theme.colors.text)
+        .environment(tags)
+        .environment(tags.boards)
+        .tagging(tags)
         .preferredColorScheme(.dark)
         .onOpenURL { url in
             if let tab = AppTab(deepLink: url) { selection = tab }
@@ -45,6 +70,8 @@ enum AppTab: Hashable {
 }
 
 #Preview {
+    let api = APIStore()
     RootView()
-        .environment(APIStore())
+        .environment(api)
+        .environment(SessionModel(backend: APISessionBackend(api: api)))
 }

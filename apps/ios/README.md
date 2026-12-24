@@ -38,6 +38,10 @@ Signed out, the app shows Welcome; Continue with Google runs the [GoogleSignIn](
 
 `Tag/Onboarding/` holds Make your profile, Pick your taste and Add friends (Continue without friends only, until friend requests exist), then the tabs open on the empty profile. Each step saves through `AccountBackend` and records the next step with `PATCH /v1/me`, so relaunching resumes there. Phone has no screen yet: a resumed `phone` step shows Pick your taste. Profile photos are shrunk to a 1080 px JPEG, uploaded with `POST /v1/me/photo` and loaded from `<TAG_IMAGE_BASE_URL>/<photoKey>/<96|240|480>.webp`; without a photo, the name's initial shows.
 
+## Profile
+
+`Tag/Profile/` holds Boards | Tags, Board, Board edit, the Name board sheet and the Add Tags picker, over `BoardsBackend` (`/v1/me/boards`, `/v1/boards`, `/v1/me/tags`). Each screen's model shows changes at once. Writes for a board run one at a time: visibility goes through `LatestWrite`, which sends the latest wanted value and keeps what the server confirmed, and moves are queued and placed after their neighbor as it is when sent. A failed write undoes only its own change, with a red-dot toast, and a refresh never overwrites a change still being saved. A Tag move is tried 3 times before its toast. Layouts are remembered per view on the device (`layout.boards`, `layout.tags`, `layout.board`), as is the board sort; the one-time "Share with friends?" prompt is remembered per account. The Share button links to `<TAG_WEB_BASE_URL>/b/<id>` and stays hidden while that build setting is empty. The save sheet and Profile share one `BoardsModel`, owned by `TagStore` and put in the environment with it: a confirmed save or removal bumps `TagStore.revision`, which reloads Tags and an open board, and Profile's own board changes call `TagStore.boardsChanged(forProducts:)` so the sheet fetches a Tag's boards again instead of saving an old list. Profile cards' Tag button sends the `detail` source until Profile has its own. All toasts go through `TagStore` (`postingToasts`).
+
 ## Deep links
 
 `tag://friends`, `tag://explore` and `tag://profile` open a tab; one opened before the tabs appear (signed out, onboarding, or while the session loads) is kept and shown when they do, e.g. `xcrun simctl openurl booted tag://profile`. Debug builds launched with `-skipSignInGate YES` show the tabs while signed out (`scripts/verify-ios --signed-out-tabs`). [`scripts/verify-ios`](../../scripts/verify-ios) uses them to screenshot a screen.
@@ -45,6 +49,10 @@ Signed out, the app shows Welcome; Continue with Google runs the [GoogleSignIn](
 ## Developer-only Explore
 
 Debug builds show seed products from `GET /v1/dev/products` on the Explore tab, without signing in. The screen and its sheet sit in `#if DEBUG`, so release builds leave them out, and the route answers `404` in production. Products show in a masonry grid with a Compact / Default / Wide switch, remembered on the device, and a tap opens Tag detail.
+
+## Tagging
+
+`Tag/Tagging/` holds the one way to save ([Product Spec §4.2](https://linear.app/sahbuilds/document/mvp-product-spec-0932d2131439)). The Tag button on every product card and on Tag detail reads the app-wide `TagStore`, which `RootView` owns and puts in the environment, so a product shows the same state on every screen. Tapping an untagged button turns it lavender at once and opens the save sheet: pick any boards (the last used ones are checked), + New board (a private board, checked) or Skip (Tags only); tapping outside undoes it. A tagged button reopens the sheet with its boards checked and Remove from my Tags. Calls run in the background, one product's calls one after another. Success shows an olive-dot toast; a failure puts the product back to what the API last confirmed, drops the calls queued behind it, and shows a red-dot toast with Retry. Toasts wait in turn, failures first, and don't time out under the save sheet. Editing a Tag waits for its current boards before Save, Skip or + New board can run. Tag detail shows the olive style label only while the product is tagged, reloading after a save to fetch it.
 
 ## Product photos
 

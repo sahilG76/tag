@@ -120,6 +120,16 @@ Per [Tech Spec §5.6](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968
 - `GET /v1/search/suggestions` returns visible `styles` by name and up to 8 `popular` queries: searched at least 3 times in the last 30 days, not a visible style's name, and still matching a listed product, checked 4 at a time.
 - Search and count share a limit of 120 a minute per user, and suggestions have 60 a minute per user, counted in memory per replica, then `429` with `Retry-After`.
 
+### Taste vector
+
+Per [Tech Spec §6.1](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de). `src/taste.ts` holds the reads and writes, and `src/ranking-config.ts` every coefficient. Taste is personal data: never log it or send it to analytics.
+
+- **Rows:** `user_taste` has one per person per `dim` and `dim_id`. For `label`, `dim_id` is the label's id. For `brand`, it is `products.brand` trimmed and lowercased (`brandDimId`), so ` Acne Studios` and `ACNE STUDIOS` are both `acne studios`. A product with no brand moves labels only.
+- **Events:** a new Tag adds `w_event × product_labels.weight` per label and `0.5 × w_event` for the brand, in the Tag's own transaction. `w_event` is 0.8 when `source` is `friend_board`, whether or not a board was picked; otherwise 1.0 with a board and 0.6 for Skip. Deleting a Tag is −0.5. A repeated `POST /v1/tags` (`409 already_tagged`) and moving an existing Tag between boards change nothing.
+- **Decay:** `score` is as of `updated_at`. Read it through `decayedScore()`; each event decays the stored score to now before adding.
+- **Locks:** `recordTasteEvent` and `PUT /v1/me/taste` take `lockTaste`, one advisory lock per person, always after board and Tag locks.
+- **Reads:** `topTaste` returns the strongest labels or brands, and `browseLeanMultiplier` the browse-lean weight. The search tie-break uses labels only.
+
 ### Out route
 
 `GET /v1/out/{productId}?s=<surface>` is public and always mounted. It logs a row in `clicks` (the user when a bearer token or session cookie is valid, otherwise null; the product; the surface, `unknown` when `s` is missing or not one of `detail`, `explore`, `search`, `feed`, `friend_board`) and answers `302` to the product's stored store URL. Only an `https` URL is followed: an unknown product or a stored URL that is not `https` answers `404` and logs nothing. Unlisted products still redirect, so existing Tags keep working. If the session lookup or the click insert fails, the error is logged (name and code only) and the redirect still happens.

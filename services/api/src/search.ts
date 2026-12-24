@@ -6,6 +6,7 @@ import {
   taggedProductIds,
   toProductCard,
 } from "./routes/product-card.js";
+import { decayedScore } from "./taste.js";
 
 /** Departments a search can be narrowed to (Product Spec §4.5). */
 export const searchDepartments = ["men", "women", "unisex"] as const;
@@ -45,8 +46,6 @@ export const MAX_POPULAR_QUERIES = 8;
 const POPULAR_CANDIDATES = 20;
 
 const POPULAR_CHECKS_AT_ONCE = 4;
-
-const TASTE_HALF_LIFE_DAYS = 45;
 
 /** What narrows a search: the text and the Filters sheet. */
 export interface SearchFilters {
@@ -110,7 +109,7 @@ function relevance(q: string) {
 
 function tasteScore(viewerId: string) {
   return sql<number>`coalesce((
-    select sum(user_taste.score * power(0.5, extract(epoch from now() - user_taste.updated_at) / 86400 / ${TASTE_HALF_LIFE_DAYS}) * product_labels.weight)
+    select sum(${decayedScore()} * product_labels.weight)
     from product_labels
     join user_taste on user_taste.user_id = ${viewerId}
       and user_taste.dim = 'label'

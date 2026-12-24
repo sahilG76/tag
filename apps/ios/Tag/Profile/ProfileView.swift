@@ -33,6 +33,7 @@ struct ProfileScreen: View {
     let browseExplore: () -> Void
 
     @Environment(APIStore.self) private var api
+    @Environment(SessionModel.self) private var session
     @State private var profile: AccountProfile?
     @State private var boards: BoardsModel
     @State private var tags: SavedTagsModel
@@ -40,7 +41,6 @@ struct ProfileScreen: View {
     @State private var section: ProfileSection = .boards
     @State private var naming = false
     @State private var reordering = false
-    @AppStorage("profile.boardSort") private var sort: BoardSort = .recent
     @AppStorage("layout.boards") private var boardsLayout: GridLayout = .default
     @AppStorage("layout.tags") private var tagsLayout: GridLayout = .default
 
@@ -67,7 +67,13 @@ struct ProfileScreen: View {
             .toolbar(.hidden, for: .navigationBar)
             .profileToast($boards.toast, bottomInset: 72)
             .navigationDestination(for: BoardSummary.self) { board in
-                BoardView(board: board, backend: backend, changed: boards.update, browseExplore: browseExplore)
+                BoardView(
+                    board: board,
+                    backend: backend,
+                    sharePrompt: SharePrompt(accountID: session.userID?.uuidString.lowercased()),
+                    changed: boards.update,
+                    browseExplore: browseExplore
+                )
             }
             .navigationDestination(for: ProductCard.self) { TagDetailView(product: $0) }
             .sheet(isPresented: $naming) {
@@ -82,12 +88,12 @@ struct ProfileScreen: View {
             }
         }
         .task { profile = try? await APIAccountBackend(api: api).profile() }
-        .task(id: sort) { await boards.load(sort: sort) }
+        .task { await boards.load() }
         .task { await tags.load() }
         .onChange(of: path.count) { _, count in
             guard count == 0 else { return }
             Task {
-                await boards.load(sort: sort)
+                await boards.load()
                 await tags.load()
             }
         }
@@ -164,12 +170,10 @@ struct ProfileScreen: View {
     @ViewBuilder private var boardsSection: some View {
         switch boards.phase {
         case .loading:
-            ProgressView()
-                .tint(Theme.colors.muted)
-                .frame(maxHeight: .infinity)
+            BoardsPlaceholderGrid(layout: boardsLayout)
         case .failed:
             ProfileMessage(title: "Couldn't load your boards", message: "Check your connection and try again.", actionTitle: "Retry") {
-                Task { await boards.load(sort: sort) }
+                Task { await boards.load() }
             }
         case .loaded where boards.boards.isEmpty:
             EmptyProfileCard(startBoard: { naming = true }, browseExplore: browseExplore)
@@ -195,28 +199,28 @@ struct ProfileScreen: View {
                 .padding(.bottom, 96)
             }
             .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
-            .refreshable { await boards.load(sort: sort) }
+            .refreshable { await boards.load() }
         }
     }
 
     private var boardsControls: some View {
         HStack(spacing: Theme.Spacing.space2) {
             Menu {
-                Picker("Sort", selection: $sort) {
+                Picker("Sort", selection: Binding(get: { boards.sort }, set: { value in Task { await boards.switchSort(to: value) } })) {
                     ForEach(BoardSort.allCases) { Text($0.title).tag($0) }
                 }
-                if sort == .custom {
+                if boards.canReorder {
                     Button("Reorder boards", systemImage: "arrow.up.arrow.down") { reordering = true }
                 }
             } label: {
-                Label(sort.title, systemImage: "arrow.up.arrow.down")
+                Label(boards.sort.title, systemImage: "arrow.up.arrow.down")
                     .font(.custom(Theme.Typography.family, size: 13).weight(.bold))
                     .foregroundStyle(Theme.colors.text)
                     .padding(.horizontal, Theme.Spacing.space3)
                     .frame(height: 34)
                     .background(Theme.colors.surfaceRaised, in: .capsule)
             }
-            .accessibilityLabel("Sort: \(sort.title)")
+            .accessibilityLabel("Sort: \(boards.sort.title)")
             Spacer()
             LayoutPicker(selection: $boardsLayout)
             Button("New board", systemImage: "plus") { naming = true }
@@ -235,9 +239,16 @@ struct ProfileScreen: View {
     @ViewBuilder private var tagsSection: some View {
         switch tags.phase {
         case .loading:
-            ProgressView()
-                .tint(Theme.colors.muted)
-                .frame(maxHeight: .infinity)
+            ScrollView {
+                MasonryGrid(items: PlaceholderCard.all, layout: tagsLayout, aspectRatio: \.aspectRatio) { _ in
+                    ProductPhoto(image: nil, cdnWidth: tagsLayout.cdnWidth)
+                        .clipShape(.rect(cornerRadius: Theme.Radius.md))
+                }
+                .padding(.top, 62)
+            }
+            .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
+            .scrollDisabled(true)
+            .accessibilityLabel("Loading your Tags")
         case .failed:
             ProfileMessage(title: "Couldn't load your Tags", message: "Check your connection and try again.", actionTitle: "Retry") {
                 Task { await tags.load() }
@@ -279,6 +290,36 @@ struct ProfileScreen: View {
     private var tagsHint: String {
         let count = tags.hasMore ? "\(tags.tags.count)+ Tags" : (tags.tags.count == 1 ? "1 Tag" : "\(tags.tags.count) Tags")
         return "\(count) · only you see this list. Friends see your boards."
+    }
+}
+
+/// Board cards' shapes on `surface-raised` while the boards load.
+private struct BoardsPlaceholderGrid: View {
+    let layout: GridLayout
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: layout.columnSpacing, alignment: .top), count: layout.columns),
+                spacing: layout.rowSpacing
+            ) {
+                ForEach(0..<6, id: \.self) { _ in
+                    VStack(alignment: .leading, spacing: Theme.Spacing.space2) {
+                        BoardCover(cover: [], layout: layout)
+                            .frame(height: layout.coverHeight)
+                            .clipShape(.rect(cornerRadius: layout == .compact ? Theme.Radius.md : 16))
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(Theme.colors.surfaceRaised)
+                            .frame(width: 90, height: 12)
+                            .padding(.horizontal, 4)
+                    }
+                }
+            }
+            .padding(.top, 62)
+        }
+        .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
+        .scrollDisabled(true)
+        .accessibilityLabel("Loading your boards")
     }
 }
 

@@ -21,36 +21,61 @@ final class SavedTagsModel {
     @ObservationIgnored private let backend: any BoardsBackend
     @ObservationIgnored private var nextCursor: String?
     @ObservationIgnored private var loadingMore = false
+    @ObservationIgnored private var generation = 0
 
     init(backend: any BoardsBackend) {
         self.backend = backend
     }
 
-    /// Fetches the first page, keeping Tags already on screen while it refreshes.
+    /// Fetches the list again, as many Tags as are showing (at least one page), and swaps it in whole.
+    ///
+    /// Keeping the length means returning to the list never cuts it short. A failed refresh keeps whatever had
+    /// loaded, an empty list included.
     func load() async {
         if phase == .failed { phase = .loading }
+        generation += 1
+        let current = generation
+        let wanted = max(tags.count, 1)
+        var fetched: [SavedTag] = []
+        var cursor: String?
         do {
-            let page = try await backend.tags(after: nil)
-            guard !Task.isCancelled else { return }
-            tags = page.tags
-            nextCursor = page.nextCursor
-            hasMore = page.nextCursor != nil
+            repeat {
+                let page = try await backend.tags(after: cursor)
+                guard !Task.isCancelled, current == generation else { return }
+                fetched = Self.appending(page.tags, to: fetched)
+                cursor = page.nextCursor
+            } while cursor != nil && fetched.count < wanted
+            tags = fetched
+            nextCursor = cursor
+            hasMore = cursor != nil
             phase = .loaded
         } catch {
-            guard !Task.isCancelled, !TagAPI.isCancellation(error) else { return }
-            if tags.isEmpty { phase = .failed }
+            guard !Task.isCancelled, !TagAPI.isCancellation(error), current == generation else { return }
+            if phase != .loaded { phase = .failed }
         }
     }
 
     /// Fetches the next page, if there is one and none is loading, and appends it.
-    func loadMore() async {
-        guard let cursor = nextCursor, !loadingMore else { return }
+    ///
+    /// The page is dropped when the list was reloaded while it was out.
+    ///
+    /// - Returns: Whether a page was appended.
+    @discardableResult
+    func loadMore() async -> Bool {
+        guard let cursor = nextCursor, !loadingMore else { return false }
         loadingMore = true
         defer { loadingMore = false }
-        guard let page = try? await backend.tags(after: cursor), !Task.isCancelled else { return }
-        let known = Set(tags.map(\.id))
-        tags += page.tags.filter { !known.contains($0.id) }
+        let current = generation
+        guard let page = try? await backend.tags(after: cursor),
+              !Task.isCancelled, current == generation, nextCursor == cursor else { return false }
+        tags = Self.appending(page.tags, to: tags)
         nextCursor = page.nextCursor
         hasMore = page.nextCursor != nil
+        return true
+    }
+
+    private static func appending(_ page: [SavedTag], to list: [SavedTag]) -> [SavedTag] {
+        let known = Set(list.map(\.id))
+        return list + page.filter { !known.contains($0.id) }
     }
 }

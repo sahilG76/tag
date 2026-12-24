@@ -32,6 +32,22 @@ final class AddTagsModel {
         }
     }
 
+    /// Whether more Tags may still match: the list has pages left to load.
+    var mayHaveMore: Bool { tags.hasMore }
+
+    /// Loads the first page, then more pages until some Tags can be picked or none are left.
+    func load() async {
+        await tags.load()
+        await fillCandidates()
+    }
+
+    /// Loads pages until some Tags can be picked or none are left, for the current search too.
+    func fillCandidates() async {
+        while candidates.isEmpty, tags.hasMore, !Task.isCancelled {
+            guard await tags.loadMore() else { return }
+        }
+    }
+
     /// Whether a Tag is picked.
     func isSelected(_ tagID: String) -> Bool {
         selection.contains(tagID)

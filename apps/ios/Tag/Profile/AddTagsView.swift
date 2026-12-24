@@ -54,7 +54,7 @@ struct AddTagsView: View {
             }
         }
         .presentationBackground(Theme.colors.ground)
-        .task { await model.tags.load() }
+        .task { await model.load() }
     }
 
     private var searchField: some View {
@@ -85,11 +85,17 @@ struct AddTagsView: View {
             ProgressView().tint(Theme.colors.muted)
         case .failed:
             ProfileMessage(title: "Couldn't load your Tags", message: "Check your connection and try again.", actionTitle: "Retry") {
-                Task { await model.tags.load() }
+                Task { await model.load() }
             }
         case .loaded:
             ScrollView {
-                if model.candidates.isEmpty {
+                if model.candidates.isEmpty && model.mayHaveMore {
+                    ProgressView()
+                        .tint(Theme.colors.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, Theme.Spacing.space8)
+                        .task(id: "\(model.query)|\(model.tags.tags.count)") { await model.fillCandidates() }
+                } else if model.candidates.isEmpty {
                     Text(emptyMessage)
                         .font(Theme.Typography.body.font)
                         .foregroundStyle(Theme.colors.muted)

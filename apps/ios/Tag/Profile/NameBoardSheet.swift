@@ -9,10 +9,25 @@ struct NameBoardSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var creating = false
+    @State private var failed = false
     @FocusState private var focused: Bool
 
-    /// The most characters a board name may have.
+    /// The most UTF-16 code units a board name may have, as the API counts them.
     static let maxLength = 60
+
+    /// Cuts a name to ``maxLength`` UTF-16 code units without splitting a character.
+    ///
+    /// - Parameter name: The name as typed.
+    /// - Returns: The longest leading run of whole characters that fits.
+    static func limited(_ name: String) -> String {
+        guard name.utf16.count > maxLength else { return name }
+        var result = ""
+        for character in name {
+            guard result.utf16.count + character.utf16.count <= maxLength else { break }
+            result.append(character)
+        }
+        return result
+    }
 
     private var trimmed: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -32,15 +47,23 @@ struct NameBoardSheet: View {
                 .submitLabel(.done)
                 .onSubmit(submit)
                 .onChange(of: name) { _, value in
-                    if value.count > Self.maxLength { name = String(value.prefix(Self.maxLength)) }
+                    let limited = Self.limited(value)
+                    if limited != value { name = limited }
+                    failed = false
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 52)
                 .background(Theme.colors.ground, in: .rect(cornerRadius: Theme.Radius.md))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.colors.text, lineWidth: 1.5))
-            Text("Starts private. Switch it to friends whenever you're ready.")
-                .font(Theme.Typography.caption.font)
-                .foregroundStyle(Theme.colors.muted)
+            if failed {
+                Text("Couldn't create the board — try again")
+                    .font(Theme.Typography.caption.font)
+                    .foregroundStyle(Theme.colors.redText)
+            } else {
+                Text("Starts private. Switch it to friends whenever you're ready.")
+                    .font(Theme.Typography.caption.font)
+                    .foregroundStyle(Theme.colors.muted)
+            }
             Button(action: submit) {
                 Group {
                     if creating {
@@ -78,6 +101,7 @@ struct NameBoardSheet: View {
                 dismiss()
             } else {
                 creating = false
+                failed = true
             }
         }
     }

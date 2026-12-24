@@ -21,7 +21,14 @@ final class SessionModel {
     /// Red inline copy in the Delete account sheet when the API keeps the account.
     static let deleteAccountFailedMessage = "Couldn't delete your account. Try again."
 
-    private(set) var phase: Phase = .restoring
+    private(set) var phase: Phase = .restoring {
+        didSet {
+            if case .signedIn = phase { return }
+            userID = nil
+        }
+    }
+    /// The signed-in account's id, known once the session is confirmed; `nil` in every other phase.
+    private(set) var userID: UUID?
     private(set) var isSigningIn = false
     private(set) var signInError: String?
     private(set) var isDeletingAccount = false
@@ -141,6 +148,7 @@ final class SessionModel {
             switch user {
             case .user(let id, let step):
                 identify(id)
+                userID = id
                 phase = .signedIn(onboardingStep: step)
             case .unauthorized:
                 if backend.tokens.read() != nil {

@@ -109,7 +109,8 @@ private struct CoverPhoto: View {
     }
 }
 
-private extension GridLayout {
+extension GridLayout {
+    /// A board card's cover height in this layout.
     var coverHeight: CGFloat {
         switch self {
         case .compact: 120

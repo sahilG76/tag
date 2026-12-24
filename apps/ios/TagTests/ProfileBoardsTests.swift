@@ -9,12 +9,16 @@ private func product(_ id: String) -> ProductCard {
     ProductCard(id: "p-\(id)", title: "Product \(id)", store: "Field Supply", price: "$68.00", image: nil, available: true)
 }
 
-private func summary(_ id: String = "b1", name: String = "Summer linen", visibility: BoardVisibility = .private, count: Int = 0) -> BoardSummary {
-    BoardSummary(id: id, name: name, visibility: visibility, tagCount: count, cover: [])
+private func summary(_ id: String = "b1", name: String = "Summer linen", visibility: BoardVisibility = .private, count: Int = 0, cover: [String] = []) -> BoardSummary {
+    BoardSummary(id: id, name: name, visibility: visibility, tagCount: count, cover: cover.map { ProductImage(key: $0, width: 1, height: 1, blurhash: nil) })
 }
 
 private func tag(_ id: String, boards: [(String, String)] = []) -> SavedTag {
     SavedTag(id: id, product: product(id), boardNames: boards.map(\.1), boardIDs: boards.map(\.0))
+}
+
+private func items(_ ids: [String]) -> [BoardItem] {
+    ids.map { BoardItem(id: $0, product: product($0)) }
 }
 
 private func isolatedDefaults() -> UserDefaults {
@@ -24,57 +28,109 @@ private func isolatedDefaults() -> UserDefaults {
     return defaults
 }
 
-/// A ``BoardsBackend`` that records calls and fails on request.
-private final class FakeBackend: BoardsBackend, @unchecked Sendable {
-    var boardList: [BoardSummary] = []
-    var contents: BoardContents?
-    var tagPages: [SavedTagsPage] = []
-    var failVisibility = false
-    var failRemove = false
-    var moveTagFailures = 0
-    var failMoveBoard = false
-    private(set) var movedTags: [(String, String?)] = []
-    private(set) var movedBoards: [(String, String?)] = []
-    private(set) var moveTagCalls = 0
+/// Waits, yielding, until `condition` holds.
+@MainActor
+private func eventually(_ condition: () -> Bool) async {
+    for _ in 0..<2000 where !condition() {
+        await Task.yield()
+    }
+    #expect(condition())
+}
 
-    func boards(sort: BoardSort) async throws -> [BoardSummary] { boardList }
+/// Holds a call open until the test releases it.
+private final class Gate: Sendable {
+    private let stream: AsyncStream<Void>
+    private let continuation: AsyncStream<Void>.Continuation
 
-    func createBoard(name: String) async throws -> BoardSummary { summary("new", name: name) }
+    init() {
+        (stream, continuation) = AsyncStream.makeStream()
+    }
+
+    func wait() async {
+        for await _ in stream { return }
+    }
+
+    func open() {
+        continuation.yield()
+        continuation.finish()
+    }
+}
+
+/// A ``BoardsBackend`` whose every call runs a replaceable handler and is recorded.
+@MainActor
+private final class FakeBackend: BoardsBackend {
+    private let lock = NSLock()
+    private var _calls: [String] = []
+
+    var onBoards: (BoardSort) async throws -> [BoardSummary] = { _ in [] }
+    var onCreate: (String) async throws -> BoardSummary = { summary("new", name: $0) }
+    var onSetVisibility: (BoardVisibility) async throws -> BoardVisibility = { $0 }
+    var onMoveBoard: (String, String?) async throws -> Void = { _, _ in }
+    var onBoard: () async throws -> BoardContents = { throw BoardsError.notFound }
+    var onAddTags: ([String]) async throws -> Int = { $0.count }
+    var onRemove: (String) async throws -> Void = { _ in }
+    var onMoveTag: (String, String?) async throws -> Void = { _, _ in }
+    var onTags: (String?) async throws -> SavedTagsPage = { _ in SavedTagsPage(tags: [], nextCursor: nil) }
+
+    var calls: [String] { lock.withLock { _calls } }
+
+    func calls(_ prefix: String) -> [String] {
+        calls.filter { $0.hasPrefix(prefix) }
+    }
+
+    private func record(_ call: String) {
+        lock.withLock { _calls.append(call) }
+    }
+
+    func boards(sort: BoardSort) async throws -> [BoardSummary] {
+        record("boards \(sort.rawValue)")
+        return try await onBoards(sort)
+    }
+
+    func createBoard(name: String) async throws -> BoardSummary {
+        record("create \(name)")
+        return try await onCreate(name)
+    }
 
     func setVisibility(_ visibility: BoardVisibility, of boardID: String) async throws -> BoardSummary {
-        if failVisibility { throw Failed() }
-        var updated = summary(boardID)
-        updated.visibility = visibility
-        return updated
+        record("visibility \(boardID) \(visibility.rawValue)")
+        return summary(boardID, visibility: try await onSetVisibility(visibility))
     }
 
     func moveBoard(_ boardID: String, after afterID: String?) async throws {
-        if failMoveBoard { throw Failed() }
-        movedBoards.append((boardID, afterID))
+        record("moveBoard \(boardID) after \(afterID ?? "-")")
+        try await onMoveBoard(boardID, afterID)
     }
 
     func board(_ boardID: String) async throws -> BoardContents {
-        guard let contents else { throw BoardsError.notFound }
-        return contents
+        record("board \(boardID)")
+        return try await onBoard()
     }
 
-    func addTags(_ tagIDs: [String], to boardID: String) async throws -> Int { tagIDs.count }
+    func addTags(_ tagIDs: [String], to boardID: String) async throws -> Int {
+        record("add \(tagIDs.joined(separator: ","))")
+        return try await onAddTags(tagIDs)
+    }
 
     func removeTag(_ tagID: String, from boardID: String) async throws {
-        if failRemove { throw Failed() }
+        record("remove \(tagID)")
+        try await onRemove(tagID)
     }
 
     func moveTag(_ tagID: String, on boardID: String, after afterID: String?) async throws {
-        moveTagCalls += 1
-        if moveTagCalls <= moveTagFailures { throw Failed() }
-        movedTags.append((tagID, afterID))
+        record("moveTag \(tagID) after \(afterID ?? "-")")
+        try await onMoveTag(tagID, afterID)
     }
 
     func tags(after cursor: String?) async throws -> SavedTagsPage {
-        guard !tagPages.isEmpty else { return SavedTagsPage(tags: [], nextCursor: nil) }
-        return tagPages.removeFirst()
+        record("tags \(cursor ?? "-")")
+        return try await onTags(cursor)
     }
 }
+
+private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
+
+// MARK: - Labels
 
 @Suite struct ProfileLabelTests {
     @Test func whereATagLives() {
@@ -97,14 +153,86 @@ private final class FakeBackend: BoardsBackend, @unchecked Sendable {
         #expect(BoardLink.url(boardID: "b1", base: nil) == nil)
         #expect(BoardLink.url(boardID: "b1", base: URL(string: "https://tag.example")!)?.absoluteString == "https://tag.example/b/b1")
     }
+
+    @Test func boardNamesAreLimitedInUTF16Units() {
+        let name = String(repeating: "a", count: 58) + "😀😀"
+        let limited = NameBoardSheet.limited(name)
+        #expect(limited == String(repeating: "a", count: 58) + "😀")
+        #expect(limited.utf16.count == 60)
+        #expect(NameBoardSheet.limited("Summer linen") == "Summer linen")
+    }
 }
+
+// MARK: - LatestWrite
+
+@MainActor
+@Suite struct LatestWriteTests {
+    @Test func sendsOnlyTheLatestValueAfterTheRunningWrite() async {
+        let writer = LatestWrite(confirmed: 0)
+        let gate = Gate()
+        var sent: [Int] = []
+        let send: (Int) async throws -> Int = { value in
+            sent.append(value)
+            if value == 1 { await gate.wait() }
+            return value
+        }
+        let first = Task { await writer.request(1, send: send) { _, _ in } }
+        await eventually { sent == [1] }
+
+        await writer.request(2, send: send) { _, _ in }
+        await writer.request(3, send: send) { _, _ in }
+        #expect(writer.current == 3)
+        gate.open()
+        await first.value
+
+        #expect(sent == [1, 3])
+        #expect(writer.confirmed == 3)
+        #expect(writer.wanted == nil)
+    }
+
+    @Test func aFailedWriteKeepsANewerValue() async {
+        let writer = LatestWrite(confirmed: "private")
+        let gate = Gate()
+        var failures: [String] = []
+        let send: (String) async throws -> String = { value in
+            if value == "friends" {
+                await gate.wait()
+                throw Failed()
+            }
+            return value
+        }
+        let first = Task { await writer.request("friends", send: send) { value, _ in failures.append(value) } }
+        await eventually { writer.isPending }
+
+        await writer.request("private", send: send) { value, _ in failures.append(value) }
+        gate.open()
+        await first.value
+
+        #expect(writer.current == "private")
+        #expect(failures.isEmpty)
+    }
+
+    @Test func aReadNeverReplacesAPendingOrNewerValue() async {
+        let writer = LatestWrite(confirmed: "private")
+        let startedBefore = writer.version
+
+        await writer.request("friends", send: { $0 }, failed: { _, _ in })
+        writer.applyRead("private", startedAt: startedBefore)
+
+        #expect(writer.current == "friends")
+        writer.applyRead("private", startedAt: writer.version)
+        #expect(writer.current == "private")
+    }
+}
+
+// MARK: - Board
 
 @MainActor
 @Suite struct BoardModelTests {
-    private func loadedModel(_ backend: FakeBackend, items: [String]) async -> BoardModel {
-        let initial = summary(count: items.count)
-        backend.contents = BoardContents(board: initial, items: items.map { BoardItem(id: $0, product: product($0)) })
-        let model = BoardModel(board: initial, backend: backend, sharePrompt: SharePrompt(defaults: isolatedDefaults()), retryDelay: .zero)
+    private func loadedModel(_ backend: FakeBackend, items ids: [String], visibility: BoardVisibility = .private, prompt: SharePrompt = noPrompt) async -> BoardModel {
+        let initial = summary(visibility: visibility, count: ids.count)
+        backend.onBoard = { BoardContents(board: initial, items: items(ids)) }
+        let model = BoardModel(board: initial, backend: backend, sharePrompt: prompt, retryDelay: .zero)
         await model.load()
         return model
     }
@@ -116,8 +244,7 @@ private final class FakeBackend: BoardsBackend, @unchecked Sendable {
         await model.move("a", onto: "c")
 
         #expect(model.items.map(\.id) == ["b", "c", "a", "d"])
-        #expect(backend.movedTags.map(\.0) == ["a"])
-        #expect(backend.movedTags.map(\.1) == ["c"])
+        #expect(backend.calls("moveTag") == ["moveTag a after c"])
     }
 
     @Test func movingBackPlacesItBeforeTheTarget() async {
@@ -127,56 +254,137 @@ private final class FakeBackend: BoardsBackend, @unchecked Sendable {
         await model.move("d", onto: "a")
 
         #expect(model.items.map(\.id) == ["d", "a", "b", "c"])
-        #expect(backend.movedTags.map(\.1) == [nil])
+        #expect(backend.calls("moveTag") == ["moveTag d after -"])
     }
 
-    @Test func aReorderIsRetriedBeforeItFails() async {
+    @Test func queuedMovesAreSentOneAtATimeFromTheCurrentOrder() async {
         let backend = FakeBackend()
-        backend.moveTagFailures = 1
-        let model = await loadedModel(backend, items: ["a", "b"])
+        let model = await loadedModel(backend, items: ["a", "b", "c", "d"])
+        let gate = Gate()
+        backend.onMoveTag = { id, _ in if id == "a" { await gate.wait() } }
 
-        await model.move("a", onto: "b")
+        let first = Task { await model.move("a", onto: "b") }
+        await eventually { backend.calls("moveTag").count == 1 }
+        await model.move("d", onto: "a")
+        await model.move("c", onto: "b")
+        #expect(backend.calls("moveTag").count == 1)
+        gate.open()
+        await first.value
 
-        #expect(backend.moveTagCalls == 2)
+        #expect(model.items.map(\.id) == ["c", "b", "d", "a"])
+        #expect(backend.calls("moveTag") == ["moveTag a after b", "moveTag d after b", "moveTag c after -"])
+    }
+
+    @Test func aRetryReplacedByALaterMoveIsDropped() async {
+        let backend = FakeBackend()
+        let model = await loadedModel(backend, items: ["a", "b", "c"])
+        let gate = Gate()
+        var attempts = 0
+        backend.onMoveTag = { _, _ in
+            attempts += 1
+            if attempts == 1 {
+                await gate.wait()
+                throw Failed()
+            }
+        }
+
+        let first = Task { await model.move("a", onto: "b") }
+        await eventually { attempts == 1 }
+        await model.move("a", onto: "c")
+        gate.open()
+        await first.value
+
+        #expect(model.items.map(\.id) == ["b", "c", "a"])
+        #expect(backend.calls("moveTag") == ["moveTag a after b", "moveTag a after c"])
         #expect(model.toast == nil)
     }
 
-    @Test func repeatedReorderFailuresKeepTheLocalOrderAndShowAToast() async {
+    @Test func repeatedMoveFailuresKeepTheLocalOrderAndShowAToast() async {
         let backend = FakeBackend()
-        backend.moveTagFailures = BoardModel.reorderAttempts
         let model = await loadedModel(backend, items: ["a", "b"])
+        backend.onMoveTag = { _, _ in throw Failed() }
 
         await model.move("a", onto: "b")
 
+        #expect(backend.calls("moveTag").count == BoardModel.reorderAttempts)
         #expect(model.items.map(\.id) == ["b", "a"])
         #expect(model.toast?.kind == .failure)
     }
 
-    @Test func aFailedRemoveGoesBack() async {
+    @Test func aRefreshNeverOverwritesAMoveBeingSaved() async {
         let backend = FakeBackend()
-        backend.failRemove = true
         let model = await loadedModel(backend, items: ["a", "b", "c"])
+        let gate = Gate()
+        backend.onMoveTag = { _, _ in await gate.wait() }
 
-        await model.remove("b")
-
-        #expect(model.items.map(\.id) == ["a", "b", "c"])
-        #expect(model.board.tagCount == 3)
-        #expect(model.toast?.kind == .failure)
+        let moving = Task { await model.move("a", onto: "c") }
+        await eventually { backend.calls("moveTag").count == 1 }
+        await model.load()
+        #expect(model.items.map(\.id) == ["b", "c", "a"])
+        gate.open()
+        await moving.value
     }
 
-    @Test func switchingVisibilityShowsItsToast() async {
+    @Test func rapidVisibilitySwitchesEndOnTheLastOne() async {
         let backend = FakeBackend()
         let model = await loadedModel(backend, items: ["a"])
+        let gate = Gate()
+        backend.onSetVisibility = { value in
+            if value == .friends { await gate.wait() }
+            return value
+        }
 
+        let first = Task { await model.toggleVisibility() }
+        await eventually { backend.calls("visibility").count == 1 }
         await model.toggleVisibility()
+        #expect(model.board.visibility == .private)
+        gate.open()
+        await first.value
+
+        #expect(backend.calls("visibility") == ["visibility b1 friends", "visibility b1 private"])
+        #expect(model.board.visibility == .private)
+    }
+
+    @Test func aLoadNeverOverwritesAPendingVisibility() async {
+        let backend = FakeBackend()
+        let model = await loadedModel(backend, items: ["a"])
+        let gate = Gate()
+        backend.onSetVisibility = { value in
+            await gate.wait()
+            return value
+        }
+
+        let switching = Task { await model.toggleVisibility() }
+        await eventually { backend.calls("visibility").count == 1 }
+        await model.load()
+        #expect(model.board.visibility == .friends)
+        gate.open()
+        await switching.value
 
         #expect(model.board.visibility == .friends)
-        #expect(model.toast?.message == "Summer linen is visible to friends.")
+    }
+
+    @Test func aLoadThatStartedBeforeASwitchKeepsTheServersAnswer() async {
+        let backend = FakeBackend()
+        let model = await loadedModel(backend, items: ["a"])
+        let gate = Gate()
+        backend.onBoard = {
+            await gate.wait()
+            return BoardContents(board: summary(count: 1), items: items(["a"]))
+        }
+
+        let loading = Task { await model.load() }
+        await eventually { backend.calls("board").count == 2 }
+        await model.toggleVisibility()
+        gate.open()
+        await loading.value
+
+        #expect(model.board.visibility == .friends)
     }
 
     @Test func aFailedVisibilitySwitchGoesBack() async {
         let backend = FakeBackend()
-        backend.failVisibility = true
+        backend.onSetVisibility = { _ in throw Failed() }
         let model = await loadedModel(backend, items: ["a"])
 
         await model.toggleVisibility()
@@ -185,81 +393,245 @@ private final class FakeBackend: BoardsBackend, @unchecked Sendable {
         #expect(model.toast?.kind == .failure)
     }
 
-    @Test func aMissingBoardIsGone() async {
+    @Test func shareWithFriendsNeverMakesABoardPrivate() async {
         let backend = FakeBackend()
-        let model = BoardModel(board: summary(), backend: backend, retryDelay: .zero)
+        let model = await loadedModel(backend, items: ["a"], visibility: .friends)
+
+        await model.shareWithFriends()
+
+        #expect(model.board.visibility == .friends)
+        #expect(backend.calls("visibility").isEmpty)
+    }
+
+    @Test func removingRefreshesOnlyTheCover() async {
+        let backend = FakeBackend()
+        let model = await loadedModel(backend, items: ["a", "b", "c"])
+        backend.onBoard = {
+            BoardContents(board: summary(name: "Old", visibility: .friends, count: 9, cover: ["c"]), items: items(["x"]))
+        }
+
+        await model.remove("a")
+
+        #expect(model.items.map(\.id) == ["b", "c"])
+        #expect(model.board.tagCount == 2)
+        #expect(model.board.visibility == .private)
+        #expect(model.board.name == "Summer linen")
+        #expect(model.board.cover.map(\.key) == ["c"])
+    }
+
+    @Test func aTagAlreadyOffTheBoardCountsAsRemoved() async {
+        let backend = FakeBackend()
+        let model = await loadedModel(backend, items: ["a", "b"])
+        backend.onRemove = { _ in throw BoardsError.notFound }
+
+        await model.remove("a")
+
+        #expect(model.items.map(\.id) == ["b"])
+        #expect(model.board.tagCount == 1)
+        #expect(model.toast == nil)
+    }
+
+    @Test func aFailedRemoveGoesBackOnce() async {
+        let backend = FakeBackend()
+        let model = await loadedModel(backend, items: ["a", "b", "c"])
+        backend.onRemove = { _ in throw Failed() }
+
+        await model.remove("b")
+
+        #expect(model.items.map(\.id) == ["a", "b", "c"])
+        #expect(model.board.tagCount == 3)
+        #expect(model.toast?.kind == .failure)
+    }
+
+    @Test func aFailedRefreshKeepsAnEmptyBoard() async {
+        let backend = FakeBackend()
+        let model = await loadedModel(backend, items: [])
+        backend.onBoard = { throw Failed() }
+
+        await model.load()
+
+        #expect(model.phase == .loaded)
+    }
+
+    @Test func aMissingBoardIsGone() async {
+        let model = BoardModel(board: summary(), backend: FakeBackend(), sharePrompt: noPrompt, retryDelay: .zero)
 
         await model.load()
 
         #expect(model.phase == .gone)
     }
 
-    @Test func theFirstTagsInAPrivateBoardOfferToShareOnce() async {
-        let backend = FakeBackend()
+    @Test func theFirstTagsInTheFirstBoardOfferToShareOncePerAccount() async {
         let defaults = isolatedDefaults()
-        let empty = summary()
-        backend.contents = BoardContents(board: empty, items: [])
-        let model = BoardModel(board: empty, backend: backend, sharePrompt: SharePrompt(defaults: defaults), retryDelay: .zero)
-        await model.load()
-        backend.contents = BoardContents(board: summary(count: 2), items: [BoardItem(id: "a", product: product("a")), BoardItem(id: "b", product: product("b"))])
+        let backend = FakeBackend()
+        backend.onBoards = { _ in [summary("b1"), summary("b2")] }
+        let model = await loadedModel(backend, items: [], prompt: SharePrompt(accountID: "u1", defaults: defaults))
+        backend.onBoard = { BoardContents(board: summary(count: 2), items: items(["a", "b"])) }
 
         await model.add(["a", "b"])
 
         #expect(model.toast?.message == "Added 2 Tags")
         #expect(model.offersShare)
-
-        let second = BoardModel(board: empty, backend: backend, sharePrompt: SharePrompt(defaults: defaults), retryDelay: .zero)
-        await second.add(["a"])
-        #expect(!second.offersShare)
+        #expect(SharePrompt(accountID: "u1", defaults: defaults).isSettled)
+        #expect(!SharePrompt(accountID: "u2", defaults: defaults).isSettled)
     }
 }
 
+// MARK: - Share prompt
+
+@Suite struct SharePromptTests {
+    @Test func notOfferedWhenAnotherBoardAlreadyHoldsTags() async {
+        let prompt = SharePrompt(accountID: "u1", defaults: isolatedDefaults())
+
+        let offered = await prompt.offer(for: summary(count: 1), previousCount: 0) { true }
+
+        #expect(!offered)
+        #expect(prompt.isSettled)
+    }
+
+    @Test func neverOfferedWithoutAnAccount() async {
+        let offered = await noPrompt.offer(for: summary(count: 1), previousCount: 0) { false }
+
+        #expect(!offered)
+    }
+
+    @Test func notOfferedForAFriendsVisibleBoard() async {
+        let prompt = SharePrompt(accountID: "u1", defaults: isolatedDefaults())
+
+        let offered = await prompt.offer(for: summary(visibility: .friends, count: 1), previousCount: 0) { false }
+
+        #expect(!offered)
+    }
+}
+
+// MARK: - Boards
+
 @MainActor
 @Suite struct BoardsModelTests {
-    @Test func aFailedVisibilitySwitchGoesBack() async {
+    @Test func aFailedVisibilitySwitchGoesBackForThatBoardOnly() async {
         let backend = FakeBackend()
-        backend.boardList = [summary("b1"), summary("b2", name: "Desk setup")]
-        backend.failVisibility = true
-        let model = BoardsModel(backend: backend)
-        await model.load(sort: .recent)
+        backend.onBoards = { _ in [summary("b1"), summary("b2", name: "Desk setup")] }
+        let gate = Gate()
+        backend.onSetVisibility = { value in
+            await gate.wait()
+            throw Failed()
+        }
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await model.load()
 
-        await model.toggleVisibility(of: "b2")
+        let first = Task { await model.toggleVisibility(of: "b2") }
+        await eventually { backend.calls("visibility").count == 1 }
+        backend.onSetVisibility = { $0 }
+        await model.toggleVisibility(of: "b1")
+        gate.open()
+        await first.value
 
-        #expect(model.boards[1].visibility == .private)
+        #expect(model.boards.map(\.visibility) == [.friends, .private])
         #expect(model.toast?.kind == .failure)
     }
 
     @Test func movingABoardSendsTheBoardBeforeIt() async {
         let backend = FakeBackend()
-        backend.boardList = ["a", "b", "c"].map { summary($0) }
-        let model = BoardsModel(backend: backend)
-        await model.load(sort: .custom)
+        backend.onBoards = { _ in ["a", "b", "c"].map { summary($0) } }
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await model.load()
 
         await model.move(fromOffsets: IndexSet(integer: 0), toOffset: 3)
 
         #expect(model.boards.map(\.id) == ["b", "c", "a"])
-        #expect(backend.movedBoards.map(\.0) == ["a"])
-        #expect(backend.movedBoards.map(\.1) == ["c"])
+        #expect(backend.calls("moveBoard") == ["moveBoard a after c"])
     }
 
-    @Test func aFailedBoardMoveGoesBack() async {
+    @Test func aFailedBoardMoveKeepsLaterMoves() async {
         let backend = FakeBackend()
-        backend.boardList = ["a", "b", "c"].map { summary($0) }
-        backend.failMoveBoard = true
-        let model = BoardsModel(backend: backend)
-        await model.load(sort: .custom)
+        backend.onBoards = { _ in ["a", "b", "c", "d"].map { summary($0) } }
+        let gate = Gate()
+        backend.onMoveBoard = { id, _ in
+            guard id == "a" else { return }
+            await gate.wait()
+            throw Failed()
+        }
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await model.load()
 
+        let first = Task { await model.move(fromOffsets: IndexSet(integer: 0), toOffset: 4) }
+        await eventually { backend.calls("moveBoard").count == 1 }
         await model.move(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        gate.open()
+        await first.value
 
-        #expect(model.boards.map(\.id) == ["a", "b", "c"])
+        #expect(model.boards.map(\.id) == ["a", "d", "b", "c"])
+        #expect(backend.calls("moveBoard") == ["moveBoard a after d", "moveBoard d after a"])
         #expect(model.toast?.kind == .failure)
+    }
+
+    @Test func aFailedSortSwitchGoesBack() async {
+        let backend = FakeBackend()
+        backend.onBoards = { sort in
+            guard sort == .recent else { throw Failed() }
+            return [summary("a")]
+        }
+        let defaults = isolatedDefaults()
+        let model = BoardsModel(backend: backend, defaults: defaults)
+        await model.load()
+
+        await model.switchSort(to: .custom)
+
+        #expect(model.sort == .recent)
+        #expect(model.loadedSort == .recent)
+        #expect(!model.canReorder)
+        #expect(model.toast?.kind == .failure)
+        #expect(defaults.string(forKey: BoardsModel.sortKey) == nil)
+    }
+
+    @Test func reorderOpensOnlyOnceTheCustomOrderLoaded() async {
+        let backend = FakeBackend()
+        backend.onBoards = { _ in [summary("a")] }
+        let gate = Gate()
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await model.load()
+        backend.onBoards = { _ in
+            await gate.wait()
+            return [summary("a")]
+        }
+
+        let switching = Task { await model.switchSort(to: .custom) }
+        await eventually { model.sort == .custom }
+        #expect(!model.canReorder)
+        gate.open()
+        await switching.value
+
+        #expect(model.canReorder)
+    }
+
+    @Test func aFailedRefreshKeepsAnEmptyList() async {
+        let backend = FakeBackend()
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await model.load()
+        backend.onBoards = { _ in throw Failed() }
+
+        await model.load()
+
+        #expect(model.phase == .loaded)
+        #expect(model.boards.isEmpty)
+    }
+
+    @Test func aFailedCreateReturnsNothing() async {
+        let backend = FakeBackend()
+        backend.onCreate = { _ in throw Failed() }
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+
+        let created = await model.create(name: "Spring trip")
+
+        #expect(created == nil)
+        #expect(model.boards.isEmpty)
     }
 
     @Test func aNewBoardGoesFirst() async {
         let backend = FakeBackend()
-        backend.boardList = [summary("b1")]
-        let model = BoardsModel(backend: backend)
-        await model.load(sort: .recent)
+        backend.onBoards = { _ in [summary("b1")] }
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await model.load()
 
         let created = await model.create(name: "Spring trip")
 
@@ -268,27 +640,130 @@ private final class FakeBackend: BoardsBackend, @unchecked Sendable {
     }
 }
 
+// MARK: - Tags
+
+@MainActor
+@Suite struct SavedTagsModelTests {
+    private func pages(_ backend: FakeBackend, _ pages: [String: SavedTagsPage]) {
+        backend.onTags = { cursor in pages[cursor ?? "-"] ?? SavedTagsPage(tags: [], nextCursor: nil) }
+    }
+
+    @Test func loadsMorePagesWithoutRepeats() async {
+        let backend = FakeBackend()
+        pages(backend, [
+            "-": SavedTagsPage(tags: [tag("a"), tag("b")], nextCursor: "b"),
+            "b": SavedTagsPage(tags: [tag("b"), tag("c")], nextCursor: nil),
+        ])
+        let model = SavedTagsModel(backend: backend)
+
+        await model.load()
+        #expect(model.hasMore)
+        await model.loadMore()
+
+        #expect(model.tags.map(\.id) == ["a", "b", "c"])
+        #expect(!model.hasMore)
+    }
+
+    @Test func aRefreshKeepsTheListLength() async {
+        let backend = FakeBackend()
+        pages(backend, [
+            "-": SavedTagsPage(tags: [tag("a"), tag("b")], nextCursor: "b"),
+            "b": SavedTagsPage(tags: [tag("c"), tag("d")], nextCursor: "d"),
+            "d": SavedTagsPage(tags: [tag("e")], nextCursor: nil),
+        ])
+        let model = SavedTagsModel(backend: backend)
+        await model.load()
+        await model.loadMore()
+
+        await model.load()
+
+        #expect(model.tags.map(\.id) == ["a", "b", "c", "d"])
+        #expect(model.hasMore)
+    }
+
+    @Test func aPageThatArrivesAfterARefreshIsDropped() async {
+        let backend = FakeBackend()
+        let gate = Gate()
+        backend.onTags = { cursor in
+            if cursor == "b" {
+                await gate.wait()
+                return SavedTagsPage(tags: [tag("stale")], nextCursor: nil)
+            }
+            return SavedTagsPage(tags: [tag("a"), tag("b")], nextCursor: "b")
+        }
+        let model = SavedTagsModel(backend: backend)
+        await model.load()
+
+        let more = Task { await model.loadMore() }
+        await eventually { backend.calls("tags b").count == 1 }
+        await model.load()
+        gate.open()
+        let appended = await more.value
+
+        #expect(!appended)
+        #expect(model.tags.map(\.id) == ["a", "b"])
+    }
+
+    @Test func aFailedRefreshKeepsAnEmptyList() async {
+        let backend = FakeBackend()
+        let model = SavedTagsModel(backend: backend)
+        await model.load()
+        backend.onTags = { _ in throw Failed() }
+
+        await model.load()
+
+        #expect(model.phase == .loaded)
+    }
+}
+
+// MARK: - Add Tags
+
 @MainActor
 @Suite struct AddTagsModelTests {
-    @Test func picksOnlyTagsNotOnTheBoardMatchingTheSearch() async {
+    private func backend(pages: [String: SavedTagsPage]) -> FakeBackend {
         let backend = FakeBackend()
-        let linen = SavedTag(
-            id: "t1",
-            product: ProductCard(id: "p1", title: "Linen shirt", store: "Field Supply", price: nil, image: nil, available: true),
-            boardNames: [], boardIDs: []
-        )
-        let tote = SavedTag(
-            id: "t2",
-            product: ProductCard(id: "p2", title: "Canvas tote", store: "Bag Co", price: nil, image: nil, available: true),
-            boardNames: [], boardIDs: []
-        )
-        backend.tagPages = [SavedTagsPage(tags: [linen, tote, tag("t3", boards: [("b1", "Summer linen")])], nextCursor: nil)]
-        let model = AddTagsModel(boardID: "b1", backend: backend)
-        await model.tags.load()
+        backend.onTags = { cursor in pages[cursor ?? "-"] ?? SavedTagsPage(tags: [], nextCursor: nil) }
+        return backend
+    }
 
-        #expect(model.candidates.map(\.id) == ["t1", "t2"])
-        model.query = "bag"
-        #expect(model.candidates.map(\.id) == ["t2"])
+    @Test func keepsLoadingUntilATagCanBePicked() async {
+        let onBoard = [("b1", "Summer linen")]
+        let backend = backend(pages: [
+            "-": SavedTagsPage(tags: [tag("t1", boards: onBoard)], nextCursor: "1"),
+            "1": SavedTagsPage(tags: [tag("t2", boards: onBoard)], nextCursor: "2"),
+            "2": SavedTagsPage(tags: [tag("t3")], nextCursor: "3"),
+        ])
+        let model = AddTagsModel(boardID: "b1", backend: backend)
+
+        await model.load()
+
+        #expect(model.candidates.map(\.id) == ["t3"])
+        #expect(backend.calls("tags") == ["tags -", "tags 1", "tags 2"])
+    }
+
+    @Test func aSearchKeepsLoadingUntilItMatchesOrRunsOut() async {
+        let tote = SavedTag(
+            id: "t9",
+            product: ProductCard(id: "p9", title: "Canvas tote", store: "Bag Co", price: nil, image: nil, available: true),
+            boardNames: [], boardIDs: []
+        )
+        let backend = backend(pages: [
+            "-": SavedTagsPage(tags: [tag("t1")], nextCursor: "1"),
+            "1": SavedTagsPage(tags: [tag("t2")], nextCursor: "2"),
+            "2": SavedTagsPage(tags: [tote], nextCursor: nil),
+        ])
+        let model = AddTagsModel(boardID: "b1", backend: backend)
+        await model.load()
+        #expect(model.mayHaveMore)
+
+        model.query = "tote"
+        await model.fillCandidates()
+
+        #expect(model.candidates.map(\.id) == ["t9"])
+        model.query = "nothing like this"
+        await model.fillCandidates()
+        #expect(model.candidates.isEmpty)
+        #expect(!model.mayHaveMore)
     }
 
     @Test func keepsThePickOrder() {
@@ -302,24 +777,5 @@ private final class FakeBackend: BoardsBackend, @unchecked Sendable {
 
         #expect(model.selection == ["t2", "t3"])
         #expect(model.addTitle == "Add 2")
-    }
-}
-
-@MainActor
-@Suite struct SavedTagsModelTests {
-    @Test func loadsMorePagesWithoutRepeats() async {
-        let backend = FakeBackend()
-        backend.tagPages = [
-            SavedTagsPage(tags: [tag("a"), tag("b")], nextCursor: "b"),
-            SavedTagsPage(tags: [tag("b"), tag("c")], nextCursor: nil),
-        ]
-        let model = SavedTagsModel(backend: backend)
-
-        await model.load()
-        #expect(model.hasMore)
-        await model.loadMore()
-
-        #expect(model.tags.map(\.id) == ["a", "b", "c"])
-        #expect(!model.hasMore)
     }
 }

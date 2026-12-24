@@ -18,10 +18,17 @@ struct BoardView: View {
     /// - Parameters:
     ///   - board: The board as Profile last saw it.
     ///   - backend: The boards API.
+    ///   - sharePrompt: Records the one-time "Share with friends?" prompt for the signed-in account.
     ///   - changed: Told the board each time it changes.
     ///   - browseExplore: Opens the Explore tab.
-    init(board: BoardSummary, backend: any BoardsBackend, changed: @escaping (BoardSummary) -> Void, browseExplore: @escaping () -> Void) {
-        _model = State(initialValue: BoardModel(board: board, backend: backend))
+    init(
+        board: BoardSummary,
+        backend: any BoardsBackend,
+        sharePrompt: SharePrompt,
+        changed: @escaping (BoardSummary) -> Void,
+        browseExplore: @escaping () -> Void
+    ) {
+        _model = State(initialValue: BoardModel(board: board, backend: backend, sharePrompt: sharePrompt))
         self.backend = backend
         self.changed = changed
         self.browseExplore = browseExplore
@@ -48,7 +55,7 @@ struct BoardView: View {
             }
         }
         .alert("Share with friends?", isPresented: $model.offersShare) {
-            Button("Share with friends") { Task { await model.toggleVisibility() } }
+            Button("Share with friends") { Task { await model.shareWithFriends() } }
             Button("Not now", role: .cancel) {}
         } message: {
             Text("Friends will see \(model.board.name) on your profile. You can make it private again anytime.")

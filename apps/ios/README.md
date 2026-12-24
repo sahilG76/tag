@@ -40,7 +40,7 @@ Signed out, the app shows Welcome; Continue with Google runs the [GoogleSignIn](
 
 ## Profile
 
-`Tag/Profile/` holds Boards | Tags, Board, Board edit, the Name board sheet and the Add Tags picker, over `BoardsBackend` (`/v1/me/boards`, `/v1/boards`, `/v1/me/tags`). Each screen's model shows changes at once and puts them back with a red-dot toast when the API refuses. A reorder is tried 3 times before its toast. Layouts are remembered per view on the device (`layout.boards`, `layout.tags`, `layout.board`), as is the board sort and the one-time "Share with friends?" prompt. The Share button links to `<TAG_WEB_BASE_URL>/b/<id>` and stays hidden while that build setting is empty.
+`Tag/Profile/` holds Boards | Tags, Board, Board edit, the Name board sheet and the Add Tags picker, over `BoardsBackend` (`/v1/me/boards`, `/v1/boards`, `/v1/me/tags`). Each screen's model shows changes at once. Writes for a board run one at a time: visibility goes through `LatestWrite`, which sends the latest wanted value and keeps what the server confirmed, and moves are queued and placed after their neighbor as it is when sent. A failed write undoes only its own change, with a red-dot toast, and a refresh never overwrites a change still being saved. A Tag move is tried 3 times before its toast. Layouts are remembered per view on the device (`layout.boards`, `layout.tags`, `layout.board`), as is the board sort; the one-time "Share with friends?" prompt is remembered per account. The Share button links to `<TAG_WEB_BASE_URL>/b/<id>` and stays hidden while that build setting is empty.
 
 ## Deep links
 

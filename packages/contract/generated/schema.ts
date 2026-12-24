@@ -4,6 +4,128 @@
  */
 
 export interface paths {
+    "/v1/boards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a board
+         * @description New boards start private and empty, first in the Custom order.
+         */
+        post: operations["postBoard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/boards/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open a board
+         * @description The viewer's own board, or a friend's friends-visible board. Cards' `tagged` is for the viewer.
+         */
+        get: operations["getBoard"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a board
+         * @description Its Tags stay in the viewer's Tags and on their other boards (Q11).
+         */
+        delete: operations["deleteBoard"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a board or change who can see it
+         * @description Fields left out stay as they are. The first time a board is friends-visible with at least one Tag, it is marked shared for the Friends feed (Q5).
+         */
+        patch: operations["patchBoard"];
+        trace?: never;
+    };
+    "/v1/boards/{id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Tags to a board
+         * @description Appends the viewer's Tags to the end of the board in the given order, from the Add Tags picker. Tags already on the board stay where they are.
+         */
+        post: operations["postBoardItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/boards/{id}/items/{tagId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a Tag from a board
+         * @description The Tag stays in the viewer's Tags and on their other boards.
+         */
+        delete: operations["deleteBoardItem"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/boards/{id}/items/{tagId}/position": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Move a Tag within a board */
+        put: operations["putBoardItemPosition"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/boards/{id}/position": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Move a board in the Custom order */
+        put: operations["putBoardPosition"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/dev/products": {
         parameters: {
             query?: never;
@@ -13,7 +135,7 @@ export interface paths {
         };
         /**
          * List seed products for the developer-only Explore screen
-         * @description Served only outside production, without a session. The real product endpoints replace it.
+         * @description Served only outside production. A session is optional and only sets `tagged` for the viewer. The real product endpoints replace it.
          */
         get: operations["listDevProducts"];
         put?: never;
@@ -201,6 +323,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/boards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the viewer's boards
+         * @description Every board the viewer owns. `recent` puts the board whose Tags changed most recently first; `custom` is the order set with `PUT /v1/boards/{id}/position` (Q14).
+         */
+        get: operations["listMyBoards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/photo": {
         parameters: {
             query?: never;
@@ -215,6 +357,26 @@ export interface paths {
          * @description Returns a pre-signed URL that uploads one photo straight to the images bucket, valid for 10 minutes. After the upload, set it with `PATCH /v1/me` and `photoKey`.
          */
         post: operations["postPhoto"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the viewer's Tags
+         * @description Every Tag the viewer saved, newest first, with the boards each is on. Owner only.
+         */
+        get: operations["listMyTags"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -307,10 +469,70 @@ export interface paths {
         };
         /**
          * Get a product for Tag detail
-         * @description Unlisted products stay readable, so existing Tags keep working. Served only outside production, without a session, until sign-in exists.
+         * @description Unlisted products stay readable, so existing Tags keep working. With a session, `tagged` and `styleLabel` are for the viewer; without one, both are empty. Served only outside production until the signed-in product endpoints replace it.
          */
         get: operations["getProduct"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Tag a product from the save sheet
+         * @description Saves the product to the viewer's Tags and appends it to each picked board. With no boards it is Skip: saved privately to Tags only. The price at save is read from the product. One Tag per person per product.
+         */
+        post: operations["postTag"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tags/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a Tag
+         * @description Removes it from Tags and from every board it is on.
+         */
+        delete: operations["deleteTag"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tags/{id}/boards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change which boards a Tag is on
+         * @description Replaces the Tag's boards from the save sheet (Q3). Boards it joins get it at the end; boards it leaves keep their other Tags. An empty list leaves it in Tags only.
+         */
+        put: operations["putTagBoards"];
         post?: never;
         delete?: never;
         options?: never;
@@ -362,6 +584,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AlreadyTagged: {
+            /** @enum {string} */
+            error: "already_tagged";
+            /**
+             * Format: uuid
+             * @description The viewer's Tag of this product.
+             */
+            tagId: string;
+        };
         AppleAuthorization: {
             /** @description The one-time code from `ASAuthorizationAppleIDCredential.authorizationCode`, as UTF-8 text. */
             authorizationCode: string;
@@ -371,6 +602,61 @@ export interface components {
             error: "no_apple_account" | "invalid_authorization_code" | "apple_account_mismatch" | "apple_unavailable";
         };
         BadRequest: components["schemas"]["InvalidAppVersion"] | components["schemas"]["InvalidRequest"];
+        Board: {
+            /** @description Main photos of the board's first 3 Tags in board order, for the cover collage. Tags without a photo are skipped. */
+            cover: components["schemas"]["ProductImage"][];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            /** @example Summer linen */
+            name: string;
+            /** @example 7 */
+            tagCount: number;
+            /**
+             * Format: date-time
+             * @description When the board's Tags last changed.
+             */
+            updatedAt: string;
+            /**
+             * @description `private`: only the owner sees it. `friends`: the owner's friends see it too.
+             * @enum {string}
+             */
+            visibility: "private" | "friends";
+        };
+        BoardError: {
+            /** @enum {string} */
+            error: "unknown_tag" | "board_full" | "unknown_sibling";
+        };
+        BoardItem: {
+            /** Format: date-time */
+            addedAt: string;
+            product: components["schemas"]["ProductCard"];
+            /** Format: uuid */
+            tagId: string;
+        };
+        BoardItemsAdded: {
+            added: number;
+        };
+        BoardOwner: {
+            name: string;
+            photoKey: string | null;
+            /** Format: uuid */
+            userId: string;
+            username: string;
+        };
+        BoardPage: {
+            board: components["schemas"]["Board"] & {
+                owner: components["schemas"]["BoardOwner"];
+            };
+            /** @description The board's Tags in board order. */
+            items: components["schemas"]["BoardItem"][];
+            /** @description Pass as `cursor` for the next page. Null on the last page. */
+            nextCursor: string | null;
+        };
+        Boards: {
+            boards: components["schemas"]["Board"][];
+        };
         DeleteMeError: {
             /** @enum {string} */
             error: "apple_unavailable" | "photo_unavailable";
@@ -508,6 +794,15 @@ export interface components {
             /** @enum {string} */
             error: "not_found";
         };
+        PatchBoard: {
+            /**
+             * @description Needn't be unique.
+             * @example Summer linen
+             */
+            name?: string;
+            /** @enum {string} */
+            visibility?: "private" | "friends";
+        };
         PatchMe: {
             /** @description 1–50 characters after trimming. */
             name?: string;
@@ -541,6 +836,23 @@ export interface components {
              */
             uploadUrl: string;
         };
+        PlaceAfter: {
+            /**
+             * Format: uuid
+             * @description The sibling to place it right after, or null to place it first.
+             */
+            after: string | null;
+        };
+        PostBoard: {
+            /**
+             * @description Needn't be unique.
+             * @example Summer linen
+             */
+            name: string;
+        };
+        PostBoardItems: {
+            tagIds: string[];
+        };
         /** @description Who to ask: exactly one of `username` and `userId`. */
         PostFriendRequest: {
             /** Format: uuid */
@@ -553,6 +865,16 @@ export interface components {
             contentLength: number;
             /** @enum {string} */
             contentType: "image/jpeg" | "image/png" | "image/heic";
+        };
+        PostTag: {
+            /** @description The viewer's boards to put the Tag on. Empty means Skip: Tags only. */
+            boardIds: string[];
+            /** Format: uuid */
+            productId: string;
+            /** @enum {string} */
+            source: "explore" | "search" | "feed" | "friend_board" | "detail";
+            /** @description What the source was, such as the friend's board id for `friend_board`. */
+            sourceRef?: string | null;
         };
         ProductCard: {
             /** @description False once the store stops listing it. */
@@ -573,7 +895,7 @@ export interface components {
             priceCents: number | null;
             /** @description The store's display name. */
             store: string;
-            /** @description Whether the viewer has tagged it. Always false until Tags exist. */
+            /** @description Whether the viewer has tagged it. False when signed out. */
             tagged: boolean;
             title: string;
         };
@@ -632,6 +954,10 @@ export interface components {
             /** @enum {string} */
             error: "profile_required" | "photo_not_found" | "name_required";
         };
+        PutTagBoards: {
+            /** @description The viewer's boards to put the Tag on. Empty means Skip: Tags only. */
+            boardIds: string[];
+        };
         PutUsername: {
             /**
              * @description The display name, 1–50 characters after trimming. Used only when this call makes the profile; required then if Apple or Google gave no name.
@@ -657,6 +983,45 @@ export interface components {
             /** @example Minimal */
             name: string;
         } | null;
+        Tag: {
+            /** @description The viewer's boards this Tag is on, first added first. Empty means "Not on a board". */
+            boards: components["schemas"]["TagBoard"][];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description The product's price when it was tagged.
+             * @example 18800
+             */
+            priceCentsAtSave: number | null;
+            product: components["schemas"]["ProductCard"];
+            /**
+             * @description Where the product was tagged from.
+             * @enum {string}
+             */
+            source: "explore" | "search" | "feed" | "friend_board" | "detail";
+        };
+        TagBoard: {
+            /** Format: uuid */
+            id: string;
+            /** @example Summer linen */
+            name: string;
+        };
+        TagError: {
+            /**
+             * Format: uuid
+             * @description The board that is full.
+             */
+            boardId?: string;
+            /** @enum {string} */
+            error: "unknown_product" | "product_unavailable" | "unknown_board" | "board_full";
+        };
+        TagsPage: {
+            /** @description Pass as `cursor` for the next page. Null on the last page. */
+            nextCursor: string | null;
+            tags: components["schemas"]["Tag"][];
+        };
         Taste: {
             /** @description The departments picked under "What do you usually browse?". Null or missing means no lean, and clears an earlier one. */
             browseLean?: ("men" | "women" | "unisex")[] | null;
@@ -733,6 +1098,504 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    postBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostBoard"];
+            };
+        };
+        responses: {
+            /** @description The new board. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Board"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    getBoard: {
+        parameters: {
+            query?: {
+                /** @description `nextCursor` from the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The board and one page of its Tags. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardPage"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description No board with this id that the viewer may see, such as one made private or whose owner unfriended the viewer. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    deleteBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The board is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The viewer has no board with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    patchBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchBoard"];
+            };
+        };
+        responses: {
+            /** @description The board after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Board"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The viewer has no board with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    postBoardItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostBoardItems"];
+            };
+        };
+        responses: {
+            /** @description How many Tags were added. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardItemsAdded"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The viewer has no board with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description A Tag isn't the viewer's (`unknown_tag`), or the board would hold more than 200 Tags (`board_full`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardError"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    deleteBoardItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                tagId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Tag is off the board. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The viewer has no board with this id, or the Tag isn't on it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    putBoardItemPosition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                tagId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceAfter"];
+            };
+        };
+        responses: {
+            /** @description The Tag is moved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The viewer has no board with this id, or the Tag isn't on it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description `after` isn't another Tag on this board. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardError"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    putBoardPosition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceAfter"];
+            };
+        };
+        responses: {
+            /** @description The board is moved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The viewer has no board with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description `after` isn't another of the viewer's boards. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardError"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
     listDevProducts: {
         parameters: {
             query?: never;
@@ -1480,6 +2343,55 @@ export interface operations {
             };
         };
     };
+    listMyBoards: {
+        parameters: {
+            query?: {
+                sort?: "recent" | "custom";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The boards. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Boards"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
     postPhoto: {
         parameters: {
             query?: never;
@@ -1536,6 +2448,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PhotoUnavailable"];
+                };
+            };
+        };
+    };
+    listMyTags: {
+        parameters: {
+            query?: {
+                /** @description `nextCursor` from the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of Tags. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagsPage"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
                 };
             };
         };
@@ -1820,6 +2783,202 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    postTag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostTag"];
+            };
+        };
+        responses: {
+            /** @description The new Tag. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tag"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The viewer already tagged this product: change its boards instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlreadyTagged"];
+                };
+            };
+            /** @description No product has this id (`unknown_product`), the store stopped listing it (`product_unavailable`), a board isn't the viewer's (`unknown_board`), or a board would hold more than 200 Tags (`board_full`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagError"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    deleteTag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Tag is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The viewer has no Tag with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    putTagBoards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutTagBoards"];
+            };
+        };
+        responses: {
+            /** @description The Tag with its new boards. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tag"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The viewer has no Tag with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description A board isn't the viewer's (`unknown_board`), or would hold more than 200 Tags (`board_full`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagError"];
                 };
             };
             /** @description The app is older than the minimum supported version and must update. */

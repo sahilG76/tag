@@ -414,7 +414,7 @@ export interface paths {
         };
         /**
          * Suggestions for Search before searching
-         * @description Visible style names, then popular searches that still have results. Recent searches stay on the device.
+         * @description Visible style names, then popular searches that still have results. Recent searches stay on the device. Rate-limited per user.
          */
         get: operations["getSearchSuggestions"];
         put?: never;
@@ -2459,6 +2459,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+            /** @description Too many requests: wait `retryAfter` seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
                 };
             };
         };

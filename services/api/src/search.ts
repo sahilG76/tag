@@ -44,6 +44,8 @@ export const MAX_POPULAR_QUERIES = 8;
 
 const POPULAR_CANDIDATES = 20;
 
+const POPULAR_CHECKS_AT_ONCE = 4;
+
 const TASTE_HALF_LIFE_DAYS = 45;
 
 /** What narrows a search: the text and the Filters sheet. */
@@ -81,10 +83,15 @@ function matchesWord(word: Expression<string> | RawBuilder<string>) {
   return sql<boolean>`(products.search @@ plainto_tsquery('english', ${word}) or ${word} <% products.search_text or numnode(plainto_tsquery('english', ${word})) = 0)`;
 }
 
+function hasSearchableWord(words: string[]) {
+  return sql<boolean>`exists (select 1 from unnest(${sql.val(words)}::text[]) as query_word(word) where numnode(plainto_tsquery('english', query_word.word)) > 0)`;
+}
+
 function matchingProducts(db: Db, filters: SearchFilters) {
   return db
     .selectFrom("products")
     .where("products.listed", "=", true)
+    .where(hasSearchableWord(queryWords(filters.q)))
     .where((eb) => eb.and(queryWords(filters.q).map((word) => matchesWord(sql.val(word)))))
     .$if(filters.departments.length > 0, (qb) =>
       qb.where(sql<boolean>`products.department && ${sql.val(filters.departments)}::text[]`),
@@ -114,7 +121,8 @@ function tasteScore(viewerId: string) {
 
 /**
  * Finds one page of listed products matching the query and filters (Tech Spec §5.6). Every word
- * of the query must match, through full-text search or through trigram similarity for typos. Relevance is `ts_rank` plus
+ * of the query must match, through full-text search or through trigram similarity for typos, and at
+ * least one must be searchable: a query of only stop words or punctuation matches nothing. Relevance is `ts_rank` plus
  * trigram similarity rounded to 2 decimals, with the viewer's decayed label taste breaking ties.
  *
  * @param db - The database.
@@ -253,19 +261,17 @@ export async function popularQueries(db: Db) {
     .orderBy("popular.query")
     .limit(POPULAR_CANDIDATES)
     .execute();
-  const withResults = await Promise.all(
-    rows.map(async ({ query }) => {
-      const match = await matchingProducts(db, {
-        q: query,
-        departments: [],
-        priceMin: null,
-        priceMax: null,
-      })
-        .select(sql.lit(1).as("one"))
-        .limit(1)
-        .executeTakeFirst();
-      return match ? query : null;
-    }),
-  );
-  return withResults.filter((query) => query !== null).slice(0, MAX_POPULAR_QUERIES);
+  const hasResults = async (query: string) =>
+    (await matchingProducts(db, { q: query, departments: [], priceMin: null, priceMax: null })
+      .select(sql.lit(1).as("one"))
+      .limit(1)
+      .executeTakeFirst()) !== undefined;
+  const popular: string[] = [];
+  for (let start = 0; start < rows.length && popular.length < MAX_POPULAR_QUERIES; ) {
+    const batch = rows.slice(start, start + POPULAR_CHECKS_AT_ONCE).map((row) => row.query);
+    start += batch.length;
+    const matched = await Promise.all(batch.map(hasResults));
+    popular.push(...batch.filter((_, index) => matched[index]));
+  }
+  return popular.slice(0, MAX_POPULAR_QUERIES);
 }

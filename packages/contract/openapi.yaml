@@ -2300,7 +2300,7 @@ paths:
   /v1/search/suggestions:
     get:
       description: Visible style names, then popular searches that still have results.
-        Recent searches stay on the device.
+        Recent searches stay on the device. Rate-limited per user.
       operationId: getSearchSuggestions
       responses:
         "200":
@@ -2328,6 +2328,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/UpgradeRequired"
           description: The app is older than the minimum supported version and must update.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimited"
+          description: "Too many requests: wait `retryAfter` seconds."
       security:
         - bearerAuth: []
       summary: Suggestions for Search before searching

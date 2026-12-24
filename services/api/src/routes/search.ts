@@ -2,9 +2,10 @@ import { z } from "@hono/zod-openapi";
 import type { Auth } from "../auth/auth.js";
 import type { Db } from "../db.js";
 import { requireSession, type SessionEnv } from "../middleware/session.js";
-import type { FixedWindowLimiter } from "../rate-limit.js";
+import { DailyKeySet, type FixedWindowLimiter } from "../rate-limit.js";
 import {
   countProducts,
+  normalizeQuery,
   type PricePreset,
   popularQueries,
   pricePresets,
@@ -22,6 +23,8 @@ import { RateLimitedSchema } from "./usernames.js";
 
 const DEFAULT_PAGE_SIZE = 24;
 const MAX_PAGE_SIZE = 50;
+const MAX_OFFSET = 9999;
+const MAX_COUNTED_SEARCHES_PER_DAY = 100_000;
 
 const departmentList = new RegExp(
   `^(${searchDepartments.join("|")})(,(${searchDepartments.join("|")}))*$`,
@@ -93,7 +96,7 @@ const SearchQuerySchema = z
     }),
     cursor: z
       .string()
-      .regex(/^[0-9]{1,4}$/)
+      .regex(new RegExp(`^[0-9]{1,${String(MAX_OFFSET).length}}$`))
       .optional()
       .openapi({ description: "`nextCursor` from the previous page. Missing for the first page." }),
     limit: z.coerce
@@ -192,7 +195,7 @@ const searchSuggestionsRoute = defineRoute({
   tags: ["search"],
   summary: "Suggestions for Search before searching",
   description:
-    "Visible style names, then popular searches that still have results. Recent searches stay on the device.",
+    "Visible style names, then popular searches that still have results. Recent searches stay on the device. Rate-limited per user.",
   security: sessionSecurity,
   responses: {
     200: {
@@ -200,8 +203,14 @@ const searchSuggestionsRoute = defineRoute({
       content: { "application/json": { schema: SearchSuggestionsSchema } },
     },
     ...sessionResponses,
+    429: {
+      description: "Too many requests: wait `retryAfter` seconds.",
+      content: { "application/json": { schema: RateLimitedSchema } },
+    },
   },
 });
+
+type SearchQuery = z.infer<typeof SearchQuerySchema>;
 
 function toFilters(query: FilterQuery): SearchFilters {
   const range = query.price
@@ -213,22 +222,52 @@ function toFilters(query: FilterQuery): SearchFilters {
   return { q: query.q, departments, priceMin: range.min, priceMax: range.max };
 }
 
+/**
+ * The cursor for the page after one, or null on the last page and once the next page would start
+ * past the deepest offset a cursor can hold.
+ *
+ * @param offset - Where this page started.
+ * @param returned - How many products this page has.
+ * @param total - Matching products across all pages.
+ * @returns The next page's cursor, or null.
+ */
+export function nextCursor(offset: number, returned: number, total: number) {
+  const next = offset + returned;
+  return returned > 0 && next < total && next <= MAX_OFFSET ? String(next) : null;
+}
+
+function isPlainSearch(query: SearchQuery) {
+  return (
+    query.sort === "relevance" &&
+    query.dept === undefined &&
+    query.price === undefined &&
+    query.price_min === undefined &&
+    query.price_max === undefined
+  );
+}
+
 /** What the search routes are built from. */
 export interface SearchRoutesDeps {
   db: Db;
   auth: Auth;
   /** Limits searches and counts together, keyed by user id. */
   limiter: FixedWindowLimiter;
+  /** Limits suggestions, keyed by user id. */
+  suggestionsLimiter: FixedWindowLimiter;
 }
 
 /**
  * Routes for `GET /v1/search`, `GET /v1/search/count` and `GET /v1/search/suggestions` (Tech Spec
  * §5.6). All need a session.
  *
- * @param deps - The database, the Better Auth instance and the rate limiter.
+ * Popular searches count each user at most once per normalized query per UTC day, and only plain
+ * searches: the first page, no filters, the default sort.
+ *
+ * @param deps - The database, the Better Auth instance and the rate limiters.
  * @returns A router to mount under `/v1`.
  */
-export function searchRoutes({ db, auth, limiter }: SearchRoutesDeps) {
+export function searchRoutes({ db, auth, limiter, suggestionsLimiter }: SearchRoutesDeps) {
+  const counted = new DailyKeySet(MAX_COUNTED_SEARCHES_PER_DAY);
   const router = createRouter<SessionEnv>();
   router.use("/search", requireSession(auth));
   router.use("/search/*", requireSession(auth));
@@ -249,13 +288,19 @@ export function searchRoutes({ db, auth, limiter }: SearchRoutesDeps) {
         offset,
         limit: query.limit,
       });
-      if (offset === 0 && page.total > 0) await recordSearch(db, filters.q);
-      const next = offset + page.products.length;
+      if (
+        offset === 0 &&
+        page.total > 0 &&
+        isPlainSearch(query) &&
+        counted.add(`${userId} ${normalizeQuery(filters.q)}`)
+      ) {
+        await recordSearch(db, filters.q);
+      }
       return c.json(
         {
           products: page.products,
           total: page.total,
-          nextCursor: page.products.length > 0 && next < page.total ? String(next) : null,
+          nextCursor: nextCursor(offset, page.products.length, page.total),
         },
         200,
       );
@@ -270,6 +315,11 @@ export function searchRoutes({ db, auth, limiter }: SearchRoutesDeps) {
       return c.json({ count: await countProducts(db, filters) }, 200);
     })
     .openapi(searchSuggestionsRoute, async (c) => {
+      const limit = suggestionsLimiter.take(c.get("user").id);
+      if (!limit.ok) {
+        c.header("Retry-After", String(limit.retryAfterSeconds));
+        return c.json({ error: "rate_limited" as const, retryAfter: limit.retryAfterSeconds }, 429);
+      }
       const [styles, popular] = await Promise.all([visibleStyles(db), popularQueries(db)]);
       return c.json({ styles, popular }, 200);
     });

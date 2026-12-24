@@ -19,6 +19,7 @@ import { usernameRoutes } from "./routes/usernames.js";
 
 const USERNAME_CHECKS_PER_MINUTE = 60;
 const SEARCHES_PER_MINUTE = 120;
+const SUGGESTIONS_PER_MINUTE = 60;
 
 /** Dependencies the API is built from. */
 export interface AppDeps {
@@ -37,12 +38,14 @@ export interface AppDeps {
   usernameLimiter?: FixedWindowLimiter;
   /** Limits searches and search counts per user. Defaults to 120 a minute. */
   searchLimiter?: FixedWindowLimiter;
+  /** Limits search suggestions per user. Defaults to 60 a minute. */
+  suggestionsLimiter?: FixedWindowLimiter;
 }
 
 /**
  * Builds the API application: Better Auth under `/api/auth` and every other route under `/v1`.
  *
- * @param deps - The database, sign-in, allowed web origins, the minimum accepted app version, whether to mount developer-only routes, the photo store, the username check limiter and the search limiter.
+ * @param deps - The database, sign-in, allowed web origins, the minimum accepted app version, whether to mount developer-only routes, the photo store, the username check limiter and the search and suggestions limiters.
  * @returns The Hono app, ready to serve or to generate OpenAPI from.
  */
 export function createApp({
@@ -55,6 +58,7 @@ export function createApp({
   photos = null,
   usernameLimiter = new FixedWindowLimiter(USERNAME_CHECKS_PER_MINUTE, 60_000),
   searchLimiter = new FixedWindowLimiter(SEARCHES_PER_MINUTE, 60_000),
+  suggestionsLimiter = new FixedWindowLimiter(SUGGESTIONS_PER_MINUTE, 60_000),
 }: AppDeps) {
   const v1 = new OpenAPIHono();
   v1.openAPIRegistry.registerComponent("securitySchemes", BEARER_AUTH, {
@@ -69,7 +73,7 @@ export function createApp({
   v1.route("/", usernameRoutes({ db, auth, limiter: usernameLimiter }));
   v1.route("/", outRoutes({ db, auth }));
   v1.route("/", tasteRoutes({ db, auth }));
-  v1.route("/", searchRoutes({ db, auth, limiter: searchLimiter }));
+  v1.route("/", searchRoutes({ db, auth, limiter: searchLimiter, suggestionsLimiter }));
   v1.route("/", tagRoutes({ db, auth }));
   v1.route("/", boardRoutes({ db, auth }));
   if (devRoutes) {

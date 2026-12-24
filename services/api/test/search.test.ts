@@ -1,6 +1,8 @@
 import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { FixedWindowLimiter } from "../src/rate-limit.js";
+import { DailyKeySet, FixedWindowLimiter } from "../src/rate-limit.js";
+import { nextCursor } from "../src/routes/search.js";
+import { normalizeQuery } from "../src/search.js";
 import { mockProviders, type ProviderMock, testApp } from "./auth.js";
 import { testDb } from "./db.js";
 
@@ -31,6 +33,7 @@ describe("search routes", () => {
   const emails: string[] = [];
   let bearer: string;
   let userId: string;
+  let others: string[];
 
   async function signIn(email: string) {
     emails.push(email);
@@ -54,8 +57,8 @@ describe("search routes", () => {
   const get = (path: string, token = bearer) =>
     app.request(path, { headers: { authorization: `Bearer ${token}` } });
 
-  async function search(params: Record<string, string>) {
-    const res = await get(`/v1/search?${new URLSearchParams(params)}`);
+  async function search(params: Record<string, string>, token = bearer) {
+    const res = await get(`/v1/search?${new URLSearchParams(params)}`, token);
     expect(res.status).toBe(200);
     return (await res.json()) as Results;
   }
@@ -101,6 +104,10 @@ describe("search routes", () => {
     mock = await mockProviders();
     ({ app } = testApp(db, mock));
     ({ token: bearer, id: userId } = await signIn("search-test@example.com"));
+    others = [
+      (await signIn("search-test-2@example.com")).token,
+      (await signIn("search-test-3@example.com")).token,
+    ];
 
     await db
       .insertInto("sources")
@@ -343,15 +350,42 @@ describe("search routes", () => {
     expect((await search({ q: word, cursor: "40" })).total).toBe(4);
   });
 
+  const storedSearches = async (query: string) =>
+    (
+      await db
+        .selectFrom("search_queries")
+        .select("searches")
+        .where("query", "=", query)
+        .executeTakeFirst()
+    )?.searches ?? 0;
+
+  it("counts each person once a day per query, for plain first-page searches only", async () => {
+    const q = `${word} coat`;
+    for (let i = 0; i < 3; i += 1) await search({ q: `  ${q.toUpperCase()} ` });
+    expect(await storedSearches(q)).toBe(1);
+
+    await search({ q, dept: "unisex" }, others[0]);
+    await search({ q, price: "200_plus" }, others[0]);
+    await search({ q, price_min: "100" }, others[0]);
+    await search({ q, sort: "newest" }, others[0]);
+    await search({ q, cursor: "1" }, others[0]);
+    expect(await storedSearches(q)).toBe(1);
+
+    await search({ q }, others[0]);
+    await search({ q }, others[1]);
+    expect(await storedSearches(q)).toBe(3);
+  });
+
   it("suggests visible styles and popular queries that still have results", async () => {
-    const searchTimes = async (q: string, times: number) => {
-      for (let i = 0; i < times; i += 1) await search({ q });
+    const everyone = [bearer, ...others];
+    const searchBy = async (q: string, people: number) => {
+      for (const token of everyone.slice(0, people)) await search({ q }, token);
     };
-    await searchTimes(`  ${word.toUpperCase()}   Wool  `, 3);
-    await searchTimes(`${word} canvas`, 2);
-    await searchTimes("nothingmatcheszz", 3);
-    await searchTimes(`${word} linen dress`, 3);
-    await search({ q: `${word} linen dress`, cursor: "3" });
+    await searchBy(`  ${word.toUpperCase()}   Wool  `, 3);
+    await searchBy(`${word} canvas`, 2);
+    for (let i = 0; i < 5; i += 1) await search({ q: `${word} tote` });
+    await searchBy("nothingmatcheszz", 3);
+    await searchBy(`${word} linen dress`, 3);
     await db
       .insertInto("search_queries")
       .values([
@@ -377,17 +411,37 @@ describe("search routes", () => {
     expect(body.popular).toContain(`${word} wool`);
     expect(body.popular).toContain(`${word} linen dress`);
     expect(body.popular).not.toContain(`${word} canvas`);
+    expect(body.popular).not.toContain(`${word} tote`);
     expect(body.popular).not.toContain("nothingmatcheszz");
     expect(body.popular).not.toContain(`${word} vanished`);
     expect(body.popular).not.toContain("gossamerish");
     expect(body.popular).not.toContain(`${word} old`);
+    expect(await storedSearches(`${word} linen dress`)).toBe(3);
+  });
 
-    const stored = await db
-      .selectFrom("search_queries")
-      .select(["query", "searches"])
-      .where("query", "=", `${word} linen dress`)
+  it("checks popular queries in small batches until 8 have results", async () => {
+    const day = sql<Date>`date_trunc('day', now(), 'UTC')`;
+    const fresh = ["shirt", "dress", "coat", "tote", "linen", "wool", "canvas", "marlow", "ostra"];
+    await db
+      .insertInto("search_queries")
+      .values([
+        ...Array.from({ length: 6 }, (_, i) => ({
+          query: `${word} gone${i}`,
+          day,
+          searches: 500 - i,
+        })),
+        ...fresh.map((w, i) => ({ query: `${word} ${w}`, day, searches: 400 - i })),
+      ])
+      .onConflict((oc) =>
+        oc
+          .columns(["query", "day"])
+          .doUpdateSet((eb) => ({ searches: eb.ref("excluded.searches") })),
+      )
       .execute();
-    expect(stored).toEqual([{ query: `${word} linen dress`, searches: 3 }]);
+    const res = await get("/v1/search/suggestions");
+    const body = (await res.json()) as { popular: string[] };
+    expect(body.popular.slice(0, 8)).toEqual(fresh.slice(0, 8).map((w) => `${word} ${w}`));
+    await db.deleteFrom("search_queries").where("query", "like", `${word} %`).execute();
   });
 
   it("doesn't store queries longer than 60 characters", async () => {
@@ -411,5 +465,76 @@ describe("search routes", () => {
     expect(blocked.status).toBe(429);
     expect(blocked.headers.get("retry-after")).toBeTruthy();
     expect((await call("/v1/search/suggestions")).status).toBe(200);
+  });
+
+  it("limits suggestions per user", async () => {
+    const limited = testApp(
+      db,
+      mock,
+      {},
+      { suggestionsLimiter: new FixedWindowLimiter(1, 60_000) },
+    ).app;
+    const call = (token: string) =>
+      limited.request("/v1/search/suggestions", { headers: { authorization: `Bearer ${token}` } });
+    expect((await call(bearer)).status).toBe(200);
+    const blocked = await call(bearer);
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("retry-after")).toBeTruthy();
+    expect((await call(others[0] as string)).status).toBe(200);
+    expect(
+      (
+        await limited.request(`/v1/search?q=${word}`, {
+          headers: { authorization: `Bearer ${bearer}` },
+        })
+      ).status,
+    ).toBe(200);
+  });
+
+  it("matches nothing for a query with no searchable words, and doesn't store it", async () => {
+    for (const q of ["the", "!!!", "-", "a of the", "?!. ,"]) {
+      const results = await search({ q });
+      expect(results).toEqual({ products: [], total: 0, nextCursor: null });
+      expect(await count({ q })).toBe(0);
+      expect(await storedSearches(normalizeQuery(q))).toBe(0);
+    }
+    expect(ids(await search({ q: `the ${word} wool` }))).toEqual([coat]);
+    expect(ids(await search({ q: `${word}!!` })).sort()).toEqual([shirt, dress, coat, tote].sort());
+  });
+});
+
+describe("nextCursor", () => {
+  it("points at the next page until the last one", () => {
+    expect(nextCursor(0, 24, 100)).toBe("24");
+    expect(nextCursor(72, 24, 100)).toBe("96");
+    expect(nextCursor(96, 4, 100)).toBeNull();
+    expect(nextCursor(200, 0, 100)).toBeNull();
+  });
+
+  it("stops before the deepest offset a cursor can hold", () => {
+    expect(nextCursor(9975, 24, 20_000)).toBe("9999");
+    expect(nextCursor(9976, 24, 20_000)).toBeNull();
+    expect(nextCursor(9999, 24, 20_000)).toBeNull();
+  });
+});
+
+describe("DailyKeySet", () => {
+  it("counts a key once per UTC day and forgets everything when the day changes", () => {
+    let now = Date.parse("2026-12-21T23:59:00Z");
+    const set = new DailyKeySet(10, () => now);
+    expect(set.add("ava linen")).toBe(true);
+    expect(set.add("ava linen")).toBe(false);
+    expect(set.add("ben linen")).toBe(true);
+    now = Date.parse("2026-12-22T00:00:01Z");
+    expect(set.add("ava linen")).toBe(true);
+  });
+
+  it("stops counting new keys once full, until the next day", () => {
+    let now = Date.parse("2026-12-21T12:00:00Z");
+    const set = new DailyKeySet(2, () => now);
+    expect(set.add("a")).toBe(true);
+    expect(set.add("b")).toBe(true);
+    expect(set.add("c")).toBe(false);
+    now += 86_400_000;
+    expect(set.add("c")).toBe(true);
   });
 });

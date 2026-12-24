@@ -97,4 +97,3 @@ drop function product_search_vector(text, text, text, text, uuid[]);
 drop function product_search_label_names(uuid[]);
 alter table products drop column search_text;
 update products set search = null;
-drop extension if exists pg_trgm;

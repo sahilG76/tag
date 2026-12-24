@@ -18,6 +18,29 @@ export interface ProfileCard {
   photoKey: string | null;
 }
 
+/** The `profiles` columns {@link toProfileCard} reads. */
+export const profileCardColumns = [
+  "profiles.user_id",
+  "profiles.username",
+  "profiles.name",
+  "profiles.photo_key",
+] as const;
+
+/**
+ * Shapes a `profiles` row as a {@link ProfileCard}, dropping everything else it carries.
+ *
+ * @param row - A row with {@link profileCardColumns}.
+ * @returns The card.
+ */
+export function toProfileCard(row: {
+  user_id: string;
+  username: string;
+  name: string;
+  photo_key: string | null;
+}): ProfileCard {
+  return { userId: row.user_id, username: row.username, name: row.name, photoKey: row.photo_key };
+}
+
 /**
  * A condition that holds when `userId` is the viewer's friend. Friendships are mutual and stored
  * once per pair, so both column orders are checked.
@@ -151,23 +174,12 @@ export async function findProfileCard(
   const row = await db
     .selectFrom("profiles")
     .select((eb) => [
-      "profiles.user_id",
-      "profiles.username",
-      "profiles.name",
-      "profiles.photo_key",
+      ...profileCardColumns,
       isFriendOf(viewerId, eb.ref("profiles.user_id")).as("friend"),
     ])
     .where("profiles.username", "=", username)
     .executeTakeFirst();
   if (!row) return undefined;
   const relation: Relation = row.user_id === viewerId ? "self" : row.friend ? "friend" : "none";
-  return {
-    card: {
-      userId: row.user_id,
-      username: row.username,
-      name: row.name,
-      photoKey: row.photo_key,
-    },
-    relation,
-  };
+  return { card: toProfileCard(row), relation };
 }

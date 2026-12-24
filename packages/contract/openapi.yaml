@@ -202,6 +202,89 @@ components:
       required:
         - products
       type: object
+    Friend:
+      allOf:
+        - $ref: "#/components/schemas/UserCard"
+        - properties:
+            pronouns:
+              description: Display only.
+              example: she/her
+              type:
+                - string
+                - "null"
+          required:
+            - pronouns
+          type: object
+    FriendRequest:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        id:
+          format: uuid
+          type: string
+        user:
+          allOf:
+            - $ref: "#/components/schemas/UserCard"
+            - description: "The other person: the recipient of a request you sent, or its
+                sender."
+      required:
+        - id
+        - user
+        - createdAt
+      type: object
+    FriendRequestAccepted:
+      properties:
+        friend:
+          $ref: "#/components/schemas/Friend"
+      required:
+        - friend
+      type: object
+    FriendRequestError:
+      properties:
+        error:
+          enum:
+            - profile_required
+            - user_not_found
+            - cannot_add_self
+            - already_friends
+            - request_received
+            - request_not_found
+          type: string
+        requestId:
+          description: "With `request_received`: their request, to accept instead."
+          format: uuid
+          type: string
+      required:
+        - error
+      type: object
+    FriendRequests:
+      properties:
+        incoming:
+          description: Requests waiting on you to accept or decline, newest first.
+          items:
+            $ref: "#/components/schemas/FriendRequest"
+          type: array
+        outgoing:
+          description: "Requests you sent that show as Requested, newest first. A declined
+            request stays here: declines are silent."
+          items:
+            $ref: "#/components/schemas/FriendRequest"
+          type: array
+      required:
+        - incoming
+        - outgoing
+      type: object
+    Friends:
+      properties:
+        friends:
+          description: Every friend, by name.
+          items:
+            $ref: "#/components/schemas/Friend"
+          type: array
+      required:
+        - friends
+      type: object
     Health:
       properties:
         db:
@@ -466,6 +549,17 @@ components:
           type: array
       required:
         - tagIds
+      type: object
+    PostFriendRequest:
+      description: "Who to ask: exactly one of `username` and `userId`."
+      properties:
+        userId:
+          format: uuid
+          type: string
+        username:
+          example: maya
+          maxLength: 64
+          type: string
       type: object
     PostPhoto:
       properties:
@@ -913,6 +1007,65 @@ components:
         - error
         - minVersion
       type: object
+    UserCard:
+      properties:
+        id:
+          format: uuid
+          type: string
+        name:
+          example: Maya Chen
+          type: string
+        photoKey:
+          description: The profile photo's key, or null. Load
+            `<img>/<photoKey>/<width>.webp` with a width of 96, 240 or 480.
+          type:
+            - string
+            - "null"
+        username:
+          example: maya
+          type: string
+      required:
+        - id
+        - username
+        - name
+        - photoKey
+      type: object
+    UserSearch:
+      properties:
+        users:
+          description: Up to 20 people, an exact username first, then shortest usernames.
+            Never you.
+          items:
+            $ref: "#/components/schemas/UserSearchResult"
+          type: array
+      required:
+        - users
+      type: object
+    UserSearchResult:
+      allOf:
+        - $ref: "#/components/schemas/UserCard"
+        - properties:
+            connection:
+              description: "What to show: `none` (Add), `requested` (Requested, can cancel;
+                also after a silent decline), `incoming` (they asked you: Accept
+                or Decline), `friend`."
+              enum:
+                - none
+                - requested
+                - incoming
+                - friend
+              type: string
+            requestId:
+              description: The open request with `requested` or `incoming`, to cancel, accept
+                or decline.
+              format: uuid
+              type:
+                - string
+                - "null"
+          required:
+            - connection
+            - requestId
+          type: object
     UsernameAvailability:
       properties:
         available:
@@ -1433,6 +1586,323 @@ paths:
       summary: List seed products for the developer-only Explore screen
       tags:
         - dev
+  /v1/friend-requests:
+    get:
+      operationId: getFriendRequests
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FriendRequests"
+          description: Requests to you and from you.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: List open friend requests
+      tags:
+        - friends
+    post:
+      description: "Sends a request by username or user id. One open request per pair:
+        asking again while yours shows as Requested returns it unchanged.
+        Rate-limited per user."
+      operationId: postFriendRequest
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PostFriendRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FriendRequest"
+          description: Your earlier request still shows as Requested.
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FriendRequest"
+          description: The request is sent.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FriendRequestError"
+          description: Nobody with that username or id has finished making a profile.
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FriendRequestError"
+          description: You haven't finished making your profile (`profile_required`),
+            you're already friends (`already_friends`), or they've already asked
+            you (`request_received`, with its id).
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FriendRequestError"
+          description: The request is to yourself.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimited"
+          description: "Too many requests sent: wait `retryAfter` seconds."
+      security:
+        - bearerAuth: []
+      summary: Send a friend request
+      tags:
+        - friends
+  /v1/friend-requests/{id}:
+    delete:
+      description: Works while it shows as Requested, including after a silent decline.
+      operationId: cancelFriendRequest
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "204":
+          description: Cancelled. They show as Add again.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FriendRequestError"
+          description: No request of yours shows as Requested with that id.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Cancel a friend request you sent
+      tags:
+        - friends
+  /v1/friend-requests/{id}/accept:
+    post:
+      operationId: acceptFriendRequest
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FriendRequestAccepted"
+          description: You're now friends.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FriendRequestError"
+          description: No such request is waiting on you.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Accept a friend request sent to you
+      tags:
+        - friends
+  /v1/friend-requests/{id}/decline:
+    post:
+      description: "Silent: the sender keeps seeing Requested."
+      operationId: declineFriendRequest
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "204":
+          description: Declined. It no longer shows for you.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FriendRequestError"
+          description: No such request is waiting on you.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Decline a friend request sent to you
+      tags:
+        - friends
+  /v1/friends:
+    get:
+      operationId: getFriends
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Friends"
+          description: Your friends.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: List your friends
+      tags:
+        - friends
+  /v1/friends/{userId}:
+    delete:
+      description: "Silent: the other person isn't told. Each of you loses access to
+        the other's friends-visible boards at once. Succeeds when you weren't
+        friends."
+      operationId: deleteFriend
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "204":
+          description: You're no longer friends.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Unfriend someone
+      tags:
+        - friends
   /v1/health:
     get:
       operationId: getHealth
@@ -2555,4 +3025,56 @@ paths:
       summary: Check whether a username is free
       tags:
         - me
+  /v1/users/search:
+    get:
+      description: Matches usernames starting with `q`, ignoring case and a leading
+        `@`. Only people who have finished making their profile appear.
+        Rate-limited per user.
+      operationId: searchUsers
+      parameters:
+        - in: query
+          name: q
+          required: true
+          schema:
+            example: may
+            maxLength: 64
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSearch"
+          description: The matching people and how you stand to each.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimited"
+          description: "Too many searches: wait `retryAfter` seconds."
+      security:
+        - bearerAuth: []
+      summary: Find people by username
+      tags:
+        - friends
 webhooks: {}

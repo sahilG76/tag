@@ -17,9 +17,14 @@ import {
   searchSorts,
   visibleStyles,
 } from "../search.js";
-import { createRouter, defineRoute, sessionResponses, sessionSecurity } from "./define-route.js";
+import {
+  createRouter,
+  defineRoute,
+  RateLimitedSchema,
+  sessionResponses,
+  sessionSecurity,
+} from "./define-route.js";
 import { ProductCardSchema } from "./product-card.js";
-import { RateLimitedSchema } from "./usernames.js";
 
 const DEFAULT_PAGE_SIZE = 24;
 const MAX_PAGE_SIZE = 50;

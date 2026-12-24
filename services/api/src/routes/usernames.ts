@@ -4,7 +4,13 @@ import type { Db } from "../db.js";
 import { requireSession, type SessionEnv } from "../middleware/session.js";
 import type { FixedWindowLimiter } from "../rate-limit.js";
 import { isValidUsername, normalizeUsername, suggestUsernames } from "../usernames.js";
-import { createRouter, defineRoute, sessionResponses, sessionSecurity } from "./define-route.js";
+import {
+  createRouter,
+  defineRoute,
+  RateLimitedSchema,
+  sessionResponses,
+  sessionSecurity,
+} from "./define-route.js";
 
 const UsernameAvailabilitySchema = z
   .object({
@@ -21,14 +27,6 @@ const UsernameAvailabilitySchema = z
     }),
   })
   .openapi("UsernameAvailability");
-
-/** Body of a `429` response from a rate-limited route. */
-export const RateLimitedSchema = z
-  .object({
-    error: z.literal("rate_limited"),
-    retryAfter: z.number().int().openapi({ description: "Seconds until checks work again." }),
-  })
-  .openapi("RateLimited");
 
 const getUsernameAvailabilityRoute = defineRoute({
   method: "get",

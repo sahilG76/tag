@@ -48,7 +48,7 @@ def import_source(
         raise PermanentJobError(f"source {source.id} is {source.kind}; only shopify sources can be imported")
 
     started_at = datetime.now(UTC)
-    throttle = shopify.Throttle(shopify.MIN_REQUEST_INTERVAL)
+    throttle = shopify.THROTTLES.for_domain(source.domain)
     try:
         with shopify.client(transport) as http:
             currency = shopify.fetch_currency(http, source.domain, throttle)

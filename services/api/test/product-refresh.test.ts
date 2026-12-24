@@ -1,11 +1,13 @@
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDb } from "../src/db.js";
 import {
   needsRefresh,
   pipelineRefresher,
   REFRESH_JOB_KIND,
   REFRESH_TIMEOUT_MS,
   type RefreshProduct,
+  refreshIfStale,
 } from "../src/product-refresh.js";
 import { plainApp } from "./auth.js";
 import { testDb } from "./db.js";
@@ -177,6 +179,35 @@ describe("GET /v1/products/{id} refresh", () => {
   it("only queues a refresh job when no pipeline is configured", async () => {
     expect(await price(staleId)).toBe(18800);
     expect(await refreshJobs()).toEqual([{ productId: staleId }]);
+  });
+
+  it("answers with the stored product and queues a job when the refresher throws", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await appWith(async () => {
+      throw new Error("boom");
+    }).request(`/v1/products/${staleId}`);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ priceCents: 18800 });
+    expect(await refreshJobs()).toEqual([{ productId: staleId }]);
+    expect(errors).toHaveBeenCalledOnce();
+    errors.mockRestore();
+  });
+
+  it("resolves without throwing when queuing the job fails", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const unreachable = createDb("postgres://localhost:1/tag_test", {
+      connectMs: 200,
+      queryMs: 200,
+    });
+    const state = { id: staleId, refreshedAt: null, handle: "coat", sourceKind: "shopify" };
+
+    await expect(refreshIfStale(unreachable, async () => "failed", state)).resolves.toBe(false);
+    await unreachable.destroy();
+
+    expect(errors).toHaveBeenCalledOnce();
+    expect(String(errors.mock.calls[0])).toContain(staleId);
+    errors.mockRestore();
   });
 
   it("queues nothing when the pipeline says the product can't be refreshed", async () => {

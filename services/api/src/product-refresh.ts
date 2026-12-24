@@ -72,7 +72,8 @@ export function needsRefresh(product: RefreshState, now: Date = new Date()): boo
 /**
  * Refreshes a product that needs it, waiting at most `timeoutMs`. When the pipeline is not configured, doesn't
  * answer in time, or fails in a way a retry might fix, a `refresh_product` job is queued instead, unless one is
- * already queued or running for the product.
+ * already queued or running for the product. It never throws: a refresh or queuing error is logged with the
+ * product id only, and the caller answers with the stored product.
  *
  * @param db - The database, for queuing the job.
  * @param refresh - Asks the pipeline for a refresh, or null to only queue the job.
@@ -87,9 +88,32 @@ export async function refreshIfStale(
   timeoutMs: number = REFRESH_TIMEOUT_MS,
 ): Promise<boolean> {
   if (!needsRefresh(product)) return false;
-  const result = refresh ? await refresh(product.id, AbortSignal.timeout(timeoutMs)) : "failed";
-  if (result === "failed") await enqueueRefresh(db, product.id);
+  const result = refresh ? await askPipeline(refresh, product.id, timeoutMs) : "failed";
+  if (result === "failed") {
+    try {
+      await enqueueRefresh(db, product.id);
+    } catch (error) {
+      console.error(`product refresh: queuing a job for ${product.id} failed`, errorName(error));
+    }
+  }
   return result === "refreshed";
+}
+
+async function askPipeline(
+  refresh: RefreshProduct,
+  productId: string,
+  timeoutMs: number,
+): Promise<RefreshResult> {
+  try {
+    return await refresh(productId, AbortSignal.timeout(timeoutMs));
+  } catch (error) {
+    console.error(`product refresh: asking the pipeline for ${productId} failed`, errorName(error));
+    return "failed";
+  }
+}
+
+function errorName(error: unknown): string {
+  return error instanceof Error ? `${error.name}: ${error.message}` : "unknown error";
 }
 
 async function enqueueRefresh(db: Db, productId: string) {

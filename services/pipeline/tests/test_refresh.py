@@ -12,22 +12,23 @@ import pytest
 from psycopg import Connection
 from pydantic import JsonValue
 
-from tag_pipeline import refresh, shopify
+from tag_pipeline import importer, refresh, shopify
 from tag_pipeline.admin import sources
 from tag_pipeline.admin.sources import NewSource
+from tag_pipeline.config import Settings
 from tag_pipeline.handlers import HANDLERS
-from tag_pipeline.jobs import enqueue
+from tag_pipeline.jobs import PermanentJobError, enqueue
 from tag_pipeline.refresh import NotRefreshableError, ProductNotFoundError, Refresh, refresh_product
 from tag_pipeline.shopify import DomainThrottles
-from tag_pipeline.worker import run_once
+from tag_pipeline.worker import refresher, run_once
 
-FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "shopify_products.json").read_text())
+FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "shopify_product.js.json").read_text())
 MISSING = UUID("01900000-0000-7000-8000-00000000ffff")
 
 
 class FakeShop:
     def __init__(self) -> None:
-        self.product: dict[str, Any] | None = copy.deepcopy(FIXTURE["products"][0])
+        self.product: dict[str, Any] | None = copy.deepcopy(FIXTURE)
         self.status = 200
         self.requests: list[httpx.Request] = []
 
@@ -37,7 +38,7 @@ class FakeShop:
             return httpx.Response(self.status)
         if self.product is None:
             return httpx.Response(404)
-        return httpx.Response(200, json={"product": self.product})
+        return httpx.Response(200, json=self.product)
 
 
 class FakeClock:
@@ -64,7 +65,7 @@ def shop(monkeypatch: pytest.MonkeyPatch) -> FakeShop:
     fake = FakeShop()
     real_client = shopify.client
     monkeypatch.setattr(shopify, "client", lambda transport=None: real_client(httpx.MockTransport(fake)))
-    monkeypatch.setattr(refresh, "THROTTLES", DomainThrottles(0))
+    monkeypatch.setattr(shopify, "THROTTLES", DomainThrottles(0))
     return fake
 
 
@@ -99,7 +100,7 @@ def stored(db: Connection, product_id: UUID) -> tuple[int, str, datetime | None]
     return row[0], row[1], row[2]
 
 
-def test_updates_price_and_availability_from_the_product_json(db: Connection, shop: FakeShop) -> None:
+def test_updates_price_and_availability_from_the_product_js(db: Connection, shop: FakeShop) -> None:
     product_id = add_product(db)
 
     assert refresh_product(db, product_id) == Refresh.UPDATED
@@ -107,7 +108,7 @@ def test_updates_price_and_availability_from_the_product_json(db: Connection, sh
     price, availability, refreshed_at = stored(db, product_id)
     assert (price, availability) == (12850, "available")
     assert refreshed_at is not None
-    assert [str(request.url) for request in shop.requests] == ["https://shop.example.com/products/wool-overshirt.json"]
+    assert [str(request.url) for request in shop.requests] == ["https://shop.example.com/products/wool-overshirt.js"]
     assert shop.requests[0].headers["User-Agent"] == shopify.USER_AGENT
 
 
@@ -115,13 +116,54 @@ def test_a_price_change_at_the_shop_is_stored(db: Connection, shop: FakeShop) ->
     product_id = add_product(db)
     refresh_product(db, product_id)
     assert shop.product is not None
-    for variant in shop.product["variants"]:
-        variant["price"] = "99.00"
-        variant["available"] = False
+    shop.product["price_min"] = 9900
+    shop.product["available"] = False
 
     refresh_product(db, product_id)
 
     assert stored(db, product_id)[:2] == (9900, "unavailable")
+
+
+def test_variants_without_available_never_read_as_unavailable(db: Connection, shop: FakeShop) -> None:
+    product_id = add_product(db)
+    assert shop.product is not None
+    for variant in shop.product["variants"]:
+        del variant["available"]
+
+    refresh_product(db, product_id)
+
+    assert stored(db, product_id)[:2] == (12850, "available")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"available": None},
+        {"available": "true"},
+        {"price_min": "128.50"},
+        {"price_min": -1},
+        {"id": "1001"},
+        {"id": True},
+    ],
+)
+def test_an_answer_that_does_not_parse_writes_nothing(
+    db: Connection, shop: FakeShop, change: dict[str, JsonValue]
+) -> None:
+    product_id = add_product(db)
+    assert shop.product is not None
+    shop.product.update(change)
+
+    assert refresh_product(db, product_id) == Refresh.SKIPPED
+    assert stored(db, product_id) == (9900, "unavailable", None)
+
+
+def test_an_answer_without_availability_writes_nothing(db: Connection, shop: FakeShop) -> None:
+    product_id = add_product(db)
+    assert shop.product is not None
+    del shop.product["available"]
+
+    assert refresh_product(db, product_id) == Refresh.SKIPPED
+    assert stored(db, product_id) == (9900, "unavailable", None)
 
 
 def test_a_product_gone_from_the_shop_keeps_its_data(db: Connection, shop: FakeShop) -> None:
@@ -261,3 +303,66 @@ def test_the_refresh_job_retries_when_the_shop_fails(db: Connection, lock_conn: 
     run_once(db, lock_conn, HANDLERS)
 
     assert db.execute("select status from jobs").fetchone() == ("queued",)
+
+
+def test_import_and_refresh_share_one_throttle_per_store() -> None:
+    clock = FakeClock()
+    throttles = DomainThrottles(shopify.MIN_REQUEST_INTERVAL, clock=clock, sleep=clock.sleep)
+    import_pacer = throttles.for_domain("shop.example.com")
+
+    import_pacer.wait()
+    throttles.wait("shop.example.com")
+    import_pacer.wait()
+
+    assert clock.slept == [pytest.approx(shopify.MIN_REQUEST_INTERVAL)] * 2
+
+
+def test_the_importer_paces_with_the_shared_throttles(
+    db: Connection, shop: FakeShop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waited: list[str] = []
+
+    class Recording(DomainThrottles):
+        def wait(self, domain: str) -> None:
+            waited.append(domain)
+
+    monkeypatch.setattr(shopify, "THROTTLES", Recording(0))
+    product_id = add_product(db)
+    source_id = db.execute("select source_id from products where id = %s", (product_id,)).fetchone()
+    assert source_id is not None
+
+    with pytest.raises(PermanentJobError):
+        importer.import_source(db, source_id[0])
+
+    assert waited == ["shop.example.com"]
+
+
+def test_the_worker_refresher_refreshes_on_its_own_connections(
+    db: Connection, database_url: str, shop: FakeShop
+) -> None:
+    product_id = add_product(db)
+
+    assert refresher(Settings(database_url=database_url))(product_id) == Refresh.UPDATED
+
+    assert stored(db, product_id)[:2] == (12850, "available")
+
+
+def test_the_worker_refresher_waits_on_the_store_with_no_connection_open(
+    db: Connection, database_url: str, shop: FakeShop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    product_id = add_product(db)
+    open_while_waiting: list[int] = []
+
+    class Counting(DomainThrottles):
+        def wait(self, domain: str) -> None:
+            row = db.execute(
+                "select count(*) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()"
+            ).fetchone()
+            assert row is not None
+            open_while_waiting.append(row[0])
+
+    monkeypatch.setattr(shopify, "THROTTLES", Counting(0))
+
+    refresher(Settings(database_url=database_url))(product_id)
+
+    assert open_while_waiting == [0]

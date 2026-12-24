@@ -14,6 +14,7 @@ from uuid import UUID
 import psycopg
 from psycopg import Connection
 
+from tag_pipeline import refresh
 from tag_pipeline.config import Settings
 from tag_pipeline.handlers import FIRST_KINDS, HANDLERS, Handler
 from tag_pipeline.jobs import (
@@ -26,7 +27,6 @@ from tag_pipeline.jobs import (
     renew,
 )
 from tag_pipeline.liveness import Liveness
-from tag_pipeline.refresh import Refresh, refresh_product
 from tag_pipeline.schema import Jobs
 from tag_pipeline.server import InternalServer
 
@@ -338,8 +338,11 @@ def enqueue_startup_jobs(settings: Settings, kinds: tuple[str, ...] = STARTUP_JO
         log.exception("startup jobs not enqueued")
 
 
-def refresher(settings: Settings) -> Callable[[UUID], Refresh]:
-    """Refresh products on a connection of their own, for the internal server's request threads.
+def refresher(settings: Settings) -> Callable[[UUID], refresh.Refresh]:
+    """Refresh products for the internal server's request threads, holding no connection during the store request.
+
+    Each refresh reads its target on one short connection, waits on the store's throttle and fetches with none
+    open, then writes on another.
 
     Args:
         settings: Pipeline settings.
@@ -348,11 +351,16 @@ def refresher(settings: Settings) -> Callable[[UUID], Refresh]:
         A function that refreshes one product and says what it did.
     """
 
-    def refresh(product_id: UUID) -> Refresh:
+    def refresh_one(product_id: UUID) -> refresh.Refresh:
         with connect(settings.database_url) as conn:
-            return refresh_product(conn, product_id)
+            target = refresh.load(conn, product_id)
+        if target is None:
+            return refresh.Refresh.SKIPPED
+        answer = refresh.fetch(target)
+        with connect(settings.database_url) as conn:
+            return refresh.store(conn, target, answer)
 
-    return refresh
+    return refresh_one
 
 
 def main() -> None:

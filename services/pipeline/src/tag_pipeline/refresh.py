@@ -2,23 +2,28 @@
 
 The API calls the worker's `POST /internal/refresh/{productId}` when Tag detail opens a product not refreshed
 in the last hour, and queues a `refresh_product` job when that call doesn't answer in time.
+
+A refresh runs in three steps, so the store request holds no database connection: `load` reads what to fetch,
+`fetch` asks the store, waiting on the store's shared throttle, and `store` writes the answer.
 """
 
 import logging
+from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
 import httpx
 from psycopg import Connection
+from pydantic import ValidationError
 
 from tag_pipeline import shopify
+from tag_pipeline.shopify import LiveProduct
 
 log = logging.getLogger(__name__)
 
 JOB_KIND = "refresh_product"
 TIMEOUT = httpx.Timeout(10.0)
-THROTTLES = shopify.DomainThrottles(shopify.MIN_REQUEST_INTERVAL)
 
 
 class ProductNotFoundError(LookupError):
@@ -36,7 +41,8 @@ class Refresh(StrEnum):
         UPDATED: The store answered with the product; its price and availability are current.
         GONE: The store has no product at the handle any more, or the handle now names another product.
             The stored data is kept, and the nightly import marks it unavailable once it's missing there.
-        SKIPPED: The product was already refreshed since the time given, so the store wasn't asked.
+        SKIPPED: Nothing was written: the product was already refreshed since the time given, or the store's
+            answer didn't parse.
     """
 
     UPDATED = "updated"
@@ -44,24 +50,136 @@ class Refresh(StrEnum):
     SKIPPED = "skipped"
 
 
+@dataclass(frozen=True)
+class Target:
+    """A product to refresh and where its store keeps it.
+
+    Attributes:
+        product_id: The product's id.
+        external_id: The product's id at the store.
+        domain: The store's domain.
+        handle: The product's handle at the store.
+    """
+
+    product_id: UUID
+    external_id: str
+    domain: str
+    handle: str
+
+
+Answer = LiveProduct | Refresh
+"""What the store said: the live product, `GONE`, or `SKIPPED` for an answer that didn't parse."""
+
+
+def load(conn: Connection, product_id: UUID, unless_refreshed_since: datetime | None = None) -> Target | None:
+    """Read what to fetch for a product.
+
+    Args:
+        conn: Database connection.
+        product_id: The product to refresh.
+        unless_refreshed_since: Return None when `refreshed_at` is at or after this time.
+
+    Returns:
+        The target, or None when the product was refreshed since `unless_refreshed_since`.
+
+    Raises:
+        ProductNotFoundError: No product has the id.
+        NotRefreshableError: The source is paused or isn't Shopify, or the product has no handle.
+    """
+    row = conn.execute(
+        """
+        select p.external_id, p.handle, p.refreshed_at, s.kind, s.status, s.domain
+        from products p join sources s on s.id = p.source_id
+        where p.id = %s
+        """,
+        (product_id,),
+    ).fetchone()
+    if row is None:
+        raise ProductNotFoundError(product_id)
+    external_id, handle, refreshed_at, kind, status, domain = row
+    if kind != "shopify" or status != "active" or not handle:
+        raise NotRefreshableError(f"product {product_id} ({kind}, {status}, handle {handle!r}) can't be refreshed")
+    if unless_refreshed_since is not None and refreshed_at is not None and refreshed_at >= unless_refreshed_since:
+        return None
+    return Target(product_id=product_id, external_id=external_id, domain=domain, handle=handle)
+
+
+def fetch(target: Target, transport: httpx.BaseTransport | None = None) -> Answer:
+    """Ask the store for the product's `/products/<handle>.js`, waiting on the store's `shopify.THROTTLES` first.
+
+    Args:
+        target: The product, from `load`.
+        transport: Transport to use instead of the network, for tests.
+
+    Returns:
+        The live product, `Refresh.GONE` when the store has no product at the handle or the handle names
+        another product, or `Refresh.SKIPPED` when the answer doesn't parse.
+
+    Raises:
+        httpx.HTTPError: The store request failed.
+        shopify.MalformedResponseError: The store's answer isn't a JSON object.
+    """
+    with shopify.client(transport) as http:
+        http.timeout = TIMEOUT
+        raw = shopify.fetch_live_product(
+            http, target.domain, target.handle, shopify.THROTTLES.for_domain(target.domain)
+        )
+    if raw is None:
+        return Refresh.GONE
+    try:
+        product = LiveProduct.model_validate(raw)
+    except ValidationError:
+        log.warning("product %s: %s/products/%s.js didn't parse", target.product_id, target.domain, target.handle)
+        return Refresh.SKIPPED
+    if str(product.id) != target.external_id:
+        return Refresh.GONE
+    return product
+
+
+def store(conn: Connection, target: Target, answer: Answer) -> Refresh:
+    """Write the store's answer: price, availability and `refreshed_at` for a live product.
+
+    A product gone from its store keeps its data and only has `refreshed_at` moved, so it isn't asked again
+    within the hour. A `SKIPPED` answer writes nothing.
+
+    Args:
+        conn: Database connection.
+        target: The product, from `load`.
+        answer: What `fetch` returned.
+
+    Returns:
+        What the refresh did.
+    """
+    if answer is Refresh.SKIPPED:
+        return Refresh.SKIPPED
+    if answer is Refresh.GONE:
+        conn.execute("update products set refreshed_at = now() where id = %s", (target.product_id,))
+        log.info(
+            "product %s is gone from %s/products/%s; stored data kept", target.product_id, target.domain, target.handle
+        )
+        return Refresh.GONE
+    assert isinstance(answer, LiveProduct)
+    conn.execute(
+        "update products set price_cents = %s, availability = %s, refreshed_at = now() where id = %s",
+        (answer.price_min, "available" if answer.available else "unavailable", target.product_id),
+    )
+    log.info("product %s refreshed from %s", target.product_id, target.domain)
+    return Refresh.UPDATED
+
+
 def refresh_product(
     conn: Connection,
     product_id: UUID,
     *,
     unless_refreshed_since: datetime | None = None,
-    throttles: shopify.DomainThrottles | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> Refresh:
-    """Fetch one product from its Shopify store and update its price, availability and `refreshed_at`.
-
-    Requests share `throttles` with every other refresh in the process, so a store gets at most one refresh
-    request per `shopify.MIN_REQUEST_INTERVAL`. A price the store gives that doesn't parse keeps the stored one.
+    """Load, fetch and store one product on one connection, for the `refresh_product` job.
 
     Args:
         conn: Database connection in autocommit mode.
         product_id: The product to refresh.
         unless_refreshed_since: Skip the store when `refreshed_at` is at or after this time.
-        throttles: Per-domain throttles, `THROTTLES` when None.
         transport: Transport to use instead of the network, for tests.
 
     Returns:
@@ -71,39 +189,9 @@ def refresh_product(
         ProductNotFoundError: No product has the id.
         NotRefreshableError: The source is paused or isn't Shopify, or the product has no handle.
         httpx.HTTPError: The store request failed.
-        shopify.MalformedResponseError: The store's answer isn't the JSON expected.
+        shopify.MalformedResponseError: The store's answer isn't a JSON object.
     """
-    row = conn.execute(
-        """
-        select p.external_id, p.handle, p.currency, p.refreshed_at, s.kind, s.status, s.domain
-        from products p join sources s on s.id = p.source_id
-        where p.id = %s
-        """,
-        (product_id,),
-    ).fetchone()
-    if row is None:
-        raise ProductNotFoundError(product_id)
-    external_id, handle, currency, refreshed_at, kind, status, domain = row
-    if kind != "shopify" or status != "active" or not handle:
-        raise NotRefreshableError(f"product {product_id} ({kind}, {status}, handle {handle!r}) can't be refreshed")
-    if unless_refreshed_since is not None and refreshed_at is not None and refreshed_at >= unless_refreshed_since:
+    target = load(conn, product_id, unless_refreshed_since)
+    if target is None:
         return Refresh.SKIPPED
-
-    with shopify.client(transport) as http:
-        http.timeout = TIMEOUT
-        raw = shopify.fetch_product(http, domain, handle, throttles or THROTTLES)
-    product = shopify.normalize(raw, domain, currency) if raw is not None else None
-    if product is None or product.external_id != external_id:
-        conn.execute("update products set refreshed_at = now() where id = %s", (product_id,))
-        log.info("product %s is gone from %s/products/%s; stored data kept", product_id, domain, handle)
-        return Refresh.GONE
-    conn.execute(
-        """
-        update products
-        set price_cents = coalesce(%s, price_cents), availability = %s, refreshed_at = now()
-        where id = %s
-        """,
-        (product.price_cents, "available" if product.available else "unavailable", product_id),
-    )
-    log.info("product %s refreshed from %s", product_id, domain)
-    return Refresh.UPDATED
+    return store(conn, target, fetch(target, transport))

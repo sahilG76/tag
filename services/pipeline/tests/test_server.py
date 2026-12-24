@@ -120,3 +120,32 @@ def test_refresh_answers_with_what_went_wrong(
 def test_refresh_needs_a_product_id(server: InternalServer, refresh: FakeRefresh, path: str) -> None:
     assert httpx.post(f"http://127.0.0.1:{server.port}{path}").status_code == 404
     assert refresh.calls == []
+
+
+def test_refresh_answers_busy_when_every_slot_is_taken(clock: FakeClock) -> None:
+    release = threading.Event()
+    started = threading.Event()
+
+    def slow(product_id: UUID) -> Refresh:
+        started.set()
+        release.wait(5)
+        return Refresh.UPDATED
+
+    internal = InternalServer(0, (Liveness(60, clock),), slow, max_refreshes=1)
+    threading.Thread(target=internal.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{internal.port}/internal/refresh/{PRODUCT_ID}"
+    try:
+        first = threading.Thread(target=httpx.post, args=(url,), kwargs={"timeout": 10})
+        first.start()
+        assert started.wait(5)
+
+        busy = httpx.post(url)
+        release.set()
+        first.join()
+        after = httpx.post(url)
+    finally:
+        internal.shutdown()
+        internal.server_close()
+
+    assert (busy.status_code, busy.json()) == (503, {"status": "busy"})
+    assert after.status_code == 200

@@ -1,0 +1,239 @@
+import Foundation
+import Testing
+
+@testable import Tag
+
+private struct Failed: Error {}
+
+private func card(_ id: String) -> ProductCard {
+    ProductCard(id: id, title: "Product \(id)", store: "Field Supply", price: "$68.00", image: nil, available: true)
+}
+
+private func page(_ request: String, _ ids: [String], next: String? = nil) -> ExplorePage {
+    ExplorePage(requestID: request, products: ids.map(card), nextCursor: next)
+}
+
+/// Holds a call open until the test releases it.
+private final class Gate: Sendable {
+    private let stream: AsyncStream<Void>
+    private let continuation: AsyncStream<Void>.Continuation
+
+    init() {
+        (stream, continuation) = AsyncStream.makeStream()
+    }
+
+    func wait() async {
+        for await _ in stream { return }
+    }
+
+    func open() {
+        continuation.finish()
+    }
+}
+
+/// Waits, yielding, until `condition` holds.
+@MainActor
+private func eventually(_ condition: () -> Bool) async {
+    for _ in 0..<2000 where !condition() {
+        await Task.yield()
+    }
+    #expect(condition())
+}
+
+/// Answers each page call with the next queued handler and records its cursor.
+@MainActor
+private final class FakeExplore: ExploreBackend {
+    var answers: [() async throws -> ExplorePage] = []
+    private(set) var cursors: [String?] = []
+
+    func page(after cursor: String?) async throws -> ExplorePage {
+        cursors.append(cursor)
+        guard !answers.isEmpty else { throw Failed() }
+        return try await answers.removeFirst()()
+    }
+
+    func recordViewed(_ productIDs: [String], requestID: String) async throws {}
+}
+
+@MainActor
+@Suite struct ExploreFeedModelTests {
+    private let backend = FakeExplore()
+
+    private func ids(_ model: ExploreFeedModel) -> [String] { model.products.map(\.id) }
+
+    @Test func pagesThroughOneRankingWithoutRepeats() async {
+        backend.answers = [{ page("r1", ["a", "b"], next: "c1") }, { page("r1", ["b", "c"]) }]
+        let model = ExploreFeedModel(backend: backend)
+
+        await model.loadIfNeeded()
+        await model.loadMore()
+        await model.loadMore()
+
+        #expect(ids(model) == ["a", "b", "c"])
+        #expect(backend.cursors == [nil, "c1"])
+        #expect(!model.hasMore)
+    }
+
+    @Test func refreshRanksAgainAndReplacesTheFeed() async {
+        backend.answers = [{ page("r1", ["a", "b"], next: "c1") }, { page("r2", ["c", "a"]) }]
+        let model = ExploreFeedModel(backend: backend)
+
+        await model.loadIfNeeded()
+        await model.refresh()
+
+        #expect(ids(model) == ["c", "a"])
+        #expect(model.requestID(for: "a") == "r2")
+        #expect(backend.cursors == [nil, nil])
+    }
+
+    @Test func failedRefreshKeepsTheFeedAndItsNextPage() async {
+        backend.answers = [{ page("r1", ["a"], next: "c1") }, { throw Failed() }, { page("r1", ["b"]) }]
+        let model = ExploreFeedModel(backend: backend)
+
+        await model.loadIfNeeded()
+        await model.refresh()
+
+        #expect(model.phase == .loaded)
+        #expect(ids(model) == ["a"])
+        #expect(model.toast?.message == ExploreFeedModel.refreshFailedMessage)
+
+        await model.loadMore()
+        #expect(ids(model) == ["a", "b"])
+    }
+
+    @Test func failedFirstLoadCanBeRetried() async {
+        backend.answers = [{ throw Failed() }, { page("r1", ["a"]) }]
+        let model = ExploreFeedModel(backend: backend)
+
+        await model.loadIfNeeded()
+        #expect(model.phase == .failed)
+        #expect(model.toast == nil)
+
+        await model.refresh()
+        #expect(model.phase == .loaded)
+    }
+
+    @Test func expiredRankingMidScrollKeepsWhatIsShownAndAddsOnlyNewProducts() async {
+        backend.answers = [
+            { page("r1", ["a", "b"], next: "c1") },
+            { throw ExploreError.feedExpired },
+            { page("r2", ["b", "a"], next: "c2") },
+            { page("r2", ["a", "c"], next: "c3") },
+        ]
+        let model = ExploreFeedModel(backend: backend)
+
+        await model.loadIfNeeded()
+        await model.loadMore()
+
+        #expect(ids(model) == ["a", "b", "c"])
+        #expect(model.requestID(for: "a") == "r1")
+        #expect(model.requestID(for: "c") == "r2")
+        #expect(backend.cursors == [nil, "c1", nil, "c2"])
+        #expect(model.hasMore)
+        #expect(!model.loadMoreFailed)
+    }
+
+    @Test func failedPageKeepsTheFeedAndRetries() async {
+        backend.answers = [{ page("r1", ["a"], next: "c1") }, { throw Failed() }, { page("r1", ["b"]) }]
+        let model = ExploreFeedModel(backend: backend)
+
+        await model.loadIfNeeded()
+        await model.loadMore()
+        #expect(model.loadMoreFailed)
+        #expect(ids(model) == ["a"])
+
+        await model.loadMore()
+        #expect(!model.loadMoreFailed)
+        #expect(ids(model) == ["a", "b"])
+    }
+
+    @Test func pageFromBeforeARefreshIsDroppedAndTheNewFeedStillPages() async {
+        let gate = Gate()
+        backend.answers = [
+            { page("r1", ["a"], next: "c1") },
+            { await gate.wait(); return page("r1", ["old"]) },
+            { page("r2", ["n"], next: "c2") },
+            { page("r2", ["m"]) },
+        ]
+        let model = ExploreFeedModel(backend: backend)
+        await model.loadIfNeeded()
+
+        let stale = Task { await model.loadMore() }
+        await eventually { backend.cursors.count == 2 }
+        await model.refresh()
+        await model.loadMore()
+        gate.open()
+        await stale.value
+
+        #expect(ids(model) == ["n", "m"])
+    }
+
+    @Test func onlyTheLatestOverlappingRefreshCounts() async {
+        let gate = Gate()
+        backend.answers = [{ await gate.wait(); return page("r1", ["old"]) }, { page("r2", ["new"]) }]
+        let model = ExploreFeedModel(backend: backend)
+
+        let first = Task { await model.refresh() }
+        await eventually { backend.cursors.count == 1 }
+        await model.refresh()
+        gate.open()
+        await first.value
+
+        #expect(ids(model) == ["new"])
+    }
+}
+
+@MainActor
+@Suite struct ViewedCardsTests {
+    /// Records batches, failing while `fails` is set.
+    @MainActor
+    private final class Log {
+        var batches: [(request: String, ids: [String])] = []
+        var fails = false
+        var events: [[String: Int]] = []
+    }
+
+    private let log = Log()
+
+    private func makeCards() -> ViewedCards {
+        ViewedCards(delay: .seconds(60), send: { [log] ids, request in
+            if log.fails { throw Failed() }
+            log.batches.append((request, ids))
+        }, capture: { [log] _, properties in log.events.append(properties) })
+    }
+
+    @Test func sendsEachCardOncePerRankingGroupedByRanking() async {
+        let cards = makeCards()
+        cards.record("a", requestID: "r1")
+        cards.record("a", requestID: "r1")
+        cards.record("a", requestID: "r2")
+        cards.record("b", requestID: "r1")
+        await cards.flush()
+        cards.record("b", requestID: "r1")
+        await cards.flush()
+
+        #expect(log.batches.map(\.request) == ["r1", "r2"])
+        #expect(log.batches.map(\.ids) == [["a", "b"], ["a"]])
+        #expect(log.events == [["count": 2], ["count": 1]])
+    }
+
+    @Test func aFullBatchIsSentWithoutWaiting() async {
+        let cards = makeCards()
+        for index in 0..<ViewedCards.batchSize { cards.record("\(index)", requestID: "r1") }
+
+        await eventually { log.batches.count == 1 }
+        #expect(log.batches.first?.ids.count == ViewedCards.batchSize)
+    }
+
+    @Test func aFailedBatchIsSentAgainLater() async {
+        let cards = makeCards()
+        log.fails = true
+        cards.record("a", requestID: "r1")
+        await cards.flush()
+        log.fails = false
+        cards.record("b", requestID: "r1")
+        await cards.flush()
+
+        #expect(log.batches.map(\.ids) == [["a", "b"]])
+    }
+}

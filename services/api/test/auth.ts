@@ -174,13 +174,24 @@ export const webOrigin = "https://web.tag.test";
  * @param db - The test database.
  * @param mock - The provider mock whose Apple key signs client secrets.
  * @param overrides - Sign-in settings to replace.
- * @param deps - The photo store, username check limiter and whether to mount developer-only routes.
+ * @param deps - The photo store, the rate limiters and whether to mount developer-only routes.
  */
 export function testApp(
   db: Db,
   mock?: ProviderMock,
   overrides: Partial<AuthConfig> = {},
-  deps: Partial<Pick<AppDeps, "photos" | "usernameLimiter" | "devRoutes">> = {},
+  deps: Partial<
+    Pick<
+      AppDeps,
+      | "photos"
+      | "usernameLimiter"
+      | "searchLimiter"
+      | "suggestionsLimiter"
+      | "userSearchLimiter"
+      | "friendRequestLimiter"
+      | "devRoutes"
+    >
+  > = {},
 ) {
   const config: AuthConfig = {
     secret: testSecret,

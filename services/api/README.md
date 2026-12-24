@@ -90,12 +90,34 @@ Per [Tech Spec §3 and §5.3](https://linear.app/sahbuilds/document/mvp-tech-spe
 - `DELETE /v1/me` deletes the account. For Sign in with Apple users with a stored refresh token, it first revokes the token at Apple once per configured client id: the bundle id and the Services ID, since the token may come from either sign-in. Then it deletes the user row, which cascades to everything else, and then every object under `u/<userId>/` in the images bucket. Deletion goes ahead only when every revoke answers revoked or `invalid_grant`, which means the token was already revoked or has expired. A token that won't decrypt is treated as no token. Missing Apple settings, or any other Apple `4xx` such as `invalid_client`, answer `500 apple_misconfigured`. Apple failing or timing out answers `503 apple_unavailable`. A profile photo with no bucket configured answers `503 photo_unavailable`. All three keep the account. A bucket failure after the row is gone is logged with the user id, and the call still answers `204`.
 - `POST /v1/me/photo` with `contentType` (`image/jpeg`, `image/png`, `image/heic`) and the exact `contentLength` (at most 5 MB) returns a `key` (`u/<userId>/<32 hex>`) and a pre-signed `PUT` to `<key>/original` in the images bucket, valid for 10 minutes. The type, size and cache lifetime are signed, so send `headers` as given. After the upload, `PATCH /v1/me` with `photoKey`: the API checks the key is the user's own and `<key>/original` exists (`422 photo_not_found`), then queues a `profile_photo` job. The pipeline worker writes square WebP sizes, and `img` serves them at `/<photoKey>/<96|240|480>.webp`; `original` is never served. Everything a user uploaded is under `u/<userId>/`.
 
+### Friend routes
+
+Per [Product Spec §3](https://linear.app/sahbuilds/document/mvp-product-spec-0932d2131439) and [Tech Spec §5.3](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de). All need a session. Other people appear as `UserCard` (`id`, `username`, `name`, `photoKey`); friends as `Friend`, which adds `pronouns`. Only profiles past the `profile` onboarding step can be found, send or receive requests, or appear in request lists (`src/friends.ts`, `findableProfile`). Friendship checks and user cards come from `src/authz.ts` (`isFriendOf`, `ProfileCard`).
+
+- `POST /v1/friend-requests` with exactly one of `username` or `userId` returns `201` with the new `FriendRequest`, or `200` with yours when it still shows as Requested (pending, or silently declined). `409 profile_required`, `409 already_friends`, `409 request_received` (with their `requestId`), `422 cannot_add_self`, `404 user_not_found`. 30 an hour per user, then `429`.
+- `GET /v1/friend-requests` returns `incoming` (pending, to you) and `outgoing` (yours that show as Requested, declined ones included).
+- `POST /v1/friend-requests/{id}/accept` (returns the new `friend`) and `…/decline` (silent) work for the recipient while pending; `DELETE /v1/friend-requests/{id}` cancels yours while it shows as Requested. Otherwise `404 request_not_found`.
+- `GET /v1/friends` lists friends by name. `DELETE /v1/friends/{userId}` unfriends silently and always answers `204`.
+- `GET /v1/users/search?q=` matches username prefixes (case and a leading `@` ignored), up to 20, exact match first, never you. Each result has `connection` (`none`, `requested`, `incoming`, `friend`) and the open `requestId`. 60 a minute per user, then `429`.
+
+Only the latest request of a pair decides `requested` or `incoming`, so an accepted request that was later unfriended, or a cancelled one, leaves both at `none`. Blocking isn't in MVP (Q7).
+
 ### Product routes
 
 Both return the `ProductCard` shape (`src/routes/product-card.ts`): `id`, `title`, `brand`, `store`, `priceCents`, `currency`, `image` (key, size, blurhash), `tagged` and `available`.
 
 - `GET /v1/dev/products` lists up to 100 listed seed products for the iOS app's developer-only Explore screen.
 - `GET /v1/products/{id}` returns `ProductDetail` for Tag detail: the card plus `extraImages`, `department`, `fitNote`, `outPath` (the View at [store] link, `/v1/out/{id}?s=detail`) and `styleLabel` (null until the viewer has tagged it). Unlisted products stay readable; an unknown id answers `404`.
+
+### Search routes
+
+Per [Tech Spec §5.6](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de) and [Product Spec §4.5](https://linear.app/sahbuilds/document/mvp-product-spec-0932d2131439). All need a session. Queries are in `src/search.ts`.
+
+- **Matching:** listed products only. Every word of `q` (up to 8) must match `products.search` (full text, `english`: title and brand weight A, store and product type B, visible and hidden label names C) or, for typos, `products.search_text` by `pg_trgm` word similarity, and at least one word must be searchable: a query of only stop words (`the`) or punctuation matches nothing. Triggers from `db/migrations` keep both columns current when the pipeline writes products or renames a label or changes its status; nothing in the API or pipeline writes them.
+- `GET /v1/search?q=&dept=&price=&price_min=&price_max=&sort=&cursor=&limit=` returns `products` (cards with `tagged` for the viewer), `total` and `nextCursor`. `dept` is comma-separated (`men`, `women`, `unisex`; any of). Price is a preset (`under_50`, `50_100`, `100_200`, `200_plus`) or an inclusive cents range, not both. Sorts: `relevance` (`ts_rank` plus trigram similarity, rounded to 2 decimals, then the viewer's decayed label taste, then id), `price_asc`, `price_desc`, `newest`. Cursors stop before offset 9999 (`nextCursor` is null from there). A plain search (first page, no filters, default sort) with results counts the normalized query in `search_queries`, at most once per person per query per UTC day, remembered in memory per replica (no user id is stored; queries over 60 characters aren't stored).
+- `GET /v1/search/count` takes the same filters and returns `count`, equal to `total`.
+- `GET /v1/search/suggestions` returns visible `styles` by name and up to 8 `popular` queries: searched at least 3 times in the last 30 days, not a visible style's name, and still matching a listed product, checked 4 at a time.
+- Search and count share a limit of 120 a minute per user, and suggestions have 60 a minute per user, counted in memory per replica, then `429` with `Retry-After`.
 
 ### Out route
 

@@ -256,6 +256,7 @@ class Products(BaseModel):
     label_failures: int
     label_failed_at: datetime | None
     text_imported_at: datetime | None
+    search_text: str | None
 
 
 class Profiles(BaseModel):
@@ -279,6 +280,14 @@ class PushTokens(BaseModel):
     user_id: UUID
     env: Literal["sandbox", "production"]
     updated_at: datetime
+
+
+class SearchQueries(BaseModel):
+    """A row of `search_queries`."""
+
+    query: str
+    day: datetime
+    searches: int
 
 
 class Session(BaseModel):

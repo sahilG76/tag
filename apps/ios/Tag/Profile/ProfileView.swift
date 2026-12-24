@@ -5,12 +5,13 @@ import SwiftUI
 /// With no boards yet, Boards is the empty profile.
 struct ProfileView: View {
     @Environment(APIStore.self) private var api
+    @Environment(BoardsModel.self) private var boards
 
     /// Opens the Explore tab.
     let browseExplore: () -> Void
 
     var body: some View {
-        ProfileScreen(backend: APIBoardsBackend(client: api.client), browseExplore: browseExplore)
+        ProfileScreen(backend: APIBoardsBackend(client: api.client), boards: boards, browseExplore: browseExplore)
             .id(api.environment.baseURL)
     }
 }
@@ -34,9 +35,10 @@ struct ProfileScreen: View {
 
     @Environment(APIStore.self) private var api
     @Environment(SessionModel.self) private var session
+    @Environment(TagStore.self) private var tagStore
     @State private var profile: AccountProfile?
-    @State private var boards: BoardsModel
     @State private var tags: SavedTagsModel
+    private let boards: BoardsModel
     @State private var path = NavigationPath()
     @State private var section: ProfileSection = .boards
     @State private var naming = false
@@ -44,10 +46,14 @@ struct ProfileScreen: View {
     @AppStorage("layout.boards") private var boardsLayout: GridLayout = .default
     @AppStorage("layout.tags") private var tagsLayout: GridLayout = .default
 
-    init(backend: any BoardsBackend, browseExplore: @escaping () -> Void) {
+    /// - Parameters:
+    ///   - backend: The boards API.
+    ///   - boards: The viewer's boards, shared with the save sheet.
+    ///   - browseExplore: Opens the Explore tab.
+    init(backend: any BoardsBackend, boards: BoardsModel, browseExplore: @escaping () -> Void) {
         self.backend = backend
+        self.boards = boards
         self.browseExplore = browseExplore
-        _boards = State(initialValue: BoardsModel(backend: backend))
         _tags = State(initialValue: SavedTagsModel(backend: backend))
     }
 
@@ -65,13 +71,13 @@ struct ProfileScreen: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .profileToast($boards.toast, bottomInset: 72)
             .navigationDestination(for: BoardSummary.self) { board in
                 BoardView(
                     board: board,
                     backend: backend,
                     sharePrompt: SharePrompt(accountID: session.userID?.uuidString.lowercased()),
                     changed: boards.update,
+                    productsChanged: tagStore.boardsChanged(forProducts:),
                     browseExplore: browseExplore
                 )
             }
@@ -90,6 +96,7 @@ struct ProfileScreen: View {
         .task { profile = try? await APIAccountBackend(api: api).profile() }
         .task { await boards.load() }
         .task { await tags.load() }
+        .onChange(of: tagStore.revision) { Task { await tags.load() } }
         .onChange(of: path.count) { _, count in
             guard count == 0 else { return }
             Task {
@@ -385,8 +392,12 @@ private struct EmptyProfileCard: View {
 }
 
 #Preview {
+    let api = APIStore()
+    let tags = TagStore.live(api: api, accountID: nil)
     ProfileView {}
-        .environment(APIStore())
-        .environment(SessionModel(backend: APISessionBackend(api: APIStore())))
+        .environment(api)
+        .environment(SessionModel(backend: APISessionBackend(api: api)))
+        .environment(tags)
+        .environment(tags.boards)
         .preferredColorScheme(.dark)
 }

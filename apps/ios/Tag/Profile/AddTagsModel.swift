@@ -62,6 +62,12 @@ final class AddTagsModel {
         }
     }
 
+    /// The picked Tags, in the order they were picked.
+    var selectedTags: [SavedTag] {
+        let byID = Dictionary(tags.tags.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return selection.compactMap { byID[$0] }
+    }
+
     /// The add button's title: `Add 3`, or `Select Tags to add` with nothing picked.
     var addTitle: String {
         selection.isEmpty ? "Select Tags to add" : "Add \(selection.count)"

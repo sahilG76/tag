@@ -74,5 +74,5 @@ struct ProductCardView: View {
     }
     .padding()
     .background(Theme.colors.ground)
-    .environment(TagStore(backend: APITaggingBackend(api: APIStore())))
+    .environment(TagStore.live(api: APIStore(), accountID: nil))
 }

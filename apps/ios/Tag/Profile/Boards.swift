@@ -100,6 +100,9 @@ struct SavedTag: Identifiable, Hashable, Sendable {
     /// The ids of the boards it is on.
     let boardIDs: [String]
 
+    /// The product's id.
+    var productID: String { product.id }
+
     /// Where the Tag lives: `In Summer linen`, `In 2 boards` or `Not on a board`.
     var whereLabel: String {
         switch boardNames.count {

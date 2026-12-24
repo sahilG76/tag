@@ -6,6 +6,7 @@ import SwiftUI
 /// ✕ takes one off the board.
 struct BoardView: View {
     @State private var model: BoardModel
+    @Environment(TagStore.self) private var tags
     @State private var addingTags = false
     @AppStorage("layout.board") private var layout: GridLayout = .default
 
@@ -20,15 +21,19 @@ struct BoardView: View {
     ///   - backend: The boards API.
     ///   - sharePrompt: Records the one-time "Share with friends?" prompt for the signed-in account.
     ///   - changed: Told the board each time it changes.
+    ///   - productsChanged: Told the products whose Tags joined or left the board, once confirmed.
     ///   - browseExplore: Opens the Explore tab.
     init(
         board: BoardSummary,
         backend: any BoardsBackend,
         sharePrompt: SharePrompt,
         changed: @escaping (BoardSummary) -> Void,
+        productsChanged: @escaping ([String]) -> Void,
         browseExplore: @escaping () -> Void
     ) {
-        _model = State(initialValue: BoardModel(board: board, backend: backend, sharePrompt: sharePrompt))
+        _model = State(initialValue: BoardModel(
+            board: board, backend: backend, sharePrompt: sharePrompt, productsChanged: productsChanged
+        ))
         self.backend = backend
         self.changed = changed
         self.browseExplore = browseExplore
@@ -45,13 +50,14 @@ struct BoardView: View {
         .navigationBarBackButtonHidden(model.isEditing)
         .toolbarVisibility(.hidden, for: .tabBar)
         .toolbar { toolbar }
-        .profileToast($model.toast, bottomInset: 72)
+        .postingToasts(model.toast, to: tags)
         .task { await model.load() }
         .refreshable { await model.load() }
         .onChange(of: model.board) { _, board in changed(board) }
+        .onChange(of: tags.revision) { Task { await model.load() } }
         .sheet(isPresented: $addingTags) {
-            AddTagsView(board: model.board, backend: backend, browseExplore: browseExplore) { tagIDs in
-                Task { await model.add(tagIDs) }
+            AddTagsView(board: model.board, backend: backend, browseExplore: browseExplore) { picked in
+                Task { await model.add(picked) }
             }
         }
         .alert("Share with friends?", isPresented: $model.offersShare) {

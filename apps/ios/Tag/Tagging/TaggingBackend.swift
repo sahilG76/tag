@@ -10,21 +10,6 @@ enum TagSource: String, Sendable {
     case detail
 }
 
-/// One of the viewer's boards as the save sheet lists it.
-struct BoardChoice: Identifiable, Equatable, Sendable {
-    let id: String
-    let name: String
-    /// The board's first cover photo, for the row's thumbnail.
-    let cover: ProductImage?
-}
-
-/// The viewer's Tag of one product: its id and the boards it is on.
-struct SavedTag: Equatable, Sendable {
-    let id: String
-    let productID: String
-    let boardIDs: [String]
-}
-
 /// Why a tagging call failed.
 enum TaggingError: Error, Equatable {
     case unexpectedResponse
@@ -35,8 +20,6 @@ enum TaggingError: Error, Equatable {
 /// The Tag and board calls the Tag button and save sheet make.
 @MainActor
 protocol TaggingBackend {
-    /// The viewer's boards, most recently changed first.
-    func boards() async throws -> [BoardChoice]
     /// Finds the viewer's Tag of a product by paging through their Tags.
     ///
     /// - Parameter productID: The product.
@@ -68,17 +51,12 @@ protocol TaggingBackend {
     ///
     /// - Parameter name: The board's name.
     /// - Returns: The new board.
-    func createBoard(name: String) async throws -> BoardChoice
+    func createBoard(name: String) async throws -> BoardSummary
 }
 
 /// The live ``TaggingBackend`` on the current ``APIStore`` environment.
 struct APITaggingBackend: TaggingBackend {
     let api: APIStore
-
-    func boards() async throws -> [BoardChoice] {
-        guard case .ok(let ok) = try await api.client.listMyBoards() else { throw TaggingError.unexpectedResponse }
-        return try ok.body.json.boards.map(BoardChoice.init)
-    }
 
     func savedTag(productID: String) async throws -> SavedTag? {
         var cursor: String?
@@ -138,26 +116,10 @@ struct APITaggingBackend: TaggingBackend {
         }
     }
 
-    func createBoard(name: String) async throws -> BoardChoice {
+    func createBoard(name: String) async throws -> BoardSummary {
         guard case .created(let created) = try await api.client.postBoard(body: .json(.init(name: name))) else {
             throw TaggingError.unexpectedResponse
         }
-        return BoardChoice(try created.body.json)
-    }
-}
-
-extension BoardChoice {
-    init(_ board: Components.Schemas.Board) {
-        self.init(
-            id: board.id,
-            name: board.name,
-            cover: board.cover.first.map { ProductImage(key: $0.key, width: $0.width, height: $0.height, blurhash: $0.blurhash) }
-        )
-    }
-}
-
-extension SavedTag {
-    init(_ tag: Components.Schemas.Tag) {
-        self.init(id: tag.id, productID: tag.product.id, boardIDs: tag.boards.map(\.id))
+        return BoardSummary(try created.body.json)
     }
 }

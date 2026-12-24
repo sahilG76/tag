@@ -27,7 +27,7 @@ final class BoardModel {
     private(set) var phase: Phase = .loading
     /// Edit mode: drag to reorder, ✕ removes from this board.
     var isEditing = false
-    var toast: ProfileToast?
+    var toast: TagStore.Toast?
     /// Whether the one-time "Share with friends?" prompt is up.
     var offersShare = false
 
@@ -36,6 +36,7 @@ final class BoardModel {
 
     @ObservationIgnored private let backend: any BoardsBackend
     @ObservationIgnored private let sharePrompt: SharePrompt
+    @ObservationIgnored private let productsChanged: ([String]) -> Void
     @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private var itemsVersion = 0
     @ObservationIgnored private var itemWritesInFlight = 0
@@ -47,11 +48,20 @@ final class BoardModel {
     ///   - backend: The boards API.
     ///   - sharePrompt: Records the one-time "Share with friends?" prompt.
     ///   - retryDelay: The wait between Tag move attempts.
-    init(board: BoardSummary, backend: any BoardsBackend, sharePrompt: SharePrompt, retryDelay: Duration = .seconds(1)) {
+    ///   - productsChanged: Told the products whose Tags joined or left this board, once the server confirms it, so the
+    ///     save sheet forgets the boards it knew for them.
+    init(
+        board: BoardSummary,
+        backend: any BoardsBackend,
+        sharePrompt: SharePrompt,
+        retryDelay: Duration = .seconds(1),
+        productsChanged: @escaping ([String]) -> Void = { _ in }
+    ) {
         summary = board
         visibility = LatestWrite(confirmed: board.visibility)
         self.backend = backend
         self.sharePrompt = sharePrompt
+        self.productsChanged = productsChanged
         self.retryDelay = retryDelay
     }
 
@@ -215,6 +225,7 @@ final class BoardModel {
             toast = .failure("Couldn't remove \(removed.product.title) — try again")
             return
         }
+        productsChanged([removed.product.id])
         await refreshCover()
     }
 
@@ -223,12 +234,13 @@ final class BoardModel {
     /// Shows "Added N Tags", and when they are the account's first Tags on a board and the board is private, the
     /// "Share with friends?" prompt (Q6).
     ///
-    /// - Parameter tagIDs: The picked Tags, in the order to add them.
-    func add(_ tagIDs: [String]) async {
-        guard !tagIDs.isEmpty else { return }
+    /// - Parameter picked: The picked Tags, in the order to add them.
+    func add(_ picked: [SavedTag]) async {
+        guard !picked.isEmpty else { return }
         let previousCount = summary.tagCount
         do {
-            let added = try await backend.addTags(tagIDs, to: summary.id)
+            let added = try await backend.addTags(picked.map(\.id), to: summary.id)
+            productsChanged(picked.map(\.productID))
             toast = .success(added == 1 ? "Added 1 Tag" : "Added \(added) Tags")
             await load()
             let boardID = summary.id

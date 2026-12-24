@@ -7,13 +7,17 @@ private struct CallFailed: Error {}
 
 /// Behaves like the API: one Tag per product, `PUT` on a missing Tag is a 404, a second `POST` keeps the Tag's boards
 /// and adds the picked ones. Calls can be held open with ``hold(_:)`` or made to fail once with ``failOnce``.
+///
+/// It also serves Profile's board calls from the same Tags, so the save sheet and Profile share one server.
 @MainActor
-private final class FakeTaggingBackend: TaggingBackend {
-    var boardList = [BoardChoice(id: "b1", name: "Summer linen", cover: nil), BoardChoice(id: "b2", name: "Desk setup", cover: nil)]
+private final class FakeTaggingBackend: TaggingBackend, BoardsBackend {
+    var boardList = [summer, desk]
     var saved: [String: SavedTag] = [:]
     /// Calls that fail once, by name: `boards`, `savedTag`, `tag`, `setBoards`, `remove` or `createBoard`.
     var failOnce: Set<String> = []
     private(set) var calls: [String] = []
+    /// The calls other than reloading the boards list, which follows every confirmed save or removal.
+    var taggingCalls: [String] { calls.filter { $0 != "boards" } }
     private var held: Set<String> = []
     private var waiting: [String: CheckedContinuation<Void, Never>] = [:]
     private var nextID = 0
@@ -31,10 +35,49 @@ private final class FakeTaggingBackend: TaggingBackend {
         waiting[name] != nil
     }
 
-    func boards() async throws -> [BoardChoice] {
+    func boards(sort: BoardSort) async throws -> [BoardSummary] {
         calls.append("boards")
         try await step("boards")
-        return boardList
+        return boardList.map { board in
+            var counted = board
+            counted.tagCount = saved.values.filter { $0.boardIDs.contains(board.id) }.count
+            return counted
+        }
+    }
+
+    func setVisibility(_ visibility: BoardVisibility, of boardID: String) async throws -> BoardSummary {
+        calls.append("visibility \(boardID) \(visibility.rawValue)")
+        guard let index = boardList.firstIndex(where: { $0.id == boardID }) else { throw BoardsError.notFound }
+        boardList[index].visibility = visibility
+        return boardList[index]
+    }
+
+    func moveBoard(_ boardID: String, after afterID: String?) async throws {}
+
+    func board(_ boardID: String) async throws -> BoardContents {
+        guard let board = try await boards(sort: .recent).first(where: { $0.id == boardID }) else { throw BoardsError.notFound }
+        let onBoard = saved.values.filter { $0.boardIDs.contains(boardID) }.sorted { $0.id < $1.id }
+        return BoardContents(board: board, items: onBoard.map { BoardItem(id: $0.id, product: $0.product) })
+    }
+
+    func addTags(_ tagIDs: [String], to boardID: String) async throws -> Int {
+        calls.append("addTags \(tagIDs) \(boardID)")
+        for (productID, tag) in saved where tagIDs.contains(tag.id) && !tag.boardIDs.contains(boardID) {
+            saved[productID] = makeTag(id: tag.id, productID: productID, boardIDs: tag.boardIDs + [boardID])
+        }
+        return tagIDs.count
+    }
+
+    func removeTag(_ tagID: String, from boardID: String) async throws {
+        calls.append("removeFromBoard \(tagID) \(boardID)")
+        guard let (productID, tag) = saved.first(where: { $0.value.id == tagID }) else { throw BoardsError.notFound }
+        saved[productID] = makeTag(id: tagID, productID: productID, boardIDs: tag.boardIDs.filter { $0 != boardID })
+    }
+
+    func moveTag(_ tagID: String, on boardID: String, after afterID: String?) async throws {}
+
+    func tags(after cursor: String?) async throws -> SavedTagsPage {
+        SavedTagsPage(tags: saved.values.sorted { $0.id < $1.id }, nextCursor: nil)
     }
 
     func savedTag(productID: String) async throws -> SavedTag? {
@@ -47,12 +90,12 @@ private final class FakeTaggingBackend: TaggingBackend {
         calls.append("tag \(productID) \(boardIDs) \(source.rawValue)")
         try await step("tag")
         if let existing = saved[productID] {
-            let tag = SavedTag(id: existing.id, productID: productID, boardIDs: APITaggingBackend.merge(existing: existing.boardIDs, picked: boardIDs))
+            let tag = makeTag(id: existing.id, productID: productID, boardIDs: APITaggingBackend.merge(existing: existing.boardIDs, picked: boardIDs))
             saved[productID] = tag
             return tag
         }
         nextID += 1
-        let tag = SavedTag(id: "t\(nextID)", productID: productID, boardIDs: boardIDs)
+        let tag = makeTag(id: "t\(nextID)", productID: productID, boardIDs: boardIDs)
         saved[productID] = tag
         return tag
     }
@@ -61,7 +104,7 @@ private final class FakeTaggingBackend: TaggingBackend {
         calls.append("setBoards \(tagID) \(boardIDs)")
         try await step("setBoards")
         guard let existing = saved.values.first(where: { $0.id == tagID }) else { throw TaggingError.tagNotFound }
-        let tag = SavedTag(id: tagID, productID: existing.productID, boardIDs: boardIDs)
+        let tag = makeTag(id: tagID, productID: existing.productID, boardIDs: boardIDs)
         saved[existing.productID] = tag
         return tag
     }
@@ -72,10 +115,10 @@ private final class FakeTaggingBackend: TaggingBackend {
         if let productID = saved.first(where: { $0.value.id == tagID })?.key { saved[productID] = nil }
     }
 
-    func createBoard(name: String) async throws -> BoardChoice {
+    func createBoard(name: String) async throws -> BoardSummary {
         calls.append("createBoard \(name)")
         try await step("createBoard")
-        let board = BoardChoice(id: "new-\(name)", name: name, cover: nil)
+        let board = BoardSummary(id: "new-\(name)", name: name, visibility: .private, tagCount: 0, cover: [])
         boardList.insert(board, at: 0)
         return board
     }
@@ -92,8 +135,12 @@ private func product(_ id: String = "p1", tagged: Bool = false, available: Bool 
     ProductCard(id: id, title: "Linen camp shirt", store: "Field Supply", price: "$68.00", image: nil, available: available, tagged: tagged)
 }
 
-private let summer = BoardChoice(id: "b1", name: "Summer linen", cover: nil)
-private let desk = BoardChoice(id: "b2", name: "Desk setup", cover: nil)
+private let summer = BoardSummary(id: "b1", name: "Summer linen", visibility: .private, tagCount: 0, cover: [])
+private let desk = BoardSummary(id: "b2", name: "Desk setup", visibility: .private, tagCount: 0, cover: [])
+
+private func makeTag(id: String, productID: String, boardIDs: [String]) -> SavedTag {
+    SavedTag(id: id, product: product(productID), boardNames: boardIDs, boardIDs: boardIDs)
+}
 
 @MainActor
 @Suite struct TagStoreTests {
@@ -105,7 +152,12 @@ private let desk = BoardChoice(id: "b2", name: "Desk setup", cover: nil)
         let suite = "TagStoreTests-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
-        store = TagStore(backend: backend, defaults: defaults)
+        store = TagStore(
+            backend: backend,
+            boards: BoardsModel(backend: backend, defaults: defaults),
+            sharePrompt: SharePrompt(accountID: nil, defaults: defaults),
+            defaults: defaults
+        )
     }
 
     private func settle(until condition: () -> Bool) async {
@@ -122,7 +174,7 @@ private let desk = BoardChoice(id: "b2", name: "Desk setup", cover: nil)
         while let toast = store.toast { store.dismissToast(toast) }
     }
 
-    private func tag(_ card: ProductCard = product(), to boards: [BoardChoice]) async {
+    private func tag(_ card: ProductCard = product(), to boards: [BoardSummary]) async {
         store.tapTagButton(card, source: .explore)
         store.save(to: boards)
         await settleToast()
@@ -188,7 +240,7 @@ private let desk = BoardChoice(id: "b2", name: "Desk setup", cover: nil)
         #expect(store.sheet == nil)
         #expect(store.isTagged(product()))
         await settleToast()
-        #expect(backend.calls == ["tag p1 [\"b1\"] explore"])
+        #expect(backend.taggingCalls == ["tag p1 [\"b1\"] explore"])
         #expect(store.toast?.message == "Tagged to Summer linen")
         #expect(store.toast?.kind == .success)
         #expect(store.savedTagID(for: "p1") == "t1")
@@ -212,7 +264,7 @@ private let desk = BoardChoice(id: "b2", name: "Desk setup", cover: nil)
         store.save(to: [])
 
         await settleToast()
-        #expect(backend.calls == ["tag p1 [] explore"])
+        #expect(backend.taggingCalls == ["tag p1 [] explore"])
         #expect(store.toast?.message == "Saved to your Tags · private")
         #expect(store.lastUsedBoardIDs == ["b2"])
     }
@@ -223,7 +275,7 @@ private let desk = BoardChoice(id: "b2", name: "Desk setup", cover: nil)
         store.saveToNewBoard(named: "Spring trip", with: [])
 
         await settleToast()
-        #expect(backend.calls == ["createBoard Spring trip", "tag p1 [\"new-Spring trip\"] explore"])
+        #expect(backend.taggingCalls == ["createBoard Spring trip", "tag p1 [\"new-Spring trip\"] explore"])
         #expect(store.toast?.message == "Tagged to Spring trip (new, private)")
     }
 
@@ -264,7 +316,7 @@ private let desk = BoardChoice(id: "b2", name: "Desk setup", cover: nil)
         await settleToast()
         #expect(store.isTagged(product()))
         #expect(backend.calls.filter { $0 == "createBoard Spring trip" }.count == 1)
-        #expect(backend.calls.last == "tag p1 [\"b1\", \"new-Spring trip\"] explore")
+        #expect(backend.taggingCalls.last == "tag p1 [\"b1\", \"new-Spring trip\"] explore")
     }
 
     @Test func editingATagReplacesItsBoards() async {
@@ -275,7 +327,7 @@ private let desk = BoardChoice(id: "b2", name: "Desk setup", cover: nil)
         store.save(to: [desk])
 
         await settleToast()
-        #expect(backend.calls.last == "setBoards t1 [\"b2\"]")
+        #expect(backend.taggingCalls.last == "setBoards t1 [\"b2\"]")
         #expect(store.boardIDs(for: "p1") == ["b2"])
         #expect(store.toast?.message == "Tagged to Desk setup")
     }
@@ -288,26 +340,26 @@ private let desk = BoardChoice(id: "b2", name: "Desk setup", cover: nil)
 
         #expect(!store.isTagged(product()))
         await settleToast()
-        #expect(backend.calls.last == "remove t1")
+        #expect(backend.taggingCalls.last == "remove t1")
         #expect(!store.isTagged(product()))
         #expect(store.savedTagID(for: "p1") == nil)
         #expect(store.toast?.message == "Removed from your Tags")
     }
 
     @Test func removesATagLoadedAsTaggedByFindingItsID() async {
-        backend.saved["p1"] = SavedTag(id: "t9", productID: "p1", boardIDs: ["b1"])
+        backend.saved["p1"] = makeTag(id: "t9", productID: "p1", boardIDs: ["b1"])
         store.tapTagButton(product(tagged: true), source: .explore)
 
         store.removeTag()
 
         await settleToast()
-        #expect(backend.calls == ["savedTag p1", "remove t9"])
+        #expect(backend.taggingCalls == ["savedTag p1", "remove t9"])
         #expect(!store.isTagged(product(tagged: true)))
     }
 
     @Test func aFailedRemoveRollsBack() async {
         backend.failOnce = ["remove"]
-        backend.saved["p1"] = SavedTag(id: "t9", productID: "p1", boardIDs: ["b1"])
+        backend.saved["p1"] = makeTag(id: "t9", productID: "p1", boardIDs: ["b1"])
         store.tapTagButton(product(tagged: true), source: .explore)
 
         store.removeTag()
@@ -320,7 +372,7 @@ private let desk = BoardChoice(id: "b2", name: "Desk setup", cover: nil)
     // MARK: - Confirmed state and ordering
 
     @Test func loadingAnEditedTagKeepsItTaggedAndLearnsItsBoards() async throws {
-        backend.saved["p1"] = SavedTag(id: "t9", productID: "p1", boardIDs: ["b2"])
+        backend.saved["p1"] = makeTag(id: "t9", productID: "p1", boardIDs: ["b2"])
         store.tapTagButton(product(tagged: true), source: .explore)
 
         try await store.loadSavedTag(productID: "p1")
@@ -347,7 +399,7 @@ private let desk = BoardChoice(id: "b2", name: "Desk setup", cover: nil)
 
         await tag(to: [desk])
 
-        #expect(backend.calls.last == "tag p1 [\"b2\"] explore")
+        #expect(backend.taggingCalls.last == "tag p1 [\"b2\"] explore")
         #expect(store.isTagged(product()))
         #expect(store.savedTagID(for: "p1") == "t2")
     }
@@ -360,7 +412,7 @@ private let desk = BoardChoice(id: "b2", name: "Desk setup", cover: nil)
         store.save(to: [desk])
         await settleToast()
 
-        #expect(Array(backend.calls.suffix(2)) == ["setBoards t1 [\"b2\"]", "tag p1 [\"b2\"] explore"])
+        #expect(Array(backend.taggingCalls.suffix(2)) == ["setBoards t1 [\"b2\"]", "tag p1 [\"b2\"] explore"])
         #expect(store.toast?.kind == .success)
         #expect(store.savedTagID(for: "p1") == "t2")
     }
@@ -375,12 +427,12 @@ private let desk = BoardChoice(id: "b2", name: "Desk setup", cover: nil)
         #expect(store.sheet?.mode == .edit)
         store.removeTag()
         #expect(!store.isTagged(product()))
-        #expect(backend.calls == ["tag p1 [\"b1\"] explore"])
+        #expect(backend.taggingCalls == ["tag p1 [\"b1\"] explore"])
 
         backend.release("tag")
         await settle { store.toasts.count == 2 }
 
-        #expect(backend.calls == ["tag p1 [\"b1\"] explore", "remove t1"])
+        #expect(backend.taggingCalls == ["tag p1 [\"b1\"] explore", "remove t1"])
         #expect(backend.saved["p1"] == nil)
         #expect(!store.isTagged(product()))
         #expect(store.toasts.map(\.message) == ["Tagged to Summer linen", "Removed from your Tags"])
@@ -413,7 +465,7 @@ private let desk = BoardChoice(id: "b2", name: "Desk setup", cover: nil)
         await settleToast()
         for _ in 0..<50 { await Task.yield() }
 
-        #expect(backend.calls == ["tag p1 [\"b1\"] explore"])
+        #expect(backend.taggingCalls == ["tag p1 [\"b1\"] explore"])
         #expect(!store.isTagged(product()))
         #expect(store.toasts.map(\.kind) == [.failure])
     }
@@ -467,5 +519,104 @@ private let desk = BoardChoice(id: "b2", name: "Desk setup", cover: nil)
         #expect(APITaggingBackend.merge(existing: ["b1"], picked: []) == ["b1"])
         #expect(APITaggingBackend.merge(existing: ["b1"], picked: ["b2", "b1"]) == ["b1", "b2"])
         #expect(APITaggingBackend.merge(existing: [], picked: ["b2"]) == ["b2"])
+    }
+
+    // MARK: - Profile and the save sheet stay in step
+
+    private func board(_ summary: BoardSummary) -> BoardModel {
+        BoardModel(
+            board: summary,
+            backend: backend,
+            sharePrompt: SharePrompt(accountID: nil, defaults: defaults),
+            retryDelay: .zero,
+            productsChanged: store.boardsChanged(forProducts:)
+        )
+    }
+
+    @Test func aTagTakenOffABoardOnProfileIsNeverPutBackByTheSaveSheet() async throws {
+        await tag(to: [summer])
+        await settle { store.boardIDs(for: "p1") == ["b1"] }
+        let summerBoard = board(summer)
+        await summerBoard.load()
+
+        await summerBoard.remove(try #require(backend.saved["p1"]).id)
+
+        #expect(store.boardIDs(for: "p1") == nil)
+        store.tapTagButton(product(tagged: true), source: .explore)
+        try await store.loadSavedTag(productID: "p1")
+        #expect(store.boardIDs(for: "p1") == [])
+        store.save(to: [])
+        await settle { backend.calls.contains { $0.hasPrefix("setBoards") } }
+        await settle { store.boardIDs(for: "p1") == [] }
+        #expect(backend.saved["p1"]?.boardIDs == [])
+    }
+
+    @Test func aTagAddedToABoardOnProfileShowsCheckedInTheSaveSheet() async throws {
+        await tag(to: [summer])
+        await settle { store.boardIDs(for: "p1") == ["b1"] }
+        let deskBoard = board(desk)
+        await deskBoard.load()
+
+        await deskBoard.add([try #require(backend.saved["p1"])])
+
+        #expect(store.boardIDs(for: "p1") == nil)
+        try await store.loadSavedTag(productID: "p1")
+        #expect(store.boardIDs(for: "p1") == ["b1", "b2"])
+    }
+
+    @Test func aProfileChangeWhileASaveIsOutDropsTheSavesBoardList() async {
+        backend.hold("tag")
+        store.tapTagButton(product(), source: .explore)
+        store.save(to: [summer])
+        await settle { backend.isWaiting("tag") }
+
+        store.boardsChanged(forProducts: ["p1"])
+        backend.release("tag")
+        await settle { store.revision == 1 && store.boardIDs(for: "p1") == nil }
+
+        #expect(store.boardIDs(for: "p1") == nil)
+        #expect(store.savedTagID(for: "p1") != nil)
+    }
+
+    @Test func savesAndRemovalsFromTheSheetRefreshProfile() async {
+        let summerBoard = board(summer)
+        await summerBoard.load()
+        #expect(summerBoard.items.isEmpty)
+
+        await tag(to: [summer])
+        await settle { store.boards.boards.first { $0.id == "b1" }?.tagCount == 1 }
+        #expect(store.revision == 1)
+        await summerBoard.load()
+        #expect(summerBoard.items.map(\.product.id) == ["p1"])
+
+        store.tapTagButton(product(tagged: true), source: .explore)
+        store.removeTag()
+        await settle { store.revision == 2 && store.boards.boards.first { $0.id == "b1" }?.tagCount == 0 }
+        await summerBoard.load()
+        #expect(summerBoard.items.isEmpty)
+    }
+
+    @Test func theFirstTagSavedFromTheSheetOffersToShareItsBoardOnce() async {
+        let store = TagStore(
+            backend: backend,
+            boards: BoardsModel(backend: backend, defaults: defaults),
+            sharePrompt: SharePrompt(accountID: "u1", defaults: defaults),
+            defaults: defaults
+        )
+        await store.loadBoards()
+
+        store.tapTagButton(product(), source: .explore)
+        store.save(to: [summer])
+        await settle { store.shareOffer != nil }
+        #expect(store.shareOffer?.id == "b1")
+        await store.shareOfferedBoard()
+        #expect(backend.calls.contains("visibility b1 friends"))
+        #expect(store.boards.boards.first { $0.id == "b1" }?.visibility == .friends)
+
+        store.tapTagButton(product("p2"), source: .explore)
+        store.save(to: [desk])
+        await settle { store.revision == 2 }
+        for _ in 0..<50 { await Task.yield() }
+        #expect(store.shareOffer == nil)
     }
 }

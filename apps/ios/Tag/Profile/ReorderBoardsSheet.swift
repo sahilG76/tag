@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Reorders boards in the Custom order: drag a board's handle to move it, then Done.
 struct ReorderBoardsSheet: View {
-    @Bindable var model: BoardsModel
+    let model: BoardsModel
 
     @Environment(\.dismiss) private var dismiss
 
@@ -40,7 +40,6 @@ struct ReorderBoardsSheet: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .profileToast($model.toast)
         }
     }
 }

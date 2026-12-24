@@ -25,7 +25,7 @@ final class BoardsModel {
     private(set) var sort: BoardSort
     /// The order the boards on screen are in, once any have loaded.
     private(set) var loadedSort: BoardSort?
-    var toast: ProfileToast?
+    var toast: TagStore.Toast?
 
     private var confirmedBoards: [BoardSummary] = []
     private var visibilities: [String: LatestWrite<BoardVisibility>] = [:]
@@ -129,11 +129,19 @@ final class BoardsModel {
     /// - Returns: The new board, or `nil` when it couldn't be made.
     func create(name: String) async -> BoardSummary? {
         guard let board = try? await backend.createBoard(name: name) else { return nil }
+        insert(created: board)
+        Analytics.capture(.boardCreated)
+        return board
+    }
+
+    /// Puts a board created elsewhere, such as from the save sheet, first in the list.
+    ///
+    /// - Parameter board: The new board.
+    func insert(created board: BoardSummary) {
+        guard !confirmedBoards.contains(where: { $0.id == board.id }) else { return }
         visibilities[board.id] = LatestWrite(confirmed: board.visibility)
         confirmedBoards.insert(board, at: 0)
         phase = .loaded
-        Analytics.capture(.boardCreated)
-        return board
     }
 
     // MARK: - Visibility
@@ -145,9 +153,19 @@ final class BoardsModel {
     /// - Parameter boardID: The board to switch.
     func toggleVisibility(of boardID: String) async {
         guard let board = boards.first(where: { $0.id == boardID }) else { return }
+        await setVisibility(board.visibility.toggled, of: boardID)
+    }
+
+    /// Shows a board's visibility at once with its toast, then saves it, such as from the "Share with friends?"
+    /// prompt. A failed save puts back only that board's confirmed visibility.
+    ///
+    /// - Parameters:
+    ///   - value: The visibility the person wants.
+    ///   - boardID: The board.
+    func setVisibility(_ value: BoardVisibility, of boardID: String) async {
+        guard let board = boards.first(where: { $0.id == boardID }), board.visibility != value else { return }
         let writer = visibilities[boardID] ?? LatestWrite(confirmed: board.visibility)
         visibilities[boardID] = writer
-        let value = board.visibility.toggled
         toast = .success(value.toast(boardName: board.name))
         let backend = backend
         await writer.request(value) { wanted in

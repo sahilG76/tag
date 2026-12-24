@@ -468,7 +468,7 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
         let model = await loadedModel(backend, items: [], prompt: SharePrompt(accountID: "u1", defaults: defaults))
         backend.onBoard = { BoardContents(board: summary(count: 2), items: items(["a", "b"])) }
 
-        await model.add(["a", "b"])
+        await model.add([tag("a"), tag("b")])
 
         #expect(model.toast?.message == "Added 2 Tags")
         #expect(model.offersShare)

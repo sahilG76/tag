@@ -48,9 +48,32 @@ struct ToastView: View {
 }
 
 extension View {
-    /// Shows the tagging toast and the save sheet over this view, from the ``TagStore`` in the environment.
+    /// Shows the tagging toast, the save sheet and the "Share with friends?" prompt over this view, from the ``TagStore`` in the environment.
     func tagging(_ tags: TagStore) -> some View {
         modifier(TaggingPresenter(tags: tags))
+    }
+
+    /// Shows each new toast a screen's model sets in the app's one toast spot.
+    ///
+    /// - Parameters:
+    ///   - toast: The model's latest toast.
+    ///   - tags: The app-wide store that shows toasts.
+    func postingToasts(_ toast: TagStore.Toast?, to tags: TagStore) -> some View {
+        onChange(of: toast) { _, new in
+            if let new { tags.post(new) }
+        }
+    }
+}
+
+extension TagStore.Toast {
+    /// A success toast with an olive dot, e.g. `Added 3 Tags`.
+    static func success(_ message: String) -> TagStore.Toast {
+        TagStore.Toast(message: message, kind: .success, retry: nil)
+    }
+
+    /// A failure toast with a red dot, e.g. `Couldn't save the new order — try again`.
+    static func failure(_ message: String) -> TagStore.Toast {
+        TagStore.Toast(message: message, kind: .failure, retry: nil)
     }
 }
 
@@ -73,6 +96,20 @@ private struct TaggingPresenter: ViewModifier {
                 SaveSheet(request: request)
                     .environment(tags)
             }
+            .alert("Share with friends?", isPresented: shareOffered, presenting: tags.shareOffer) { _ in
+                Button("Share with friends") { Task { await tags.shareOfferedBoard() } }
+                Button("Not now", role: .cancel) { tags.shareOffer = nil }
+            } message: { board in
+                Text("Friends will see \(board.name) on your profile. You can make it private again anytime.")
+            }
+            .postingToasts(tags.boards.toast, to: tags)
+    }
+
+    private var shareOffered: Binding<Bool> {
+        Binding(
+            get: { tags.shareOffer != nil && tags.sheet == nil },
+            set: { if !$0 { tags.shareOffer = nil } }
+        )
     }
 
     private var sheet: Binding<TagStore.SheetRequest?> {

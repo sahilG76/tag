@@ -6,7 +6,7 @@ struct AddTagsView: View {
     let board: BoardSummary
     let browseExplore: () -> Void
     /// Told the picked Tags, in the order they were picked, when Add is tapped.
-    let add: ([String]) -> Void
+    let add: ([SavedTag]) -> Void
 
     @State private var model: AddTagsModel
     @Environment(\.dismiss) private var dismiss
@@ -16,7 +16,7 @@ struct AddTagsView: View {
     ///   - backend: The boards API.
     ///   - browseExplore: Opens the Explore tab.
     ///   - add: Told the picked Tags when Add is tapped.
-    init(board: BoardSummary, backend: any BoardsBackend, browseExplore: @escaping () -> Void, add: @escaping ([String]) -> Void) {
+    init(board: BoardSummary, backend: any BoardsBackend, browseExplore: @escaping () -> Void, add: @escaping ([SavedTag]) -> Void) {
         self.board = board
         self.browseExplore = browseExplore
         self.add = add
@@ -154,7 +154,7 @@ struct AddTagsView: View {
 
     private var addBar: some View {
         Button {
-            add(model.selection)
+            add(model.selectedTags)
             dismiss()
         } label: {
             Text(model.addTitle)

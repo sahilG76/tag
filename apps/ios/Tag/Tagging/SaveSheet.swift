@@ -273,7 +273,7 @@ struct SaveSheet: View {
         }
     }
 
-    private var pickedBoards: [BoardChoice] {
+    private var pickedBoards: [BoardSummary] {
         guard case .loaded(let boards) = tags.boardsPhase else { return [] }
         return boards.filter { checked.contains($0.id) }
     }
@@ -292,14 +292,14 @@ struct SaveSheet: View {
 }
 
 private struct BoardRow: View {
-    let board: BoardChoice
+    let board: BoardSummary
     let isChecked: Bool
     let toggle: () -> Void
 
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: Theme.Spacing.space3) {
-                ProductPhoto(image: board.cover, cdnWidth: .compact)
+                ProductPhoto(image: board.cover.first, cdnWidth: .compact)
                     .frame(width: 28, height: 28)
                     .clipShape(.rect(cornerRadius: Theme.Radius.sm))
                 Text(board.name)

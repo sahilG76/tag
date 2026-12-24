@@ -4,6 +4,7 @@ import { type AppleConfig, AUTH_BASE_PATH, type Auth } from "./auth/auth.js";
 import type { Db } from "./db.js";
 import { appVersion } from "./middleware/app-version.js";
 import type { PhotoStore } from "./photos.js";
+import type { RefreshProduct } from "./product-refresh.js";
 import { FixedWindowLimiter } from "./rate-limit.js";
 import { boardRoutes } from "./routes/boards.js";
 import { BEARER_AUTH } from "./routes/define-route.js";
@@ -39,6 +40,8 @@ export interface AppDeps {
   devRoutes: boolean;
   /** Where profile photos are uploaded. Without one, `POST /v1/me/photo` answers `503`. */
   photos?: PhotoStore | null;
+  /** Asks the pipeline to refresh a product when Tag detail opens. Without one, a refresh job is only queued. */
+  refreshProduct?: RefreshProduct | null;
   /** Limits username availability checks per user. Defaults to 60 a minute. */
   usernameLimiter?: FixedWindowLimiter;
   /** Limits searches and search counts per user. Defaults to 120 a minute. */
@@ -54,7 +57,7 @@ export interface AppDeps {
 /**
  * Builds the API application: Better Auth under `/api/auth` and every other route under `/v1`.
  *
- * @param deps - The database, sign-in, allowed web origins, the minimum accepted app version, whether to mount developer-only routes, the photo store and the rate limiters.
+ * @param deps - The database, sign-in, allowed web origins, the minimum accepted app version, whether to mount developer-only routes, the photo store, the product refresher and the rate limiters.
  * @returns The Hono app, ready to serve or to generate OpenAPI from.
  */
 export function createApp({
@@ -65,6 +68,7 @@ export function createApp({
   minAppVersion,
   devRoutes,
   photos = null,
+  refreshProduct = null,
   usernameLimiter = new FixedWindowLimiter(USERNAME_CHECKS_PER_MINUTE, 60_000),
   searchLimiter = new FixedWindowLimiter(SEARCHES_PER_MINUTE, 60_000),
   suggestionsLimiter = new FixedWindowLimiter(SUGGESTIONS_PER_MINUTE, 60_000),
@@ -92,7 +96,7 @@ export function createApp({
   v1.route("/", boardRoutes({ db, auth }));
   if (devRoutes) {
     v1.route("/", devProductRoutes({ db, auth }));
-    v1.route("/", productRoutes({ db, auth }));
+    v1.route("/", productRoutes({ db, auth, refreshProduct }));
   }
 
   const app = new OpenAPIHono();

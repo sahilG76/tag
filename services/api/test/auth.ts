@@ -241,7 +241,8 @@ export function plainApp(
   {
     minAppVersion = "0.0.0",
     devRoutes = false,
-  }: { minAppVersion?: string; devRoutes?: boolean } = {},
+    refreshProduct = null,
+  }: Pick<Partial<AppDeps>, "minAppVersion" | "devRoutes" | "refreshProduct"> = {},
 ) {
   const auth = createAuth(db, {
     secret: testSecret,
@@ -250,5 +251,13 @@ export function plainApp(
     apple: {},
     google: {},
   });
-  return createApp({ db, auth, apple: {}, webOrigins: [], minAppVersion, devRoutes });
+  return createApp({
+    db,
+    auth,
+    apple: {},
+    webOrigins: [],
+    minAppVersion,
+    devRoutes,
+    refreshProduct,
+  });
 }

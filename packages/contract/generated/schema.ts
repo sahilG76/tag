@@ -469,7 +469,7 @@ export interface paths {
         };
         /**
          * Get a product for Tag detail
-         * @description Unlisted products stay readable, so existing Tags keep working. With a session, `tagged` and `styleLabel` are for the viewer; without one, both are empty. Served only outside production until the signed-in product endpoints replace it.
+         * @description Unlisted products stay readable, so existing Tags keep working. With a session, `tagged` and `styleLabel` are for the viewer; without one, both are empty. A Shopify product not refreshed in the last hour is refreshed from its store first, waiting at most 1.5 s; past that the stored data is returned and the refresh finishes in the background. Served only outside production until the signed-in product endpoints replace it.
          */
         get: operations["getProduct"];
         put?: never;

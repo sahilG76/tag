@@ -119,6 +119,26 @@ Per [Tech Spec §5.6](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968
 - `GET /v1/search/suggestions` returns visible `styles` by name and up to 8 `popular` queries: searched at least 3 times in the last 30 days, not a visible style's name, and still matching a listed product, checked 4 at a time.
 - Search and count share a limit of 120 a minute per user, and suggestions have 60 a minute per user, counted in memory per replica, then `429` with `Retry-After`.
 
+### Taste vector
+
+Per [Tech Spec §6.1](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de). `src/taste.ts` holds the reads and writes, and `src/ranking-config.ts` every coefficient. Taste is personal data: never log it or send it to analytics.
+
+- **Rows:** `user_taste` has one per person per `dim` and `dim_id`. For `label`, `dim_id` is the label's id. For `brand`, it is `products.brand` trimmed and lowercased (`brandDimId`), so ` Acne Studios` and `ACNE STUDIOS` are both `acne studios`. A product with no brand moves labels only.
+- **Events:** a new Tag adds `w_event × product_labels.weight` per label and `0.5 × w_event` for the brand, in the Tag's own transaction. `w_event` is 0.8 when `source` is `friend_board`, whether or not a board was picked; otherwise 1.0 with a board and 0.6 for Skip. Deleting a Tag is −0.5. A repeated `POST /v1/tags` (`409 already_tagged`) and moving an existing Tag between boards change nothing.
+- **Decay:** `score` is as of `updated_at`. Read it through `decayedScore()`; each event decays the stored score to now before adding.
+- **Locks:** `recordTasteEvent` and `PUT /v1/me/taste` take `lockTaste`, one advisory lock per person, always after board and Tag locks.
+- **Reads:** `topTaste` returns the strongest labels or brands, and `browseLeanMultiplier` the browse-lean weight. The search tie-break uses labels only.
+
+### Explore routes
+
+Per [Tech Spec §6.2–6.3](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de). Both need a session. `src/explore.ts` finds, scores and serves, `src/rerank.ts` orders, `src/impressions.ts` logs, and every coefficient is in `src/ranking-config.ts`.
+
+- `GET /v1/explore?cursor=&limit=` returns `products`, `requestId` (the snapshot) and `nextCursor`. Without a cursor it ranks again and stores up to 300 ids in `feed_snapshots`; a cursor continues that snapshot for 30 minutes, then answers `410 feed_expired`. Every page leaves out products that are tagged, unlisted, unavailable or without a photo at that moment, and later ones fill the page. 60 pages a minute per user, then `429`.
+- **Candidates:** up to 800 best matches of the top 12 labels, the 100 newest of the top 5 brands, and at least 100 random others, more when taste matches fewer, 1,000 in all.
+- **Score:** `category` is 1 when the product has a category among the top 12 labels, `brand` is the decayed brand taste, `freshness` falls linearly to 0 over 14 days, and `seen` counts the viewer's snapshots that showed it in the last 14 days. The browse lean multiplies a positive score.
+- **Order:** the same data gives the same order. Random products are ordered by a hash of the product, the viewer and the last ranking they were served, so exploration changes on refresh. When only over-represented brands are left, the limit of 2 per 10 cards gives way so the feed stays full.
+- **Impressions:** each served card is a row with its `rank` and score `features` as of serving. `POST /v1/impressions` (`requestId`, up to 100 `productIds`; 60 batches a minute per user) adds a row without `features` for each viewed card. Both are logged once per card and snapshot, and only for the viewer's own snapshots.
+
 ### Out route
 
 `GET /v1/out/{productId}?s=<surface>` is public and always mounted. It logs a row in `clicks` (the user when a bearer token or session cookie is valid, otherwise null; the product; the surface, `unknown` when `s` is missing or not one of `detail`, `explore`, `search`, `feed`, `friend_board`) and answers `302` to the product's stored store URL. Only an `https` URL is followed: an unknown product or a stored URL that is not `https` answers `404` and logs nothing. Unlisted products still redirect, so existing Tags keep working. If the session lookup or the click insert fails, the error is logged (name and code only) and the redirect still happens.

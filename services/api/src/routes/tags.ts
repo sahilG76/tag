@@ -13,6 +13,7 @@ import {
 } from "../board-items.js";
 import type { Db } from "../db.js";
 import { requireSession, type SessionEnv } from "../middleware/session.js";
+import { recordTasteEvent, tagEvent } from "../taste.js";
 import {
   createRouter,
   defineRoute,
@@ -307,6 +308,7 @@ export function tagRoutes({ db, auth }: TagRoutesDeps) {
             .executeTakeFirst();
           if (!tag) return { error: "already_tagged" as const };
           await appendToBoards(trx, owned, [tag.id]);
+          await recordTasteEvent(trx, viewerId, product.id, tagEvent(body.source, owned.length));
           return { tagId: tag.id };
         });
         if ("tagId" in result) {
@@ -373,7 +375,12 @@ export function tagRoutes({ db, auth }: TagRoutesDeps) {
         if (lock === RETRY) return lock;
         await trx.deleteFrom("board_items").where("tag_id", "=", id).execute();
         await touchBoards(trx, lock.current);
-        await trx.deleteFrom("tags").where("id", "=", id).execute();
+        const { product_id } = await trx
+          .deleteFrom("tags")
+          .where("id", "=", id)
+          .returning("product_id")
+          .executeTakeFirstOrThrow();
+        await recordTasteEvent(trx, viewerId, product_id, "untag");
         return true;
       });
       if (!deleted) return c.json({ error: "not_found" as const }, 404);

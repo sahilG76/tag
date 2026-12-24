@@ -5,6 +5,7 @@ import { loadAuthEnv } from "./auth/env.js";
 import { createDb } from "./db.js";
 import { devRoutesEnabled, loadEnv } from "./env.js";
 import { loadBucketConfig, S3PhotoStore } from "./photos.js";
+import { pipelineRefresher } from "./product-refresh.js";
 
 const env = loadEnv(process.env);
 const authConfig = loadAuthConfig(loadAuthEnv(process.env));
@@ -18,6 +19,7 @@ const app = createApp({
   minAppVersion: env.MIN_APP_VERSION,
   devRoutes: devRoutesEnabled(env),
   photos: bucket ? new S3PhotoStore(bucket) : null,
+  refreshProduct: env.PIPELINE_URL ? pipelineRefresher(env.PIPELINE_URL) : null,
 });
 
 serve({ fetch: app.fetch, port: env.PORT }, (info) => {

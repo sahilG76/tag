@@ -9,10 +9,12 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import timedelta
 from functools import partial
+from uuid import UUID
 
 import psycopg
 from psycopg import Connection
 
+from tag_pipeline import refresh
 from tag_pipeline.config import Settings
 from tag_pipeline.handlers import FIRST_KINDS, HANDLERS, Handler
 from tag_pipeline.jobs import (
@@ -336,6 +338,31 @@ def enqueue_startup_jobs(settings: Settings, kinds: tuple[str, ...] = STARTUP_JO
         log.exception("startup jobs not enqueued")
 
 
+def refresher(settings: Settings) -> Callable[[UUID], refresh.Refresh]:
+    """Refresh products for the internal server's request threads, holding no connection during the store request.
+
+    Each refresh reads its target on one short connection, waits on the store's throttle and fetches with none
+    open, then writes on another.
+
+    Args:
+        settings: Pipeline settings.
+
+    Returns:
+        A function that refreshes one product and says what it did.
+    """
+
+    def refresh_one(product_id: UUID) -> refresh.Refresh:
+        with connect(settings.database_url) as conn:
+            target = refresh.load(conn, product_id)
+        if target is None:
+            return refresh.Refresh.SKIPPED
+        answer = refresh.fetch(target)
+        with connect(settings.database_url) as conn:
+            return refresh.store(conn, target, answer)
+
+    return refresh_one
+
+
 def main() -> None:
     """Entry point for `pipeline-worker`: serve the internal HTTP endpoints and run jobs until SIGTERM."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -345,7 +372,7 @@ def main() -> None:
         signal.signal(signum, lambda *_: stop.set())
     liveness = Liveness(LIVENESS_MAX_AGE_SECONDS)
     first_liveness = Liveness(LIVENESS_MAX_AGE_SECONDS)
-    server = InternalServer(settings.port, (liveness, first_liveness))
+    server = InternalServer(settings.port, (liveness, first_liveness), refresher(settings))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     log.info("worker started; internal server on port %d", server.port)
     enqueue_startup_jobs(settings)

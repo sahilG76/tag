@@ -1,33 +1,118 @@
 import DesignTokens
 import SwiftUI
 
-/// The Profile tab's root. With no boards yet it is the empty profile: who you are, and a way into Explore.
+/// The Profile tab's root: who you are, then your Boards and Tags behind centered Boards | Tags tabs.
+/// With no boards yet, Boards is the empty profile.
 struct ProfileView: View {
     @Environment(APIStore.self) private var api
-    @State private var profile: AccountProfile?
+    @Environment(BoardsModel.self) private var boards
 
     /// Opens the Explore tab.
     let browseExplore: () -> Void
 
     var body: some View {
-        NavigationStack {
+        ProfileScreen(backend: APIBoardsBackend(client: api.client), boards: boards, browseExplore: browseExplore)
+            .id(api.environment.baseURL)
+    }
+}
+
+/// Which of Profile's tabs is showing.
+enum ProfileSection: String, CaseIterable, Identifiable {
+    case boards
+    case tags
+
+    var id: Self { self }
+
+    var title: String {
+        self == .boards ? "Boards" : "Tags"
+    }
+}
+
+/// Profile's screen over a given boards API: the header, Boards | Tags, and the boards and Tags screens they open.
+struct ProfileScreen: View {
+    let backend: any BoardsBackend
+    let browseExplore: () -> Void
+
+    @Environment(APIStore.self) private var api
+    @Environment(SessionModel.self) private var session
+    @Environment(TagStore.self) private var tagStore
+    @State private var profile: AccountProfile?
+    @State private var tags: SavedTagsModel
+    private let boards: BoardsModel
+    @State private var path = NavigationPath()
+    @State private var section: ProfileSection = .boards
+    @State private var naming = false
+    @State private var reordering = false
+    @AppStorage("layout.boards") private var boardsLayout: GridLayout = .default
+    @AppStorage("layout.tags") private var tagsLayout: GridLayout = .default
+
+    /// - Parameters:
+    ///   - backend: The boards API.
+    ///   - boards: The viewer's boards, shared with the save sheet.
+    ///   - browseExplore: Opens the Explore tab.
+    init(backend: any BoardsBackend, boards: BoardsModel, browseExplore: @escaping () -> Void) {
+        self.backend = backend
+        self.boards = boards
+        self.browseExplore = browseExplore
+        _tags = State(initialValue: SavedTagsModel(backend: backend))
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
             ZStack {
                 Theme.colors.ground.ignoresSafeArea()
-                VStack(spacing: Theme.Spacing.space6) {
+                VStack(spacing: 0) {
                     header
-                    EmptyProfileCard(browseExplore: browseExplore)
+                    sectionTabs
+                    switch section {
+                    case .boards: boardsSection
+                    case .tags: tagsSection
+                    }
                 }
-                .padding(.top, Theme.Spacing.space6)
-                .padding(.bottom, 96)
             }
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: BoardSummary.self) { board in
+                BoardView(
+                    board: board,
+                    backend: backend,
+                    sharePrompt: SharePrompt(accountID: session.userID?.uuidString.lowercased()),
+                    changed: boards.update,
+                    boards: boards,
+                    changes: TagBoardChanges(
+                        willChange: tagStore.boardsWillChange(forProducts:),
+                        didChange: tagStore.boardsDidChange(forProducts:)
+                    ),
+                    browseExplore: browseExplore
+                )
+            }
+            .navigationDestination(for: ProductCard.self) { TagDetailView(product: $0) }
+            .sheet(isPresented: $naming) {
+                NameBoardSheet { name in
+                    guard let board = await boards.create(name: name) else { return false }
+                    path.append(board)
+                    return true
+                }
+            }
+            .sheet(isPresented: $reordering) {
+                ReorderBoardsSheet(model: boards)
+            }
         }
-        .task(id: api.environment) {
-            profile = try? await APIAccountBackend(api: api).profile()
+        .task { profile = try? await APIAccountBackend(api: api).profile() }
+        .task { await boards.load() }
+        .task { await tags.load() }
+        .onChange(of: tagStore.revision) { Task { await tags.load() } }
+        .onChange(of: path.count) { _, count in
+            guard count == 0 else { return }
+            Task {
+                await boards.load()
+                await tags.load()
+            }
         }
     }
 
-    @ViewBuilder private var header: some View {
+    // MARK: - Header
+
+    private var header: some View {
         HStack(spacing: 14) {
             if let profile {
                 HStack(spacing: 14) {
@@ -36,11 +121,9 @@ struct ProfileView: View {
                         Text(profile.name)
                             .font(.custom(Theme.Typography.family, size: 20).weight(.bold))
                             .foregroundStyle(Theme.colors.text)
-                        if let username = profile.username {
-                            Text("@\(username)")
-                                .font(.custom(Theme.Typography.family, size: 13))
-                                .foregroundStyle(Theme.colors.muted)
-                        }
+                        Text(subtitle(profile))
+                            .font(.custom(Theme.Typography.family, size: 13))
+                            .foregroundStyle(Theme.colors.muted)
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -59,11 +142,201 @@ struct ProfileView: View {
         }
         .frame(height: 56)
         .padding(.horizontal, Theme.Spacing.space6)
+        .padding(.top, Theme.Spacing.space6)
+    }
+
+    private func subtitle(_ profile: AccountProfile) -> String {
+        let count = boards.boards.count == 1 ? "1 board" : "\(boards.boards.count) boards"
+        guard let username = profile.username else { return count }
+        return boards.phase == .loaded ? "@\(username) · \(count)" : "@\(username)"
+    }
+
+    private var sectionTabs: some View {
+        HStack(spacing: 32) {
+            ForEach(ProfileSection.allCases) { tab in
+                let selected = tab == section
+                Button {
+                    section = tab
+                } label: {
+                    Text(tab.title)
+                        .font(.custom(Theme.Typography.family, size: 17).weight(selected ? .bold : .medium))
+                        .foregroundStyle(selected ? Theme.colors.text : Theme.colors.muted)
+                        .padding(.top, Theme.Spacing.space2)
+                        .padding(.bottom, 10)
+                        .overlay(alignment: .bottom) {
+                            if selected { Rectangle().fill(Theme.colors.text).frame(height: 2) }
+                        }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? [.isSelected] : [])
+            }
+        }
+        .padding(.top, Theme.Spacing.space3)
+        .sensoryFeedback(.selection, trigger: section)
+    }
+
+    // MARK: - Boards
+
+    @ViewBuilder private var boardsSection: some View {
+        switch boards.phase {
+        case .loading:
+            BoardsPlaceholderGrid(layout: boardsLayout)
+        case .failed:
+            ProfileMessage(title: "Couldn't load your boards", message: "Check your connection and try again.", actionTitle: "Retry") {
+                Task { await boards.load() }
+            }
+        case .loaded where boards.boards.isEmpty:
+            EmptyProfileCard(startBoard: { naming = true }, browseExplore: browseExplore)
+                .padding(.top, Theme.Spacing.space6)
+                .padding(.bottom, 96)
+        case .loaded:
+            ScrollView {
+                boardsControls
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: boardsLayout.columnSpacing, alignment: .top), count: boardsLayout.columns),
+                    spacing: boardsLayout.rowSpacing
+                ) {
+                    ForEach(boards.boards) { board in
+                        NavigationLink(value: board) {
+                            BoardCardView(board: board, layout: boardsLayout) {
+                                Task { await boards.toggleVisibility(of: board.id) }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens the board")
+                    }
+                }
+                .padding(.bottom, 96)
+            }
+            .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
+            .refreshable { await boards.load() }
+        }
+    }
+
+    private var boardsControls: some View {
+        HStack(spacing: Theme.Spacing.space2) {
+            Menu {
+                Picker("Sort", selection: Binding(get: { boards.sort }, set: { value in Task { await boards.switchSort(to: value) } })) {
+                    ForEach(BoardSort.allCases) { Text($0.title).tag($0) }
+                }
+                if boards.canReorder {
+                    Button("Reorder boards", systemImage: "arrow.up.arrow.down") { reordering = true }
+                }
+            } label: {
+                Label(boards.sort.title, systemImage: "arrow.up.arrow.down")
+                    .font(.custom(Theme.Typography.family, size: 13).weight(.bold))
+                    .foregroundStyle(Theme.colors.text)
+                    .padding(.horizontal, Theme.Spacing.space3)
+                    .frame(height: 34)
+                    .background(Theme.colors.surfaceRaised, in: .capsule)
+            }
+            .accessibilityLabel("Sort: \(boards.sort.title)")
+            Spacer()
+            LayoutPicker(selection: $boardsLayout)
+            Button("New board", systemImage: "plus") { naming = true }
+                .labelStyle(.iconOnly)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Theme.colors.text)
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+        }
+        .padding(.top, Theme.Spacing.space3)
+        .padding(.bottom, Theme.Spacing.space3)
+    }
+
+    // MARK: - Tags
+
+    @ViewBuilder private var tagsSection: some View {
+        switch tags.phase {
+        case .loading:
+            ScrollView {
+                MasonryGrid(items: PlaceholderCard.all, layout: tagsLayout, aspectRatio: \.aspectRatio) { _ in
+                    ProductPhoto(image: nil, cdnWidth: tagsLayout.cdnWidth)
+                        .clipShape(.rect(cornerRadius: Theme.Radius.md))
+                }
+                .padding(.top, 62)
+            }
+            .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
+            .scrollDisabled(true)
+            .accessibilityLabel("Loading your Tags")
+        case .failed:
+            ProfileMessage(title: "Couldn't load your Tags", message: "Check your connection and try again.", actionTitle: "Retry") {
+                Task { await tags.load() }
+            }
+        case .loaded where tags.tags.isEmpty:
+            ProfileMessage(title: "Nothing saved yet", message: "Tag products in Explore and they show up here.", actionTitle: "Browse Explore", action: browseExplore)
+        case .loaded:
+            ScrollView {
+                HStack(spacing: Theme.Spacing.space2) {
+                    Text(tagsHint)
+                        .font(Theme.Typography.caption.font)
+                        .foregroundStyle(Theme.colors.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    LayoutPicker(selection: $tagsLayout)
+                    Button("Find new Tags in Explore", systemImage: "plus", action: browseExplore)
+                        .labelStyle(.iconOnly)
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(Theme.colors.text)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                }
+                .padding(.vertical, Theme.Spacing.space3)
+                MasonryGrid(items: tags.tags, layout: tagsLayout, aspectRatio: { $0.product.image?.aspectRatio ?? ProductPhoto.fallbackAspectRatio }) { tag in
+                    NavigationLink(value: tag.product) {
+                        SavedTagCardView(product: tag.product, layout: tagsLayout, caption: tag.whereLabel)
+                    }
+                    .buttonStyle(.plain)
+                    .onAppear {
+                        if tag.id == tags.tags.last?.id { Task { await tags.loadMore() } }
+                    }
+                }
+                .padding(.bottom, 96)
+            }
+            .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
+            .refreshable { await tags.load() }
+        }
+    }
+
+    private var tagsHint: String {
+        let count = tags.hasMore ? "\(tags.tags.count)+ Tags" : (tags.tags.count == 1 ? "1 Tag" : "\(tags.tags.count) Tags")
+        return "\(count) · only you see this list. Friends see your boards."
     }
 }
 
-/// The empty profile's dashed card: a stack of blank boards, "This is your profile" and Browse Explore.
+/// Board cards' shapes on `surface-raised` while the boards load.
+private struct BoardsPlaceholderGrid: View {
+    let layout: GridLayout
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: layout.columnSpacing, alignment: .top), count: layout.columns),
+                spacing: layout.rowSpacing
+            ) {
+                ForEach(0..<6, id: \.self) { _ in
+                    VStack(alignment: .leading, spacing: Theme.Spacing.space2) {
+                        BoardCover(cover: [], layout: layout)
+                            .frame(height: layout.coverHeight)
+                            .clipShape(.rect(cornerRadius: layout == .compact ? Theme.Radius.md : 16))
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(Theme.colors.surfaceRaised)
+                            .frame(width: 90, height: 12)
+                            .padding(.horizontal, 4)
+                    }
+                }
+            }
+            .padding(.top, 62)
+        }
+        .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
+        .scrollDisabled(true)
+        .accessibilityLabel("Loading your boards")
+    }
+}
+
+/// The empty profile's dashed card: a stack of blank boards, "This is your profile", Start a board and Browse Explore.
 private struct EmptyProfileCard: View {
+    let startBoard: () -> Void
     let browseExplore: () -> Void
 
     var body: some View {
@@ -78,8 +351,8 @@ private struct EmptyProfileCard: View {
                 .foregroundStyle(Theme.colors.muted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 270)
-            Button(action: browseExplore) {
-                Label("Browse Explore", systemImage: "safari")
+            Button(action: startBoard) {
+                Label("Start a board", systemImage: "plus")
                     .font(.custom(Theme.Typography.family, size: 16).weight(.bold))
                     .foregroundStyle(Theme.colors.ink)
                     .padding(.horizontal, Theme.Spacing.space6)
@@ -89,6 +362,15 @@ private struct EmptyProfileCard: View {
             }
             .buttonStyle(.plain)
             .padding(.top, Theme.Spacing.space2)
+            Button(action: browseExplore) {
+                Text("or browse Explore first")
+                    .font(.custom(Theme.Typography.family, size: 14).weight(.bold))
+                    .foregroundStyle(Theme.colors.text)
+                    .underline()
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
         }
         .padding(Theme.Spacing.space8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -114,8 +396,12 @@ private struct EmptyProfileCard: View {
 }
 
 #Preview {
+    let api = APIStore()
+    let tags = TagStore.live(api: api, accountID: nil)
     ProfileView {}
-        .environment(APIStore())
-        .environment(SessionModel(backend: APISessionBackend(api: APIStore())))
+        .environment(api)
+        .environment(SessionModel(backend: APISessionBackend(api: api)))
+        .environment(tags)
+        .environment(tags.boards)
         .preferredColorScheme(.dark)
 }

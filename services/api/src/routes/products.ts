@@ -2,6 +2,7 @@ import { z } from "@hono/zod-openapi";
 import type { Auth } from "../auth/auth.js";
 import type { Db } from "../db.js";
 import { type OptionalSessionEnv, optionalSession } from "../middleware/session.js";
+import { type RefreshProduct, refreshIfStale } from "../product-refresh.js";
 import { createRouter, defineRoute, NotFoundSchema, sessionSecurity } from "./define-route.js";
 import {
   ProductCardSchema,
@@ -53,7 +54,7 @@ const getProductRoute = defineRoute({
   tags: ["products"],
   summary: "Get a product for Tag detail",
   description:
-    "Unlisted products stay readable, so existing Tags keep working. With a session, `tagged` and `styleLabel` are for the viewer; without one, both are empty. Served only outside production until the signed-in product endpoints replace it.",
+    "Unlisted products stay readable, so existing Tags keep working. With a session, `tagged` and `styleLabel` are for the viewer; without one, both are empty. A Shopify product not refreshed in the last hour is refreshed from its store first, waiting at most 1.5 s; past that the stored data is returned and the refresh finishes in the background. Served only outside production until the signed-in product endpoints replace it.",
   security: [...sessionSecurity, {}],
   request: {
     params: z.object({
@@ -98,19 +99,35 @@ export async function topVisibleStyleLabel(db: Db, productId: string) {
 export interface ProductRoutesDeps {
   db: Db;
   auth: Auth;
+  /** Asks the pipeline to refresh a stale product, or null to only queue a refresh job. */
+  refreshProduct?: RefreshProduct | null;
 }
 
 /**
  * Routes for `GET /v1/products/{id}`. Mount only outside production (or in production with `DEV_ROUTES_IN_PRODUCTION=1`); see {@link devRoutesEnabled}.
  *
- * @param deps - The database to read products from and the Better Auth instance that reads the optional session.
+ * @param deps - The database to read products from, the Better Auth instance that reads the optional session, and the pipeline refresher for stale products.
  * @returns A router to mount under `/v1`.
  */
-export function productRoutes({ db, auth }: ProductRoutesDeps) {
+export function productRoutes({ db, auth, refreshProduct = null }: ProductRoutesDeps) {
   const router = createRouter<OptionalSessionEnv>();
   router.use("/products/*", optionalSession(auth));
   return router.openapi(getProductRoute, async (c) => {
     const { id } = c.req.valid("param");
+    const state = await db
+      .selectFrom("products")
+      .innerJoin("sources", "sources.id", "products.source_id")
+      .select([
+        "products.id",
+        "products.refreshed_at as refreshedAt",
+        "products.handle",
+        "sources.kind as sourceKind",
+      ])
+      .where("products.id", "=", id)
+      .executeTakeFirst();
+    if (!state) return c.json({ error: "not_found" as const }, 404);
+    await refreshIfStale(db, refreshProduct, state);
+
     const row = await db
       .selectFrom("products")
       .select([...productCardColumns, "department", "fit_note"])

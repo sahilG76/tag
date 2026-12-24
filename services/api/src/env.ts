@@ -15,6 +15,7 @@ const envSchema = z.object({
   PRODUCTION_ENVIRONMENT_ID: z.string().optional(),
   DEV_ROUTES: z.string().optional(),
   DEV_ROUTES_IN_PRODUCTION: z.string().optional(),
+  PIPELINE_URL: z.preprocess((value) => (value === "" ? undefined : value), z.url().optional()),
 });
 
 /** Validated process environment for the API. */

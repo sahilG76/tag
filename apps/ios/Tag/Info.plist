@@ -29,5 +29,7 @@
 	<string>$(SENTRY_DSN)</string>
 	<key>TagImageBaseURL</key>
 	<string>$(TAG_IMAGE_BASE_URL)</string>
+	<key>TagWebBaseURL</key>
+	<string>$(TAG_WEB_BASE_URL)</string>
 </dict>
 </plist>

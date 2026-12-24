@@ -43,7 +43,7 @@ def store(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
     fake = FakeStore(FIXTURE["products"])
     real_client = shopify.client
     monkeypatch.setattr(shopify, "client", lambda transport=None: real_client(httpx.MockTransport(fake)))
-    monkeypatch.setattr(shopify, "MIN_REQUEST_INTERVAL", 0)
+    monkeypatch.setattr(shopify, "THROTTLES", shopify.DomainThrottles(0))
     return fake
 
 

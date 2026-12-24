@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadViewer, rankFeed, scoreProducts } from "../src/explore.js";
 import { FixedWindowLimiter } from "../src/rate-limit.js";
 import { IMPRESSION_BATCH_LIMIT } from "../src/routes/explore.js";
+import type { Timestamp } from "../src/schema.js";
 import { mockProviders, type ProviderMock, testApp } from "./auth.js";
 import { testDb } from "./db.js";
 
@@ -127,7 +128,7 @@ describe("Explore", () => {
       image_key: "products/explore",
       image_w: 1080,
       image_h: 1350,
-      first_seen_at: sql<Date>`now() - interval '60 days'`,
+      first_seen_at: sql<Timestamp>`now() - interval '60 days'`,
     };
     await db
       .insertInto("products")

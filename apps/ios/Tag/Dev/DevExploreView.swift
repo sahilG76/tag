@@ -47,7 +47,7 @@ struct DevExploreView: View {
                 .padding(.bottom, Theme.Spacing.space3)
                 MasonryGrid(items: products, layout: layout, aspectRatio: Self.aspectRatio) { product in
                     NavigationLink(value: product) {
-                        ProductCardView(product: product, layout: layout)
+                        ProductCardView(product: product, layout: layout, source: .explore)
                     }
                     .buttonStyle(.plain)
                 }

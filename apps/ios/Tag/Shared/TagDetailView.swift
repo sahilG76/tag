@@ -2,13 +2,15 @@ import APIClient
 import DesignTokens
 import SwiftUI
 
-/// Tag detail, read-only: the product's photos, price, department, fit note and View at [store].
+/// Tag detail: the product's photos with its Tag button, price, department, fit note and View at [store].
 ///
-/// It opens with the card's photo, title and price, and fills in the rest once the product loads.
+/// It opens with the card's photo, title and price, and fills in the rest once the product loads. The olive style label
+/// shows only while the product is tagged, and the product reloads once a new Tag is saved, to fetch it.
 struct TagDetailView: View {
     let product: ProductCard
 
     @Environment(APIStore.self) private var api
+    @Environment(TagStore.self) private var tags
     @State private var model = TagDetailModel()
     @State private var storePage: StorePage?
 
@@ -16,6 +18,10 @@ struct TagDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 photos
+                    .overlay(alignment: .bottomTrailing) {
+                        TagButton(product: card, size: .regular, source: .detail)
+                            .padding(Theme.Spacing.space4)
+                    }
                 info
                     .padding(.horizontal, Theme.Spacing.space6)
                     .padding(.top, Theme.Spacing.space6)
@@ -29,6 +35,9 @@ struct TagDetailView: View {
         .toolbarVisibility(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+        .onChange(of: tags.savedTagID(for: product.id)) { _, tagID in
+            if tagID != nil { Task { await load() } }
+        }
         .fullScreenCover(item: $storePage) { SafariView(url: $0.url).ignoresSafeArea() }
     }
 
@@ -93,7 +102,7 @@ struct TagDetailView: View {
                 if !detail.card.available {
                     DetailChip(text: "No longer available", style: .unavailable)
                 }
-                if let styleLabel = detail.styleLabel {
+                if let styleLabel = detail.styleLabel, tags.isTagged(card) {
                     DetailChip(text: styleLabel, style: .styleLabel)
                 }
                 ForEach(detail.departments, id: \.self) { DetailChip(text: $0, style: .department) }

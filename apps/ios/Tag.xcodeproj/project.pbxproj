@@ -355,6 +355,7 @@
 				GOOGLE_IOS_CLIENT_ID = 582022866690-g4p2di92pjpk90al1vrpaa8nv9epvtkn.apps.googleusercontent.com;
 				GOOGLE_REVERSED_CLIENT_ID = com.googleusercontent.apps.582022866690-g4p2di92pjpk90al1vrpaa8nv9epvtkn;
 				TAG_IMAGE_BASE_URL = "https://img.tagapp.style";
+				TAG_WEB_BASE_URL = "";
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
@@ -388,6 +389,7 @@
 				POSTHOG_PROJECT_TOKEN = phc_BAXNEoKmPnRj5DU5ETj3mEo4CsWi7ZJYLNW9QSZtVdmo;
 				SENTRY_DSN = "https://879bbaaac339bd81c4ae355834b063a4@o4512596558086144.ingest.us.sentry.io/4512596564967424";
 				TAG_IMAGE_BASE_URL = "https://img.tagapp.style";
+				TAG_WEB_BASE_URL = "";
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;

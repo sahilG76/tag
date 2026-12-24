@@ -5,6 +5,7 @@ import SwiftUI
 struct SearchView: View {
     private let backend: any SearchBackend
 
+    @Environment(\.dismiss) private var dismiss
     @State private var model: SearchModel
     @State private var draft = SearchFilters()
     @State private var filtering = false
@@ -23,21 +24,23 @@ struct SearchView: View {
     var body: some View {
         ZStack {
             Theme.colors.ground.ignoresSafeArea()
-            if model.phase == .start {
-                startList
-            } else {
-                VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                HStack(spacing: Theme.Spacing.space2) {
+                    backButton
+                    SearchBar(text: $model.text, typing: $typing) { Task { await model.submit() } }
+                }
+                .padding(.leading, Theme.Spacing.space2)
+                .padding(.trailing, Theme.Spacing.space4)
+                .padding(.top, Theme.Spacing.space2)
+                if model.phase == .start {
+                    startList
+                } else {
                     chips
                     results
                 }
             }
         }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbarBackground(Theme.colors.ground, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .principal) { searchBar }
-        }
+        .swipeBackWithHiddenBar()
         .sheet(isPresented: $filtering, onDismiss: { Task { await model.apply(draft) } }) {
             FiltersSheet(
                 filters: $draft,
@@ -54,46 +57,18 @@ struct SearchView: View {
         }
     }
 
-    // MARK: - Search bar
-
-    private var searchBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 16, weight: .medium))
+    private var backButton: some View {
+        Button {
+            dismiss()
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(Theme.colors.text)
-                .accessibilityHidden(true)
-            TextField("Search products", text: $model.text, prompt: Text("Search products").foregroundStyle(Theme.colors.muted))
-                .font(.custom(Theme.Typography.family, size: 15))
-                .foregroundStyle(Theme.colors.text)
-                .tint(Theme.colors.lavender)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .focused($typing)
-                .onSubmit { Task { await model.submit() } }
-            if !model.text.isEmpty {
-                Button {
-                    model.text = ""
-                    typing = true
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .heavy))
-                        .foregroundStyle(Theme.colors.text)
-                        .frame(width: 26, height: 26)
-                        .background(Theme.colors.surfaceRaised, in: .circle)
-                        .frame(width: 40, height: 44)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
         }
-        .padding(.leading, 14)
-        .padding(.trailing, model.text.isEmpty ? 14 : 4)
-        .frame(maxWidth: .infinity)
-        .frame(height: 44)
-        .background(Theme.colors.surface, in: .capsule)
-        .overlay { Capsule().strokeBorder(Theme.colors.text, lineWidth: 1.5) }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Back to Explore")
     }
 
     // MARK: - Before searching
@@ -279,6 +254,54 @@ struct SearchView: View {
         var filters = model.filters
         change(&filters)
         Task { await model.apply(filters) }
+    }
+}
+
+/// The search field, with ✕ once there is text. It keeps text exactly as typed.
+private struct SearchBar: View {
+    @Binding var text: String
+    /// Whether the field has the keyboard.
+    let typing: FocusState<Bool>.Binding
+    let submit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Theme.colors.text)
+                .accessibilityHidden(true)
+            TextField("Search products", text: $text, prompt: Text("Search products").foregroundStyle(Theme.colors.muted))
+                .font(.custom(Theme.Typography.family, size: 15))
+                .foregroundStyle(Theme.colors.text)
+                .tint(Theme.colors.lavender)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused(typing)
+                .onSubmit(submit)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                    typing.wrappedValue = true
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .heavy))
+                        .foregroundStyle(Theme.colors.text)
+                        .frame(width: 26, height: 26)
+                        .background(Theme.colors.surfaceRaised, in: .circle)
+                        .frame(width: 40, height: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, text.isEmpty ? 14 : 4)
+        .frame(maxWidth: .infinity)
+        .frame(height: 48)
+        .background(Theme.colors.surface, in: .capsule)
+        .overlay { Capsule().strokeBorder(Theme.colors.text, lineWidth: 1.5) }
     }
 }
 

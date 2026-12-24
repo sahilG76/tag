@@ -3,12 +3,19 @@ import SwiftUI
 
 /// The save sheet: pick any boards (last used checked for a new Tag), + New board, or Skip to keep it in Tags only.
 /// A product tagged already reopens it with its boards checked and Remove from my Tags at the bottom.
+///
+/// Board rows stay disabled until the checks are set, so a late load never overwrites a pick. Editing a Tag waits for
+/// its current boards before Save, Skip or + New board can replace them.
 struct SaveSheet: View {
+    /// The longest board name, in UTF-16 code units as the API counts it.
+    static let boardNameLimit = 60
+
     let request: TagStore.SheetRequest
 
     @Environment(TagStore.self) private var tags
     @State private var checked: Set<String> = []
     @State private var seeded = false
+    @State private var savedTagFailed = false
     @State private var naming = false
     @State private var boardName = ""
     @FocusState private var nameFocused: Bool
@@ -33,7 +40,7 @@ struct SaveSheet: View {
         .task {
             seed()
             async let boards: Void = tags.loadBoards()
-            if request.mode == .edit { await tags.loadSavedTag(productID: request.product.id) }
+            if request.mode == .edit { await loadSavedTag() }
             await boards
             seed()
         }
@@ -52,6 +59,12 @@ struct SaveSheet: View {
                 .padding(.top, Theme.Spacing.space1)
             ScrollView {
                 VStack(spacing: Theme.Spacing.space2) {
+                    if savedTagFailed {
+                        loadError("Couldn't load this Tag's boards.") {
+                            await loadSavedTag()
+                            seed()
+                        }
+                    }
                     boardRows
                     newBoardButton
                 }
@@ -90,23 +103,31 @@ struct SaveSheet: View {
                 .tint(Theme.colors.muted)
                 .frame(maxWidth: .infinity, minHeight: 52)
         case .failed:
-            HStack(spacing: Theme.Spacing.space2) {
-                Text("Couldn't load your boards.")
-                    .font(Theme.Typography.caption.font)
-                    .foregroundStyle(Theme.colors.redText)
-                Button("Retry") { Task { await tags.loadBoards() } }
-                    .font(Theme.Typography.label.font)
-                    .tint(Theme.colors.lavender)
-                Spacer(minLength: 0)
+            loadError("Couldn't load your boards.") {
+                await tags.loadBoards()
+                seed()
             }
-            .frame(minHeight: 52)
         case .loaded(let boards):
             ForEach(boards) { board in
                 BoardRow(board: board, isChecked: checked.contains(board.id)) {
                     if checked.contains(board.id) { checked.remove(board.id) } else { checked.insert(board.id) }
                 }
+                .disabled(!seeded)
             }
         }
+    }
+
+    private func loadError(_ message: String, retry: @escaping @MainActor () async -> Void) -> some View {
+        HStack(spacing: Theme.Spacing.space2) {
+            Text(message)
+                .font(Theme.Typography.caption.font)
+                .foregroundStyle(Theme.colors.redText)
+            Button("Retry") { Task { await retry() } }
+                .font(Theme.Typography.label.font)
+                .tint(Theme.colors.lavender)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 52)
     }
 
     private var newBoardButton: some View {
@@ -122,11 +143,13 @@ struct SaveSheet: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .disabled(!ready)
+        .opacity(ready ? 1 : 0.5)
     }
 
     @ViewBuilder private var saveButton: some View {
         let picked = pickedBoards
-        if picked.isEmpty {
+        if picked.isEmpty || !ready {
             Text("Pick a board, or skip")
                 .font(.custom(Theme.Typography.family, size: 16).weight(.bold))
                 .foregroundStyle(Theme.colors.muted)
@@ -162,6 +185,8 @@ struct SaveSheet: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .disabled(!ready)
+        .opacity(ready ? 1 : 0.5)
     }
 
     private var removeButton: some View {
@@ -192,6 +217,9 @@ struct SaveSheet: View {
                     .tint(Theme.colors.lavender)
             }
             TextField("Board name", text: $boardName)
+                .onChange(of: boardName) { old, new in
+                    if new.utf16.count > Self.boardNameLimit { boardName = old }
+                }
                 .font(.custom(Theme.Typography.family, size: 16))
                 .foregroundStyle(Theme.colors.text)
                 .focused($nameFocused)
@@ -222,15 +250,28 @@ struct SaveSheet: View {
     }
 
     private var trimmedName: String {
-        String(boardName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+        boardName.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func createBoard() {
-        guard !trimmedName.isEmpty else { return }
+        guard !trimmedName.isEmpty, trimmedName.utf16.count <= Self.boardNameLimit, ready else { return }
         tags.saveToNewBoard(named: trimmedName, with: pickedBoards)
     }
 
     // MARK: - Checked boards
+
+    /// Whether Save, Skip and + New board can run: always for a new Tag, and once the checks are set when editing one.
+    private var ready: Bool { request.mode == .new || seeded }
+
+    private func loadSavedTag() async {
+        savedTagFailed = false
+        do {
+            try await tags.loadSavedTag(productID: request.product.id)
+        } catch {
+            guard !Task.isCancelled else { return }
+            savedTagFailed = true
+        }
+    }
 
     private var pickedBoards: [BoardChoice] {
         guard case .loaded(let boards) = tags.boardsPhase else { return [] }

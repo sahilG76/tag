@@ -1,10 +1,17 @@
 import DesignTokens
 import SwiftUI
 
-/// The tagging toast: an olive dot for success with OK, a red dot with Retry for a failure. It hides itself after a few seconds.
+/// The tagging toast: an olive dot for success with OK, a red dot with Retry for a failure. It hides itself after a few
+/// seconds, counting only while `isVisible`, so a toast under the save sheet waits.
 struct ToastView: View {
     let toast: TagStore.Toast
+    let isVisible: Bool
     let dismiss: () -> Void
+
+    private struct TimerKey: Equatable {
+        let id: UUID
+        let isVisible: Bool
+    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -31,7 +38,8 @@ struct ToastView: View {
         .background(Theme.colors.inkRaised, in: .rect(cornerRadius: 16))
         .padding(.horizontal, Theme.Spacing.space4)
         .accessibilityElement(children: .contain)
-        .task(id: toast.id) {
+        .task(id: TimerKey(id: toast.id, isVisible: isVisible)) {
+            guard isVisible else { return }
             try? await Task.sleep(for: toast.retry == nil ? .seconds(3) : .seconds(6))
             guard !Task.isCancelled else { return }
             dismiss()
@@ -53,10 +61,11 @@ private struct TaggingPresenter: ViewModifier {
         content
             .overlay(alignment: .bottom) {
                 if let toast = tags.toast {
-                    ToastView(toast: toast) { tags.dismissToast(toast) }
+                    ToastView(toast: toast, isVisible: tags.sheet == nil) { tags.dismissToast(toast) }
                         .padding(.bottom, 88)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                         .onAppear { AccessibilityNotification.Announcement(toast.message).post() }
+                        .id(toast.id)
                 }
             }
             .animation(.snappy, value: tags.toast)

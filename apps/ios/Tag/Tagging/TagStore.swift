@@ -1,10 +1,12 @@
 import Foundation
 import Observation
 
-/// The app-wide tagged state: which products the viewer has tagged, the save sheet that is open, and the toast on screen.
+/// The app-wide tagged state: which products the viewer has tagged, the save sheet that is open, and the toasts to show.
 ///
-/// Every change is optimistic. The Tag button turns lavender at once, the call runs in the background, and a failure
-/// puts the product back as it was with a red-dot toast and Retry. The same product shows the same state on every screen.
+/// Every change is optimistic. The Tag button turns lavender at once and the call runs in the background. For each
+/// product the store keeps what the API last confirmed apart from what is still on its way, and runs that product's
+/// calls one after another. A failure drops the calls queued behind it, puts the product back to its confirmed state,
+/// and shows a red-dot toast with Retry. The same product shows the same state on every screen.
 @MainActor
 @Observable
 final class TagStore {
@@ -46,11 +48,26 @@ final class TagStore {
         case failed
     }
 
-    private struct Entry {
+    /// What the API last said about the viewer's Tag of a product.
+    private struct Confirmed {
         var tagged: Bool
         var tagID: String?
         var boardIDs: [String]?
-        var revision = 0
+    }
+
+    /// Where a product will be once its queued calls succeed.
+    private struct Intent {
+        var tagged: Bool
+        var boardIDs: [String]?
+    }
+
+    private struct Entry {
+        var confirmed: Confirmed?
+        var intent: Intent?
+        var sheetOverride: Bool?
+        var queued = 0
+        var generation = 0
+        var tail: Task<Void, Never>?
     }
 
     /// The failure toast's message.
@@ -59,10 +76,12 @@ final class TagStore {
     static let removedMessage = "Removed from your Tags"
     /// The toast after Skip.
     static let skippedMessage = "Saved to your Tags · private"
+    /// The most toasts kept waiting; the oldest successes go first.
+    static let toastLimit = 4
 
     /// The open save sheet, if any.
     var sheet: SheetRequest?
-    private(set) var toast: Toast?
+    private(set) var toasts: [Toast] = []
     private(set) var boardsPhase: BoardsPhase = .loading
 
     @ObservationIgnored private let backend: any TaggingBackend
@@ -81,26 +100,34 @@ final class TagStore {
 
     // MARK: - Reading state
 
-    /// Whether a product shows as tagged: this session's latest change, or what the API said when it was loaded.
+    /// The toast on screen: the first waiting failure, else the oldest waiting success.
+    var toast: Toast? { toasts.first }
+
+    /// Whether a product shows as tagged: the open sheet's choice, then where its queued calls are headed, then what the
+    /// API confirmed in this session, then what the API said when the product was loaded.
     ///
     /// - Parameter product: The product.
     func isTagged(_ product: ProductCard) -> Bool {
-        entries[product.id]?.tagged ?? product.tagged
+        let entry = entries[product.id]
+        return entry?.sheetOverride ?? entry?.intent?.tagged ?? entry?.confirmed?.tagged ?? product.tagged
     }
 
     /// The id of the viewer's saved Tag of a product, once the API has confirmed it in this session.
     ///
     /// - Parameter productID: The product.
     func savedTagID(for productID: String) -> String? {
-        guard let entry = entries[productID], entry.tagged else { return nil }
-        return entry.tagID
+        guard let confirmed = entries[productID]?.confirmed, confirmed.tagged else { return nil }
+        return confirmed.tagID
     }
 
-    /// The boards a product's Tag is on, when this session knows them.
+    /// The boards a product's Tag is on or headed for, when this session knows them.
     ///
     /// - Parameter productID: The product.
     func boardIDs(for productID: String) -> [String]? {
-        entries[productID]?.boardIDs
+        guard let entry = entries[productID] else { return nil }
+        if let intent = entry.intent { return intent.tagged ? intent.boardIDs : nil }
+        guard let confirmed = entry.confirmed, confirmed.tagged else { return nil }
+        return confirmed.boardIDs
     }
 
     /// The boards the last save used, which the save sheet checks for a new Tag.
@@ -123,7 +150,7 @@ final class TagStore {
             sheet = SheetRequest(product: product, source: source, mode: .edit)
         } else {
             guard product.available else { return }
-            update(product.id) { $0.tagged = true }
+            entries[product.id, default: Entry()].sheetOverride = true
             sheet = SheetRequest(product: product, source: source, mode: .new)
         }
     }
@@ -132,9 +159,7 @@ final class TagStore {
     func cancelSheet() {
         guard let request = sheet else { return }
         sheet = nil
-        if request.mode == .new {
-            update(request.product.id) { $0.tagged = false }
-        }
+        entries[request.product.id]?.sheetOverride = nil
     }
 
     // MARK: - The save sheet
@@ -151,28 +176,26 @@ final class TagStore {
         }
     }
 
-    /// Finds the boards an already tagged product is on, for the sheet to check them.
+    /// Finds the boards an already tagged product is on, so the sheet can check them. Does nothing when they are known.
     ///
     /// - Parameter productID: The product.
-    func loadSavedTag(productID: String) async {
-        guard entries[productID]?.boardIDs == nil else { return }
-        guard let tag = try? await backend.savedTag(productID: productID) else { return }
-        guard entries[productID]?.boardIDs == nil else { return }
-        update(productID, bump: false) {
-            $0.tagID = tag.id
-            $0.boardIDs = tag.boardIDs
-        }
+    /// - Throws: When the API can't be reached; the sheet shows it with Retry.
+    func loadSavedTag(productID: String) async throws {
+        guard boardIDs(for: productID) == nil else { return }
+        let tag = try await backend.savedTag(productID: productID)
+        guard boardIDs(for: productID) == nil else { return }
+        entries[productID, default: Entry()].confirmed = Confirmed(
+            tagged: tag != nil, tagID: tag?.id, boardIDs: tag?.boardIDs ?? []
+        )
     }
 
     /// Saves the open sheet's Tag onto the picked boards, or into Tags only when none are picked (Skip).
     ///
     /// - Parameter boards: The picked boards.
     func save(to boards: [BoardChoice]) {
-        guard let request = sheet else { return }
-        sheet = nil
-        run(request, boardIDs: boards.map(\.id), message: Self.savedMessage(boards: boards.map(\.name), newBoard: false)) {
-            nil
-        }
+        guard let request = close() else { return }
+        let message = Self.savedMessage(boards: boards.map(\.name), newBoard: false)
+        enqueueSave(request, boardIDs: boards.map(\.id), message: message) { nil }
     }
 
     /// Creates a private board and saves the open sheet's Tag onto it and the other picked boards.
@@ -181,12 +204,11 @@ final class TagStore {
     ///   - name: The new board's name.
     ///   - boards: The other picked boards.
     func saveToNewBoard(named name: String, with boards: [BoardChoice]) {
-        guard let request = sheet else { return }
-        sheet = nil
+        guard let request = close() else { return }
         let backend = backend
         var created: BoardChoice?
         let message = Self.savedMessage(boards: boards.map(\.name) + [name], newBoard: true)
-        run(request, boardIDs: boards.map(\.id), message: message) { [weak self] in
+        enqueueSave(request, boardIDs: boards.map(\.id), message: message) { [weak self] in
             if let created { return created.id }
             let board = try await backend.createBoard(name: name)
             created = board
@@ -197,16 +219,15 @@ final class TagStore {
 
     /// Removes the open sheet's Tag from Tags and every board.
     func removeTag() {
-        guard let request = sheet else { return }
-        sheet = nil
-        remove(request)
+        guard let request = close() else { return }
+        enqueueRemove(request)
     }
 
-    /// Hides a toast, unless a newer one replaced it.
+    /// Hides a toast, showing the next one waiting.
     ///
     /// - Parameter toast: The toast to hide.
     func dismissToast(_ toast: Toast) {
-        if self.toast == toast { self.toast = nil }
+        toasts.removeAll { $0 == toast }
     }
 
     /// The success toast after a save.
@@ -226,100 +247,114 @@ final class TagStore {
 
     // MARK: - Calls
 
-    private func run(
+    private func close() -> SheetRequest? {
+        guard let request = sheet else { return nil }
+        sheet = nil
+        entries[request.product.id]?.sheetOverride = nil
+        return request
+    }
+
+    private func enqueueSave(
         _ request: SheetRequest,
         boardIDs: [String],
         message: String,
         newBoard: @escaping @MainActor () async throws -> String?
     ) {
         let productID = request.product.id
-        let previous = entries[productID]
-        let wasSaved = request.mode == .edit
-        let revision = update(productID) { $0.tagged = true }
         let backend = backend
-        let knownTagID = entries[productID]?.tagID
-        Task {
-            do {
-                var ids = boardIDs
-                if let boardID = try await newBoard() { ids.append(boardID) }
-                update(productID, bump: false) { $0.boardIDs = ids }
-                let tag = if let knownTagID {
-                    try await backend.setBoards(tagID: knownTagID, boardIDs: ids)
-                } else {
-                    try await backend.tag(productID: productID, boardIDs: ids, source: request.source)
+        enqueue(productID, intent: Intent(tagged: true, boardIDs: boardIDs)) { [weak self] in
+            var ids = boardIDs
+            if let boardID = try await newBoard() { ids.append(boardID) }
+            let tagID = self?.entries[productID]?.confirmed?.tagID
+            let tag: SavedTag
+            if let tagID {
+                do {
+                    tag = try await backend.setBoards(tagID: tagID, boardIDs: ids)
+                } catch TaggingError.tagNotFound {
+                    self?.entries[productID]?.confirmed?.tagID = nil
+                    tag = try await backend.tag(productID: productID, boardIDs: ids, source: request.source)
                 }
-                guard entries[productID]?.revision == revision else { return }
-                update(productID, bump: false) {
-                    $0.tagID = tag.id
-                    $0.boardIDs = tag.boardIDs
-                }
-                if !ids.isEmpty { defaults.set(ids, forKey: Self.lastBoardsKey) }
-                if !wasSaved {
-                    Analytics.capture(.tagSaved, properties: ["source": request.source.rawValue, "boards": ids.count])
-                }
-                show(Toast(message: message, kind: .success, retry: nil))
-            } catch {
-                guard entries[productID]?.revision == revision else { return }
-                restore(productID, to: previous, tagged: wasSaved)
-                show(Toast(message: Self.failureMessage, kind: .failure) { [weak self] in
-                    self?.run(request, boardIDs: boardIDs, message: message, newBoard: newBoard)
-                })
+            } else {
+                tag = try await backend.tag(productID: productID, boardIDs: ids, source: request.source)
             }
+            guard let self else { return }
+            entries[productID]?.confirmed = Confirmed(tagged: true, tagID: tag.id, boardIDs: tag.boardIDs)
+            if !ids.isEmpty { defaults.set(ids, forKey: Self.lastBoardsKey) }
+            if request.mode == .new {
+                Analytics.capture(.tagSaved, properties: ["source": request.source.rawValue, "boards": ids.count])
+            }
+            show(Toast(message: message, kind: .success, retry: nil))
+        } retry: { [weak self] in
+            self?.enqueueSave(request, boardIDs: boardIDs, message: message, newBoard: newBoard)
         }
     }
 
-    private func remove(_ request: SheetRequest) {
+    private func enqueueRemove(_ request: SheetRequest) {
         let productID = request.product.id
-        let previous = entries[productID]
-        let revision = update(productID) { $0.tagged = false }
         let backend = backend
-        let knownTagID = previous?.tagID
-        Task {
-            do {
-                var tagID = knownTagID
-                if tagID == nil { tagID = try await backend.savedTag(productID: productID)?.id }
-                if let tagID { try await backend.removeTag(tagID: tagID) }
-                guard entries[productID]?.revision == revision else { return }
-                update(productID, bump: false) {
-                    $0.tagID = nil
-                    $0.boardIDs = nil
-                }
-                Analytics.capture(.tagRemoved, properties: ["source": request.source.rawValue])
-                show(Toast(message: Self.removedMessage, kind: .success, retry: nil))
-            } catch {
-                guard entries[productID]?.revision == revision else { return }
-                restore(productID, to: previous, tagged: true)
-                show(Toast(message: Self.failureMessage, kind: .failure) { [weak self] in
-                    self?.remove(request)
-                })
-            }
+        enqueue(productID, intent: Intent(tagged: false)) { [weak self] in
+            var tagID = self?.entries[productID]?.confirmed?.tagID
+            if tagID == nil { tagID = try await backend.savedTag(productID: productID)?.id }
+            if let tagID { try await backend.removeTag(tagID: tagID) }
+            guard let self else { return }
+            entries[productID]?.confirmed = Confirmed(tagged: false)
+            Analytics.capture(.tagRemoved, properties: ["source": request.source.rawValue])
+            show(Toast(message: Self.removedMessage, kind: .success, retry: nil))
+        } retry: { [weak self] in
+            self?.enqueueRemove(request)
         }
+    }
+
+    /// Runs `call` after every call already queued for the product, then the next.
+    ///
+    /// A failure clears the intent so the product shows its confirmed state, drops the calls queued behind it, and
+    /// shows a failure toast whose Retry queues the call again.
+    private func enqueue(
+        _ productID: String,
+        intent: Intent,
+        call: @escaping @MainActor () async throws -> Void,
+        retry: @escaping @MainActor () -> Void
+    ) {
+        var entry = entries[productID, default: Entry()]
+        let generation = entry.generation
+        let previous = entry.tail
+        entry.intent = intent
+        entry.queued += 1
+        entry.tail = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            if entries[productID]?.generation == generation {
+                do {
+                    try await call()
+                } catch {
+                    entries[productID]?.generation += 1
+                    entries[productID]?.intent = nil
+                    show(Toast(message: Self.failureMessage, kind: .failure, retry: retry))
+                }
+            }
+            entries[productID]?.queued -= 1
+            if entries[productID]?.queued == 0 { entries[productID]?.intent = nil }
+        }
+        entries[productID] = entry
     }
 
     private func boardCreated(_ board: BoardChoice) {
+        Analytics.capture(.boardCreated, properties: ["source": "save_sheet"])
         if case .loaded(let boards) = boardsPhase {
             boardsPhase = .loaded([board] + boards)
         }
     }
 
-    private func restore(_ productID: String, to previous: Entry?, tagged: Bool) {
-        update(productID) {
-            $0.tagged = tagged
-            $0.tagID = previous?.tagID
-            $0.boardIDs = previous?.boardIDs
-        }
-    }
-
     private func show(_ toast: Toast) {
-        self.toast = toast
-    }
-
-    @discardableResult
-    private func update(_ productID: String, bump: Bool = true, _ change: (inout Entry) -> Void) -> Int {
-        var entry = entries[productID] ?? Entry(tagged: false)
-        change(&entry)
-        if bump { entry.revision += 1 }
-        entries[productID] = entry
-        return entry.revision
+        switch toast.kind {
+        case .failure:
+            let index = toasts.firstIndex { $0.kind == .success } ?? toasts.endIndex
+            toasts.insert(toast, at: index)
+        case .success:
+            toasts.append(toast)
+        }
+        while toasts.count > Self.toastLimit, let oldest = toasts.firstIndex(where: { $0.kind == .success }) {
+            toasts.remove(at: oldest)
+        }
     }
 }

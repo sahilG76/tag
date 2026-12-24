@@ -15,7 +15,7 @@ final class TagDetailModel {
 
     private(set) var phase: Phase = .loading
 
-    /// Fetches the product, keeping a loaded product on screen while it refreshes.
+    /// Fetches the product, keeping a loaded product on screen while it refreshes and when a refresh fails.
     ///
     /// A cancelled load leaves the phase as it was.
     ///
@@ -28,6 +28,7 @@ final class TagDetailModel {
             phase = .loaded(detail)
         } catch {
             guard !Task.isCancelled, !TagAPI.isCancellation(error) else { return }
+            if case .loaded = phase { return }
             phase = .failed(String(describing: error))
         }
     }

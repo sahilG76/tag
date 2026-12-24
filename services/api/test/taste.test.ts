@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { SEED_SCORE, tasteRoutes } from "../src/routes/taste.js";
+import { rankingConfig } from "../src/ranking-config.js";
+import { tasteRoutes } from "../src/routes/taste.js";
 import { mockProviders, type ProviderMock, testApp } from "./auth.js";
 import { testDb } from "./db.js";
 
@@ -19,6 +20,7 @@ const offListId = labelId(22);
 const unknownId = labelId(99);
 const allLabelIds = [...styleIds, ...categoryIds, hiddenId, offListId];
 const firstPosition = 33_001;
+const SEED_SCORE = rankingConfig.taste.seedScore;
 
 describe("taste routes", () => {
   const db = testDb();

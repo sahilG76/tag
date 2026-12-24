@@ -18,7 +18,15 @@ from tag_pipeline.admin.sources import NewSource
 from tag_pipeline.config import Settings
 from tag_pipeline.handlers import HANDLERS
 from tag_pipeline.jobs import PermanentJobError, enqueue
-from tag_pipeline.refresh import NotRefreshableError, ProductNotFoundError, Refresh, refresh_product
+from tag_pipeline.refresh import (
+    DEFAULT_PAUSE_SECONDS,
+    MAX_PAUSE_SECONDS,
+    NotRefreshableError,
+    ProductNotFoundError,
+    Refresh,
+    StorePauses,
+    refresh_product,
+)
 from tag_pipeline.shopify import DomainThrottles
 from tag_pipeline.worker import refresher, run_once
 
@@ -30,12 +38,13 @@ class FakeShop:
     def __init__(self) -> None:
         self.product: dict[str, Any] | None = copy.deepcopy(FIXTURE)
         self.status = 200
+        self.headers: dict[str, str] = {}
         self.requests: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if self.status != 200:
-            return httpx.Response(self.status)
+            return httpx.Response(self.status, headers=self.headers)
         if self.product is None:
             return httpx.Response(404)
         return httpx.Response(200, json=self.product)
@@ -60,8 +69,18 @@ def db(conn: Connection) -> Iterator[Connection]:
     yield conn
 
 
+WALL_NOW = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
+
+
 @pytest.fixture
-def shop(monkeypatch: pytest.MonkeyPatch) -> FakeShop:
+def pause_clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    clock = FakeClock()
+    monkeypatch.setattr(refresh, "PAUSES", StorePauses(clock=clock, now=lambda: WALL_NOW))
+    return clock
+
+
+@pytest.fixture
+def shop(monkeypatch: pytest.MonkeyPatch, pause_clock: FakeClock) -> FakeShop:
     fake = FakeShop()
     real_client = shopify.client
     monkeypatch.setattr(shopify, "client", lambda transport=None: real_client(httpx.MockTransport(fake)))
@@ -366,3 +385,117 @@ def test_the_worker_refresher_waits_on_the_store_with_no_connection_open(
     refresher(Settings(database_url=database_url))(product_id)
 
     assert open_while_waiting == [0]
+
+
+def test_a_429_skips_the_refresh_writes_nothing_and_pauses_the_store(db: Connection, shop: FakeShop) -> None:
+    product_id = add_product(db)
+    shop.status = 429
+
+    assert refresh_product(db, product_id) == Refresh.SKIPPED
+    shop.status = 200
+    assert refresh_product(db, product_id) == Refresh.SKIPPED
+
+    assert len(shop.requests) == 1
+    assert stored(db, product_id) == (9900, "unavailable", None)
+
+
+def test_without_retry_after_the_pause_lasts_15_minutes(db: Connection, shop: FakeShop, pause_clock: FakeClock) -> None:
+    product_id = add_product(db)
+    shop.status = 429
+    refresh_product(db, product_id)
+    shop.status = 200
+
+    pause_clock.now += DEFAULT_PAUSE_SECONDS - 1
+    assert refresh_product(db, product_id) == Refresh.SKIPPED
+    pause_clock.now += 2
+    assert refresh_product(db, product_id) == Refresh.UPDATED
+
+    assert DEFAULT_PAUSE_SECONDS == 15 * 60
+    assert len(shop.requests) == 2
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "seconds"),
+    [
+        ("120", 120),
+        ("Wed, 23 Dec 2026 12:05:00 GMT", 300),
+        ("0", DEFAULT_PAUSE_SECONDS),
+        ("soon", DEFAULT_PAUSE_SECONDS),
+        ("Wed, 23 Dec 2026 11:00:00 GMT", DEFAULT_PAUSE_SECONDS),
+        ("999999", MAX_PAUSE_SECONDS),
+    ],
+)
+def test_the_pause_honors_retry_after(
+    db: Connection, shop: FakeShop, pause_clock: FakeClock, retry_after: str, seconds: float
+) -> None:
+    product_id = add_product(db)
+    shop.status = 429
+    shop.headers = {"Retry-After": retry_after}
+    refresh_product(db, product_id)
+    shop.status = 200
+
+    pause_clock.now += seconds - 1
+    assert refresh_product(db, product_id) == Refresh.SKIPPED
+    pause_clock.now += 2
+    assert refresh_product(db, product_id) == Refresh.UPDATED
+
+
+def test_a_pause_covers_only_its_store() -> None:
+    clock = FakeClock()
+    pauses = StorePauses(clock=clock, now=lambda: WALL_NOW)
+
+    pauses.pause("shop.example.com", "60")
+
+    assert pauses.is_paused("SHOP.example.com")
+    assert not pauses.is_paused("other.example.com")
+    clock.now += 61
+    assert not pauses.is_paused("shop.example.com")
+
+
+def test_a_refresh_job_hitting_429_is_done_without_a_retry(
+    db: Connection, lock_conn: Connection, shop: FakeShop
+) -> None:
+    product_id = add_product(db)
+    shop.status = 429
+    enqueue(db, refresh.JOB_KIND, {"product_id": str(product_id)})
+
+    run_once(db, lock_conn, HANDLERS)
+
+    assert db.execute("select status from jobs").fetchone() == ("done",)
+    assert stored(db, product_id) == (9900, "unavailable", None)
+
+
+def test_a_refresh_job_for_a_paused_store_is_done_without_asking_it(
+    db: Connection, lock_conn: Connection, shop: FakeShop
+) -> None:
+    product_id = add_product(db)
+    refresh.PAUSES.pause("shop.example.com", None)
+    enqueue(db, refresh.JOB_KIND, {"product_id": str(product_id)})
+
+    run_once(db, lock_conn, HANDLERS)
+
+    assert db.execute("select status from jobs").fetchone() == ("done",)
+    assert shop.requests == []
+    assert stored(db, product_id) == (9900, "unavailable", None)
+
+
+def test_the_worker_refresher_skips_a_paused_store(db: Connection, database_url: str, shop: FakeShop) -> None:
+    product_id = add_product(db)
+    refresh.PAUSES.pause("shop.example.com", None)
+
+    assert refresher(Settings(database_url=database_url))(product_id) == Refresh.SKIPPED
+
+    assert shop.requests == []
+    assert stored(db, product_id) == (9900, "unavailable", None)
+
+
+def test_the_nightly_import_is_not_paused(db: Connection, shop: FakeShop) -> None:
+    product_id = add_product(db)
+    source_id = db.execute("select source_id from products where id = %s", (product_id,)).fetchone()
+    assert source_id is not None
+    refresh.PAUSES.pause("shop.example.com", None)
+
+    with pytest.raises(PermanentJobError):
+        importer.import_source(db, source_id[0])
+
+    assert [request.url.path for request in shop.requests] == ["/meta.json"]

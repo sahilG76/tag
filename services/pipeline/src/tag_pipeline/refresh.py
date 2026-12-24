@@ -8,9 +8,14 @@ A refresh runs in three steps, so the store request holds no database connection
 """
 
 import logging
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from enum import StrEnum
+from http import HTTPStatus
 from uuid import UUID
 
 import httpx
@@ -24,6 +29,8 @@ log = logging.getLogger(__name__)
 
 JOB_KIND = "refresh_product"
 TIMEOUT = httpx.Timeout(10.0)
+DEFAULT_PAUSE_SECONDS = 15 * 60
+MAX_PAUSE_SECONDS = 24 * 60 * 60
 
 
 class ProductNotFoundError(LookupError):
@@ -41,8 +48,8 @@ class Refresh(StrEnum):
         UPDATED: The store answered with the product; its price and availability are current.
         GONE: The store has no product at the handle any more, or the handle now names another product.
             The stored data is kept, and the nightly import marks it unavailable once it's missing there.
-        SKIPPED: Nothing was written: the product was already refreshed since the time given, or the store's
-            answer didn't parse.
+        SKIPPED: Nothing was written and the store wasn't asked again: the product was already refreshed since
+            the time given, the store's answer didn't parse, or the store answered 429 or is paused after one.
     """
 
     UPDATED = "updated"
@@ -66,6 +73,76 @@ class Target:
     domain: str
     handle: str
 
+
+class StorePauses:
+    """Stores whose refreshes are paused after they answered 429, safe to share between threads.
+
+    Only refreshes check it: the nightly import is never paused.
+
+    Args:
+        clock: Monotonic clock, `time.monotonic` by default.
+        now: Wall clock, for `Retry-After` dates.
+    """
+
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._clock = clock
+        self._now = now
+        self._lock = threading.Lock()
+        self._until: dict[str, float] = {}
+
+    def is_paused(self, domain: str) -> bool:
+        """Whether refreshes of `domain` are paused now.
+
+        Args:
+            domain: The store's domain.
+
+        Returns:
+            True until the pause ends.
+        """
+        with self._lock:
+            until = self._until.get(domain.lower())
+            if until is None:
+                return False
+            if self._clock() < until:
+                return True
+            del self._until[domain.lower()]
+            return False
+
+    def pause(self, domain: str, retry_after: str | None) -> float:
+        """Pause refreshes of `domain` for its `Retry-After`, or `DEFAULT_PAUSE_SECONDS` without a usable one.
+
+        Args:
+            domain: The store's domain.
+            retry_after: The 429 answer's `Retry-After` header: seconds or an HTTP date.
+
+        Returns:
+            How many seconds the pause lasts, at most `MAX_PAUSE_SECONDS`.
+        """
+        seconds = min(self._seconds(retry_after), MAX_PAUSE_SECONDS)
+        with self._lock:
+            self._until[domain.lower()] = self._clock() + seconds
+        return seconds
+
+    def _seconds(self, retry_after: str | None) -> float:
+        value = (retry_after or "").strip()
+        if value.isdigit():
+            return float(value) if int(value) > 0 else DEFAULT_PAUSE_SECONDS
+        try:
+            when = parsedate_to_datetime(value)
+        except TypeError, ValueError:
+            return DEFAULT_PAUSE_SECONDS
+        if when.tzinfo is None:
+            return DEFAULT_PAUSE_SECONDS
+        seconds = (when - self._now()).total_seconds()
+        return seconds if seconds > 0 else DEFAULT_PAUSE_SECONDS
+
+
+PAUSES = StorePauses()
+"""The worker process's paused stores."""
 
 Answer = LiveProduct | Refresh
 """What the store said: the live product, `GONE`, or `SKIPPED` for an answer that didn't parse."""
@@ -107,23 +184,37 @@ def load(conn: Connection, product_id: UUID, unless_refreshed_since: datetime | 
 def fetch(target: Target, transport: httpx.BaseTransport | None = None) -> Answer:
     """Ask the store for the product's `/products/<handle>.js`, waiting on the store's `shopify.THROTTLES` first.
 
+    A store paused in `PAUSES` isn't asked. A store that answers 429 is paused there for its `Retry-After`, or
+    `DEFAULT_PAUSE_SECONDS`, so refreshes never use up the request budget the nightly import needs.
+
     Args:
         target: The product, from `load`.
         transport: Transport to use instead of the network, for tests.
 
     Returns:
         The live product, `Refresh.GONE` when the store has no product at the handle or the handle names
-        another product, or `Refresh.SKIPPED` when the answer doesn't parse.
+        another product, or `Refresh.SKIPPED` when the answer doesn't parse, the store answered 429, or the
+        store is paused.
 
     Raises:
-        httpx.HTTPError: The store request failed.
+        httpx.HTTPError: The store request failed, other than with 429.
         shopify.MalformedResponseError: The store's answer isn't a JSON object.
     """
-    with shopify.client(transport) as http:
-        http.timeout = TIMEOUT
-        raw = shopify.fetch_live_product(
-            http, target.domain, target.handle, shopify.THROTTLES.for_domain(target.domain)
-        )
+    if PAUSES.is_paused(target.domain):
+        log.info("product %s: refreshes of %s are paused", target.product_id, target.domain)
+        return Refresh.SKIPPED
+    try:
+        with shopify.client(transport) as http:
+            http.timeout = TIMEOUT
+            raw = shopify.fetch_live_product(
+                http, target.domain, target.handle, shopify.THROTTLES.for_domain(target.domain)
+            )
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code != HTTPStatus.TOO_MANY_REQUESTS:
+            raise
+        seconds = PAUSES.pause(target.domain, error.response.headers.get("Retry-After"))
+        log.warning("%s answered 429; refreshes of it paused for %.0f s", target.domain, seconds)
+        return Refresh.SKIPPED
     if raw is None:
         return Refresh.GONE
     try:

@@ -171,7 +171,8 @@ def refresh_product(conn: Connection, job: Jobs) -> None:
 
     Raises:
         PermanentJobError: The payload has no valid `product_id`, the product doesn't exist or can't be
-            refreshed, or the store answered with a client error other than 429.
+            refreshed, or the store answered with a client error. A 429 never gets here: it pauses the store
+            and the refresh is skipped.
     """
     payload = job.payload if isinstance(job.payload, dict) else {}
     try:
@@ -184,7 +185,7 @@ def refresh_product(conn: Connection, job: Jobs) -> None:
         raise PermanentJobError(f"product {product_id} can't be refreshed: {error}") from error
     except httpx.HTTPStatusError as error:
         status = error.response.status_code
-        if 400 <= status < 500 and status != 429:
+        if 400 <= status < 500:
             raise PermanentJobError(f"{error.request.url} answered {status}") from error
         raise
     log.info("product %s refresh: %s", product_id, result.value)

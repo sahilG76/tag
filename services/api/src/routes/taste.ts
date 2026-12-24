@@ -2,13 +2,14 @@ import { z } from "@hono/zod-openapi";
 import type { Auth } from "../auth/auth.js";
 import type { Db } from "../db.js";
 import { requireSession, type SessionEnv } from "../middleware/session.js";
+import { rankingConfig } from "../ranking-config.js";
+import { lockTaste } from "../taste.js";
 import { createRouter, defineRoute, sessionResponses, sessionSecurity } from "./define-route.js";
 
 /** Fewest distinct picks `PUT /me/taste` accepts, styles and categories together (Q1). */
 export const MIN_TASTE_PICKS = 5;
 
-/** Score each onboarding pick seeds in `user_taste` (Tech Spec §6.1). */
-export const SEED_SCORE = 1;
+const SEED_SCORE = rankingConfig.taste.seedScore;
 
 const departments = ["men", "women", "unisex"] as const;
 
@@ -168,6 +169,7 @@ export function tasteRoutes({ db, auth }: TasteRoutesDeps) {
           .returning("user_id")
           .executeTakeFirst();
         if (!profile) return false;
+        await lockTaste(trx, userId);
 
         const dropped = await trx
           .deleteFrom("taste_picks")

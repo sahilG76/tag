@@ -480,6 +480,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search products
+         * @description Listed products whose title, brand, store, type or style and category names match `q`, tolerating typos. Rate-limited per user, shared with `GET /v1/search/count`.
+         */
+        get: operations["searchProducts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/search/count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count search results
+         * @description The live "Show N results" on the Filters sheet: the `total` `GET /v1/search` would give with the same filters.
+         */
+        get: operations["countSearchResults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/search/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Suggestions for Search before searching
+         * @description Visible style names, then popular searches that still have results. Recent searches stay on the device. Rate-limited per user.
+         */
+        get: operations["getSearchSuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tags": {
         parameters: {
             query?: never;
@@ -975,6 +1035,37 @@ export interface components {
             error: "rate_limited";
             /** @description Seconds until checks work again. */
             retryAfter: number;
+        };
+        SearchCount: {
+            /**
+             * @description Matching products.
+             * @example 128
+             */
+            count: number;
+        };
+        SearchResults: {
+            /** @description Pass as `cursor` for the next page; null on the last page. */
+            nextCursor: string | null;
+            products: components["schemas"]["ProductCard"][];
+            /** @description Matching products across all pages, for "N results for 'x'". */
+            total: number;
+        };
+        SearchSuggestions: {
+            /**
+             * @description Popular recent searches, most searched first, normalized to lowercase.
+             * @example [
+             *       "linen shirt",
+             *       "loafers"
+             *     ]
+             */
+            popular: string[];
+            /** @description Visible style labels, by name. */
+            styles: {
+                /** Format: uuid */
+                id: string;
+                /** @example Minimal */
+                name: string;
+            }[];
         };
         /** @description The product's highest-weight visible style label. Null unless the viewer has tagged it. */
         StyleLabel: {
@@ -2792,6 +2883,202 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    searchProducts: {
+        parameters: {
+            query: {
+                /** @description The search text. */
+                q: string;
+                /** @description Departments to include, comma-separated: any of men, women, unisex. Missing means all. */
+                dept?: string;
+                /** @description A Price preset: under $50, $50–$100, $100–$200 or $200 and up. Not with `price_min` or `price_max`. */
+                price?: "under_50" | "50_100" | "100_200" | "200_plus";
+                /** @description Lowest price in cents, inclusive. */
+                price_min?: number | null;
+                /** @description Highest price in cents, inclusive. */
+                price_max?: number | null;
+                /** @description `relevance` (best match, the viewer's taste breaking ties), `price_asc`, `price_desc` or `newest`. */
+                sort?: "relevance" | "price_asc" | "price_desc" | "newest";
+                /** @description `nextCursor` from the previous page. Missing for the first page. */
+                cursor?: string;
+                /** @description Products per page. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of results. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResults"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+            /** @description Too many searches: wait `retryAfter` seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+        };
+    };
+    countSearchResults: {
+        parameters: {
+            query: {
+                /** @description The search text. */
+                q: string;
+                /** @description Departments to include, comma-separated: any of men, women, unisex. Missing means all. */
+                dept?: string;
+                /** @description A Price preset: under $50, $50–$100, $100–$200 or $200 and up. Not with `price_min` or `price_max`. */
+                price?: "under_50" | "50_100" | "100_200" | "200_plus";
+                /** @description Lowest price in cents, inclusive. */
+                price_min?: number | null;
+                /** @description Highest price in cents, inclusive. */
+                price_max?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The number of matching products. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchCount"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+            /** @description Too many searches: wait `retryAfter` seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+        };
+    };
+    getSearchSuggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The suggestions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchSuggestions"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+            /** @description Too many requests: wait `retryAfter` seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
                 };
             };
         };

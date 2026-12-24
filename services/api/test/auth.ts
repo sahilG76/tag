@@ -183,7 +183,13 @@ export function testApp(
   deps: Partial<
     Pick<
       AppDeps,
-      "photos" | "usernameLimiter" | "userSearchLimiter" | "friendRequestLimiter" | "devRoutes"
+      | "photos"
+      | "usernameLimiter"
+      | "searchLimiter"
+      | "suggestionsLimiter"
+      | "userSearchLimiter"
+      | "friendRequestLimiter"
+      | "devRoutes"
     >
   > = {},
 ) {

@@ -788,6 +788,64 @@ components:
         - error
         - retryAfter
       type: object
+    SearchCount:
+      properties:
+        count:
+          description: Matching products.
+          example: 128
+          type: integer
+      required:
+        - count
+      type: object
+    SearchResults:
+      properties:
+        nextCursor:
+          description: Pass as `cursor` for the next page; null on the last page.
+          type:
+            - string
+            - "null"
+        products:
+          items:
+            $ref: "#/components/schemas/ProductCard"
+          type: array
+        total:
+          description: Matching products across all pages, for "N results for 'x'".
+          type: integer
+      required:
+        - products
+        - total
+        - nextCursor
+      type: object
+    SearchSuggestions:
+      properties:
+        popular:
+          description: Popular recent searches, most searched first, normalized to
+            lowercase.
+          example:
+            - linen shirt
+            - loafers
+          items:
+            type: string
+          type: array
+        styles:
+          description: Visible style labels, by name.
+          items:
+            properties:
+              id:
+                format: uuid
+                type: string
+              name:
+                example: Minimal
+                type: string
+            required:
+              - id
+              - name
+            type: object
+          type: array
+      required:
+        - styles
+        - popular
+      type: object
     StyleLabel:
       description: The product's highest-weight visible style label. Null unless the
         viewer has tagged it.
@@ -2478,6 +2536,282 @@ paths:
       summary: Get a product for Tag detail
       tags:
         - products
+  /v1/search:
+    get:
+      description: Listed products whose title, brand, store, type or style and
+        category names match `q`, tolerating typos. Rate-limited per user,
+        shared with `GET /v1/search/count`.
+      operationId: searchProducts
+      parameters:
+        - description: The search text.
+          in: query
+          name: q
+          required: true
+          schema:
+            description: The search text.
+            example: linen shirt
+            maxLength: 100
+            minLength: 1
+            type: string
+        - description: "Departments to include, comma-separated: any of men, women,
+            unisex. Missing means all."
+          in: query
+          name: dept
+          required: false
+          schema:
+            description: "Departments to include, comma-separated: any of men, women,
+              unisex. Missing means all."
+            example: men,unisex
+            pattern: ^(men|women|unisex)(,(men|women|unisex))*$
+            type: string
+        - description: "A Price preset: under $50, $50–$100, $100–$200 or $200 and up. Not
+            with `price_min` or `price_max`."
+          in: query
+          name: price
+          required: false
+          schema:
+            description: "A Price preset: under $50, $50–$100, $100–$200 or $200 and up. Not
+              with `price_min` or `price_max`."
+            enum:
+              - under_50
+              - 50_100
+              - 100_200
+              - 200_plus
+            type: string
+        - description: Lowest price in cents, inclusive.
+          in: query
+          name: price_min
+          required: false
+          schema:
+            description: Lowest price in cents, inclusive.
+            example: 5000
+            minimum: 0
+            type:
+              - integer
+              - "null"
+        - description: Highest price in cents, inclusive.
+          in: query
+          name: price_max
+          required: false
+          schema:
+            description: Highest price in cents, inclusive.
+            example: 10000
+            minimum: 0
+            type:
+              - integer
+              - "null"
+        - description: "`relevance` (best match, the viewer's taste breaking ties),
+            `price_asc`, `price_desc` or `newest`."
+          in: query
+          name: sort
+          required: false
+          schema:
+            default: relevance
+            description: "`relevance` (best match, the viewer's taste breaking ties),
+              `price_asc`, `price_desc` or `newest`."
+            enum:
+              - relevance
+              - price_asc
+              - price_desc
+              - newest
+            type: string
+        - description: "`nextCursor` from the previous page. Missing for the first page."
+          in: query
+          name: cursor
+          required: false
+          schema:
+            description: "`nextCursor` from the previous page. Missing for the first page."
+            pattern: ^[0-9]{1,4}$
+            type: string
+        - description: Products per page.
+          in: query
+          name: limit
+          required: false
+          schema:
+            default: 24
+            description: Products per page.
+            maximum: 50
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResults"
+          description: One page of results.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimited"
+          description: "Too many searches: wait `retryAfter` seconds."
+      security:
+        - bearerAuth: []
+      summary: Search products
+      tags:
+        - search
+  /v1/search/count:
+    get:
+      description: 'The live "Show N results" on the Filters sheet: the `total` `GET
+        /v1/search` would give with the same filters.'
+      operationId: countSearchResults
+      parameters:
+        - description: The search text.
+          in: query
+          name: q
+          required: true
+          schema:
+            description: The search text.
+            example: linen shirt
+            maxLength: 100
+            minLength: 1
+            type: string
+        - description: "Departments to include, comma-separated: any of men, women,
+            unisex. Missing means all."
+          in: query
+          name: dept
+          required: false
+          schema:
+            description: "Departments to include, comma-separated: any of men, women,
+              unisex. Missing means all."
+            example: men,unisex
+            pattern: ^(men|women|unisex)(,(men|women|unisex))*$
+            type: string
+        - description: "A Price preset: under $50, $50–$100, $100–$200 or $200 and up. Not
+            with `price_min` or `price_max`."
+          in: query
+          name: price
+          required: false
+          schema:
+            description: "A Price preset: under $50, $50–$100, $100–$200 or $200 and up. Not
+              with `price_min` or `price_max`."
+            enum:
+              - under_50
+              - 50_100
+              - 100_200
+              - 200_plus
+            type: string
+        - description: Lowest price in cents, inclusive.
+          in: query
+          name: price_min
+          required: false
+          schema:
+            description: Lowest price in cents, inclusive.
+            example: 5000
+            minimum: 0
+            type:
+              - integer
+              - "null"
+        - description: Highest price in cents, inclusive.
+          in: query
+          name: price_max
+          required: false
+          schema:
+            description: Highest price in cents, inclusive.
+            example: 10000
+            minimum: 0
+            type:
+              - integer
+              - "null"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchCount"
+          description: The number of matching products.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimited"
+          description: "Too many searches: wait `retryAfter` seconds."
+      security:
+        - bearerAuth: []
+      summary: Count search results
+      tags:
+        - search
+  /v1/search/suggestions:
+    get:
+      description: Visible style names, then popular searches that still have results.
+        Recent searches stay on the device. Rate-limited per user.
+      operationId: getSearchSuggestions
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchSuggestions"
+          description: The suggestions.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimited"
+          description: "Too many requests: wait `retryAfter` seconds."
+      security:
+        - bearerAuth: []
+      summary: Suggestions for Search before searching
+      tags:
+        - search
   /v1/tags:
     post:
       description: "Saves the product to the viewer's Tags and appends it to each

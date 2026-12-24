@@ -202,6 +202,35 @@ components:
       required:
         - products
       type: object
+    ExplorePage:
+      properties:
+        nextCursor:
+          description: Pass as `cursor` for the next page. Null on the last page.
+          type:
+            - string
+            - "null"
+        products:
+          items:
+            $ref: "#/components/schemas/ProductCard"
+          type: array
+        requestId:
+          description: The ranking this page came from. Send it with `POST /v1/impressions`.
+          format: uuid
+          type: string
+      required:
+        - requestId
+        - products
+        - nextCursor
+      type: object
+    FeedExpired:
+      properties:
+        error:
+          enum:
+            - feed_expired
+          type: string
+      required:
+        - error
+      type: object
     Friend:
       allOf:
         - $ref: "#/components/schemas/UserCard"
@@ -302,6 +331,24 @@ components:
       required:
         - status
         - db
+      type: object
+    Impressions:
+      properties:
+        productIds:
+          description: Products whose cards were on screen. Repeats count once.
+          items:
+            format: uuid
+            type: string
+          maxItems: 100
+          minItems: 1
+          type: array
+        requestId:
+          description: "`requestId` of the page the cards came from."
+          format: uuid
+          type: string
+      required:
+        - requestId
+        - productIds
       type: object
     InvalidAppVersion:
       properties:
@@ -1586,6 +1633,73 @@ paths:
       summary: List seed products for the developer-only Explore screen
       tags:
         - dev
+  /v1/explore:
+    get:
+      description: One feed ranked for the viewer, up to 300 products. Without
+        `cursor` it ranks again, as on pull to refresh. With one it continues
+        that ranking, which lasts 30 minutes. Never has products the viewer
+        tagged or that are unavailable. Rate-limited per user.
+      operationId: getExplore
+      parameters:
+        - description: "`nextCursor` from the previous page."
+          in: query
+          name: cursor
+          required: false
+          schema:
+            description: "`nextCursor` from the previous page."
+            pattern: ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.\d{1,3}$
+            type: string
+        - in: query
+          name: limit
+          required: false
+          schema:
+            default: 24
+            maximum: 50
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExplorePage"
+          description: One page of the feed.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "410":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeedExpired"
+          description: "The cursor's ranking has expired: start again without a cursor."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimited"
+          description: "Too many requests: wait `retryAfter` seconds."
+      security:
+        - bearerAuth: []
+      summary: The Explore feed
+      tags:
+        - explore
   /v1/friend-requests:
     get:
       operationId: getFriendRequests
@@ -1935,6 +2049,51 @@ paths:
       summary: Report API and database health
       tags:
         - health
+  /v1/impressions:
+    post:
+      description: Logs a batch of cards the viewer saw, once per card and
+        `requestId`. Cards that weren't in that ranking, or whose ranking is
+        gone, are ignored. Rate-limited per user.
+      operationId: postImpressions
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Impressions"
+        required: true
+      responses:
+        "204":
+          description: The batch is logged.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimited"
+          description: "Too many requests: wait `retryAfter` seconds."
+      security:
+        - bearerAuth: []
+      summary: Log viewed Explore cards
+      tags:
+        - explore
   /v1/me:
     delete:
       description: Revokes Apple's refresh token for Sign in with Apple users, deletes

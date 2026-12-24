@@ -1,0 +1,358 @@
+import { randomUUID } from "node:crypto";
+import { sql } from "kysely";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { loadViewer, rankFeed, scoreProducts } from "../src/explore.js";
+import { FixedWindowLimiter } from "../src/rate-limit.js";
+import { IMPRESSION_BATCH_LIMIT } from "../src/routes/explore.js";
+import { mockProviders, type ProviderMock, testApp } from "./auth.js";
+import { testDb } from "./db.js";
+
+interface Page {
+  requestId: string;
+  products: { id: string; tagged: boolean; available: boolean; image: unknown }[];
+  nextCursor: string | null;
+}
+
+describe("Explore", () => {
+  const db = testDb();
+  const sourceId = randomUUID();
+  const [minimal, western, coats] = [randomUUID(), randomUUID(), randomUUID()];
+  const labelIds = [minimal, western, coats];
+  const products = Array.from({ length: 400 }, (_, i) => ({
+    id: randomUUID(),
+    style: i % 2 === 0 ? minimal : western,
+    brand: `Explore Brand ${i % 25}`,
+  }));
+  const [noPhoto, soldOut, unlisted] = [randomUUID(), randomUUID(), randomUUID()] as [
+    string,
+    string,
+    string,
+  ];
+  const emails: string[] = [];
+  let mock: ProviderMock;
+  let app: ReturnType<typeof testApp>["app"];
+  let me: { id: string; token: string };
+  let other: { id: string; token: string };
+
+  async function signIn() {
+    const email = `explore.${randomUUID()}@explore.test`;
+    emails.push(email);
+    const res = await app.request("/api/auth/sign-in/social", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        provider: "google",
+        idToken: { token: await mock.googleIdToken({ email }) },
+      }),
+    });
+    const { id } = await db
+      .selectFrom("user")
+      .select("id")
+      .where("email", "=", email)
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("profiles")
+      .values({ user_id: id, username: `explore${id.slice(-8)}`, name: "Explore" })
+      .execute();
+    return { id, token: res.headers.get("set-auth-token") ?? "" };
+  }
+
+  const call = (method: string, path: string, body?: unknown, as = me, on = app) =>
+    on.request(`/v1${path}`, {
+      method,
+      headers: { authorization: `Bearer ${as.token}`, "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+
+  async function explore(query = "") {
+    const res = await call("GET", `/explore${query}`);
+    expect(res.status).toBe(200);
+    return (await res.json()) as Page;
+  }
+
+  async function wholeFeed() {
+    const pages = [await explore("?limit=50")];
+    for (let cursor = pages[0]?.nextCursor; cursor; cursor = pages.at(-1)?.nextCursor) {
+      pages.push(await explore(`?limit=50&cursor=${cursor}`));
+    }
+    return pages.flatMap((page) => page.products.map((product) => product.id));
+  }
+
+  const ranking = async () => rankFeed(db, await loadViewer(db, me.id));
+
+  const impressions = () =>
+    db
+      .selectFrom("impressions")
+      .select(["product_id", "surface", "request_id", "rank", "features"])
+      .where("user_id", "=", me.id)
+      .orderBy("rank")
+      .execute();
+
+  const pickTaste = (labels: string[]) =>
+    db
+      .insertInto("user_taste")
+      .values(labels.map((dim_id) => ({ user_id: me.id, dim: "label" as const, dim_id, score: 1 })))
+      .execute();
+
+  const styleOf = new Map<string, string>(products.map((product) => [product.id, product.style]));
+
+  beforeAll(async () => {
+    mock = await mockProviders();
+    ({ app } = testApp(db, mock));
+    me = await signIn();
+    other = await signIn();
+    await db
+      .insertInto("sources")
+      .values({ id: sourceId, kind: "shopify", name: "Explore", domain: `${sourceId}.example` })
+      .execute();
+    await db
+      .insertInto("labels")
+      .values(
+        labelIds.map((id) => ({
+          id,
+          slug: `explore-${id}`,
+          name: `Explore ${id}`,
+          kind: id === coats ? ("category" as const) : ("style" as const),
+          status: "visible" as const,
+        })),
+      )
+      .execute();
+    const base = {
+      source_id: sourceId,
+      title: "Explore product",
+      store_name: "Explore Store",
+      url: "https://explore.example/p",
+      price_cents: 1000,
+      currency: "USD",
+      image_key: "products/explore",
+      image_w: 1080,
+      image_h: 1350,
+      first_seen_at: sql<Date>`now() - interval '60 days'`,
+    };
+    await db
+      .insertInto("products")
+      .values([
+        ...products.map(({ id, style, brand }) => ({
+          ...base,
+          id,
+          external_id: id,
+          brand,
+          label_ids: [style, coats],
+        })),
+        ...[noPhoto, soldOut, unlisted].map((id) => ({
+          ...base,
+          id,
+          external_id: id,
+          label_ids: [minimal, coats],
+          image_key: id === noPhoto ? null : base.image_key,
+          availability: id === soldOut ? ("unavailable" as const) : ("available" as const),
+          listed: id !== unlisted,
+        })),
+      ])
+      .execute();
+    await db
+      .insertInto("product_labels")
+      .values(
+        [
+          ...products,
+          ...[noPhoto, soldOut, unlisted].map((id) => ({ id, style: minimal })),
+        ].flatMap(({ id, style }) => [
+          { product_id: id, label_id: style, weight: 0.9, label_version: 1 },
+          { product_id: id, label_id: coats, weight: 0.5, label_version: 1 },
+        ]),
+      )
+      .execute();
+  });
+
+  beforeEach(async () => {
+    for (const table of ["impressions", "feed_snapshots", "tags", "user_taste"] as const) {
+      await db.deleteFrom(table).where("user_id", "=", me.id).execute();
+    }
+    await db
+      .updateTable("profiles")
+      .set({ browse_lean: null })
+      .where("user_id", "=", me.id)
+      .execute();
+  });
+
+  afterAll(async () => {
+    await db.deleteFrom("user").where("email", "in", emails).execute();
+    await db.deleteFrom("products").where("source_id", "=", sourceId).execute();
+    await db.deleteFrom("labels").where("id", "in", labelIds).execute();
+    await db.deleteFrom("sources").where("id", "=", sourceId).execute();
+    mock.restore();
+    await db.destroy();
+  });
+
+  it("gives a cold-start user a full feed from picks, and one with no picks too", async () => {
+    expect(new Set(await wholeFeed()).size).toBe(300);
+    await pickTaste([minimal, coats]);
+    expect(new Set(await wholeFeed()).size).toBe(300);
+  });
+
+  it("gives the same order for the same data, and new exploration once a page is served", async () => {
+    await pickTaste([minimal]);
+    const [first, second] = await db
+      .transaction()
+      .setIsolationLevel("repeatable read")
+      .execute(async (trx) => {
+        const viewer = await loadViewer(trx, me.id);
+        return [await rankFeed(trx, viewer), await rankFeed(trx, await loadViewer(trx, me.id))];
+      });
+    expect(second).toEqual(first);
+    await explore();
+    expect(await ranking()).not.toEqual(first);
+  });
+
+  it("shifts the next snapshot after five Tags in one style", async () => {
+    await pickTaste([minimal, coats]);
+    const westernShare = (ids: string[]) =>
+      ids.slice(0, 24).filter((id) => styleOf.get(id) === western).length;
+    const before = westernShare(await wholeFeed());
+
+    const five = products.filter((product) => product.style === western).slice(0, 5);
+    for (const { id } of five) {
+      const res = await call("POST", "/tags", { productId: id, boardIds: [], source: "explore" });
+      expect(res.status).toBe(201);
+    }
+    const after = await wholeFeed();
+    expect(westernShare(after)).toBeGreaterThan(before + 5);
+    expect(after).not.toEqual(expect.arrayContaining([five[0]?.id]));
+  });
+
+  it("never has products without a photo, sold out or unlisted", async () => {
+    await pickTaste([minimal, coats]);
+    const feed = await wholeFeed();
+    for (const id of [noPhoto, soldOut, unlisted]) expect(feed).not.toContain(id);
+  });
+
+  it("skips products tagged or sold out after the ranking and still fills the page", async () => {
+    await pickTaste([minimal]);
+    const first = await explore("?limit=5");
+    const { product_ids } = await db
+      .selectFrom("feed_snapshots")
+      .select("product_ids")
+      .where("id", "=", first.requestId)
+      .executeTakeFirstOrThrow();
+    const [tagged, gone] = product_ids.slice(5, 7) as [string, string];
+    await db
+      .insertInto("tags")
+      .values({ user_id: me.id, product_id: tagged, source: "explore" })
+      .execute();
+    await db
+      .updateTable("products")
+      .set({ availability: "unavailable" })
+      .where("id", "=", gone)
+      .execute();
+
+    const second = await explore(`?limit=5&cursor=${first.nextCursor}`);
+    await db
+      .updateTable("products")
+      .set({ availability: "available" })
+      .where("id", "=", gone)
+      .execute();
+
+    expect(second.requestId).toBe(first.requestId);
+    expect(second.products.map((product) => product.id)).toEqual(product_ids.slice(7, 12));
+    expect(second.products.every((product) => product.available && !product.tagged)).toBe(true);
+  });
+
+  it("answers 410 for an expired cursor and for someone else's", async () => {
+    const { nextCursor, requestId } = await explore();
+    expect((await call("GET", `/explore?cursor=${nextCursor}`, undefined, other)).status).toBe(410);
+    await db
+      .updateTable("feed_snapshots")
+      .set({ created_at: sql`now() - interval '31 minutes'` })
+      .where("id", "=", requestId)
+      .execute();
+    expect((await call("GET", `/explore?cursor=${nextCursor}`)).status).toBe(410);
+    expect((await call("GET", "/explore?cursor=nope")).status).toBe(400);
+
+    await explore();
+    const kept = await db
+      .selectFrom("feed_snapshots")
+      .select("id")
+      .where("user_id", "=", me.id)
+      .execute();
+    expect(kept.map((row) => row.id)).not.toContain(requestId);
+  });
+
+  it("logs served cards once with rank and features, and counts them as seen", async () => {
+    await pickTaste([minimal]);
+    const page = await explore("?limit=3");
+    await call("GET", `/explore?limit=3&cursor=${page.requestId}.0`);
+    const rows = await impressions();
+    expect(rows.map((row) => row.product_id)).toEqual(page.products.map((product) => product.id));
+    expect(rows.map((row) => row.rank)).toEqual([1, 2, 3]);
+    expect(rows[0]).toMatchObject({ surface: "explore", request_id: page.requestId });
+    expect(rows[0]?.features).toMatchObject({ taste: expect.any(Number), seen: 0, lean: 1 });
+
+    const id = page.products[0]?.id as string;
+    const scored = await scoreProducts(db, await loadViewer(db, me.id), [id]);
+    expect(scored.get(id)?.features.seen).toBe(1);
+  });
+
+  it("logs viewed cards once, only from the viewer's own ranking", async () => {
+    const page = await explore("?limit=3");
+    const [a, b] = page.products.map((product) => product.id) as [string, string];
+    const batch = { requestId: page.requestId, productIds: [a, a, b, noPhoto] };
+    const sent = await Promise.all([
+      call("POST", "/impressions", batch),
+      call("POST", "/impressions", batch),
+      call("POST", "/impressions", batch, other),
+    ]);
+    expect(sent.map((res) => res.status)).toEqual([204, 204, 204]);
+
+    const viewed = (await impressions()).filter((row) => row.features === null);
+    expect(viewed.map((row) => row.product_id)).toEqual([a, b]);
+    const scored = await scoreProducts(db, await loadViewer(db, me.id), [a]);
+    expect(scored.get(a)?.features.seen).toBe(1);
+  });
+
+  it("applies the browse lean and the brand's taste", async () => {
+    await db
+      .updateTable("profiles")
+      .set({ browse_lean: ["women"] })
+      .where("user_id", "=", me.id)
+      .execute();
+    const id = products[0]?.id as string;
+    await db
+      .updateTable("products")
+      .set({ department: ["women"] })
+      .where("id", "=", id)
+      .execute();
+    await db
+      .insertInto("user_taste")
+      .values({ user_id: me.id, dim: "brand", dim_id: "explore brand 0", score: 2 })
+      .execute();
+    const features = (await scoreProducts(db, await loadViewer(db, me.id), [id])).get(id)?.features;
+    expect(features?.lean).toBe(1.25);
+    expect(features?.brand).toBeCloseTo(2, 4);
+  });
+
+  it("caps the batch, limits the rate and needs a session", async () => {
+    const productIds = Array.from({ length: IMPRESSION_BATCH_LIMIT + 1 }, () => randomUUID());
+    const batch = { requestId: randomUUID(), productIds };
+    expect((await call("POST", "/impressions", batch)).status).toBe(400);
+
+    const limited = testApp(
+      db,
+      mock,
+      {},
+      {
+        exploreLimiter: new FixedWindowLimiter(1, 60_000),
+        impressionsLimiter: new FixedWindowLimiter(1, 60_000),
+      },
+    ).app;
+    const small = { ...batch, productIds: [randomUUID()] };
+    expect((await call("GET", "/explore", undefined, me, limited)).status).toBe(200);
+    expect((await call("GET", "/explore", undefined, me, limited)).status).toBe(429);
+    expect((await call("POST", "/impressions", small, me, limited)).status).toBe(204);
+    const refused = await call("POST", "/impressions", small, me, limited);
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toMatch(/^\d+$/);
+
+    expect((await app.request("/v1/explore")).status).toBe(401);
+    expect((await app.request("/v1/impressions", { method: "POST" })).status).toBe(401);
+  });
+});

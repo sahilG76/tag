@@ -8,6 +8,7 @@ import { FixedWindowLimiter } from "./rate-limit.js";
 import { boardRoutes } from "./routes/boards.js";
 import { BEARER_AUTH } from "./routes/define-route.js";
 import { devProductRoutes } from "./routes/dev-products.js";
+import { exploreRoutes } from "./routes/explore.js";
 import { friendRequestRoutes } from "./routes/friend-requests.js";
 import { friendRoutes } from "./routes/friends.js";
 import { healthRoutes } from "./routes/health.js";
@@ -25,6 +26,8 @@ const SEARCHES_PER_MINUTE = 120;
 const SUGGESTIONS_PER_MINUTE = 60;
 const USER_SEARCHES_PER_MINUTE = 60;
 const FRIEND_REQUESTS_PER_HOUR = 30;
+const EXPLORE_PAGES_PER_MINUTE = 60;
+const IMPRESSION_BATCHES_PER_MINUTE = 60;
 
 /** Dependencies the API is built from. */
 export interface AppDeps {
@@ -49,6 +52,10 @@ export interface AppDeps {
   userSearchLimiter?: FixedWindowLimiter;
   /** Limits friend requests sent per user. Defaults to 30 an hour. */
   friendRequestLimiter?: FixedWindowLimiter;
+  /** Limits Explore pages per user. Defaults to 60 a minute. */
+  exploreLimiter?: FixedWindowLimiter;
+  /** Limits batches of viewed cards per user. Defaults to 60 a minute. */
+  impressionsLimiter?: FixedWindowLimiter;
 }
 
 /**
@@ -70,6 +77,8 @@ export function createApp({
   suggestionsLimiter = new FixedWindowLimiter(SUGGESTIONS_PER_MINUTE, 60_000),
   userSearchLimiter = new FixedWindowLimiter(USER_SEARCHES_PER_MINUTE, 60_000),
   friendRequestLimiter = new FixedWindowLimiter(FRIEND_REQUESTS_PER_HOUR, 3_600_000),
+  exploreLimiter = new FixedWindowLimiter(EXPLORE_PAGES_PER_MINUTE, 60_000),
+  impressionsLimiter = new FixedWindowLimiter(IMPRESSION_BATCHES_PER_MINUTE, 60_000),
 }: AppDeps) {
   const v1 = new OpenAPIHono();
   v1.openAPIRegistry.registerComponent("securitySchemes", BEARER_AUTH, {
@@ -85,6 +94,7 @@ export function createApp({
   v1.route("/", outRoutes({ db, auth }));
   v1.route("/", tasteRoutes({ db, auth }));
   v1.route("/", searchRoutes({ db, auth, limiter: searchLimiter, suggestionsLimiter }));
+  v1.route("/", exploreRoutes({ db, auth, limiter: exploreLimiter, impressionsLimiter }));
   v1.route("/", friendRoutes({ db, auth }));
   v1.route("/", friendRequestRoutes({ db, auth, limiter: friendRequestLimiter }));
   v1.route("/", userSearchRoutes({ db, auth, limiter: userSearchLimiter }));

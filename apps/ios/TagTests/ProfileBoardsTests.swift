@@ -229,10 +229,22 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
 
 @MainActor
 @Suite struct BoardModelTests {
-    private func loadedModel(_ backend: FakeBackend, items ids: [String], visibility: BoardVisibility = .private, prompt: SharePrompt = noPrompt) async -> BoardModel {
+    private func loadedModel(
+        _ backend: FakeBackend,
+        items ids: [String],
+        visibility: BoardVisibility = .private,
+        prompt: SharePrompt = noPrompt,
+        boards: BoardsModel? = nil
+    ) async -> BoardModel {
         let initial = summary(visibility: visibility, count: ids.count)
         backend.onBoard = { BoardContents(board: initial, items: items(ids)) }
-        let model = BoardModel(board: initial, backend: backend, sharePrompt: prompt, retryDelay: .zero)
+        let model = BoardModel(
+            board: initial,
+            boards: boards ?? BoardsModel(backend: backend, defaults: isolatedDefaults()),
+            backend: backend,
+            sharePrompt: prompt,
+            retryDelay: .zero
+        )
         await model.load()
         return model
     }
@@ -385,12 +397,13 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
     @Test func aFailedVisibilitySwitchGoesBack() async {
         let backend = FakeBackend()
         backend.onSetVisibility = { _ in throw Failed() }
-        let model = await loadedModel(backend, items: ["a"])
+        let boards = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        let model = await loadedModel(backend, items: ["a"], boards: boards)
 
         await model.toggleVisibility()
 
         #expect(model.board.visibility == .private)
-        #expect(model.toast?.kind == .failure)
+        #expect(boards.toast?.kind == .failure)
     }
 
     @Test func shareWithFriendsNeverMakesABoardPrivate() async {
@@ -454,7 +467,11 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
     }
 
     @Test func aMissingBoardIsGone() async {
-        let model = BoardModel(board: summary(), backend: FakeBackend(), sharePrompt: noPrompt, retryDelay: .zero)
+        let backend = FakeBackend()
+        let model = BoardModel(
+            board: summary(), boards: BoardsModel(backend: backend, defaults: isolatedDefaults()),
+            backend: backend, sharePrompt: noPrompt, retryDelay: .zero
+        )
 
         await model.load()
 
@@ -510,7 +527,8 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
 @Suite struct BoardsModelTests {
     @Test func aFailedVisibilitySwitchGoesBackForThatBoardOnly() async {
         let backend = FakeBackend()
-        backend.onBoards = { _ in [summary("b1"), summary("b2", name: "Desk setup")] }
+        var server: [String: BoardVisibility] = ["b1": .private, "b2": .private]
+        backend.onBoards = { _ in [summary("b1", visibility: server["b1"]!), summary("b2", name: "Desk setup", visibility: server["b2"]!)] }
         let gate = Gate()
         backend.onSetVisibility = { value in
             await gate.wait()
@@ -521,10 +539,14 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
 
         let first = Task { await model.toggleVisibility(of: "b2") }
         await eventually { backend.calls("visibility").count == 1 }
-        backend.onSetVisibility = { $0 }
+        backend.onSetVisibility = { value in
+            server["b1"] = value
+            return value
+        }
         await model.toggleVisibility(of: "b1")
         gate.open()
         await first.value
+        await eventually { backend.calls("boards").count == 2 }
 
         #expect(model.boards.map(\.visibility) == [.friends, .private])
         #expect(model.toast?.kind == .failure)
@@ -757,11 +779,11 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
         #expect(model.mayHaveMore)
 
         model.query = "tote"
-        await model.fillCandidates()
+        await model.loadMoreCandidates()
 
         #expect(model.candidates.map(\.id) == ["t9"])
         model.query = "nothing like this"
-        await model.fillCandidates()
+        await model.loadMoreCandidates()
         #expect(model.candidates.isEmpty)
         #expect(!model.mayHaveMore)
     }
@@ -777,5 +799,270 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
 
         #expect(model.selection == ["t2", "t3"])
         #expect(model.addTitle == "Add 2")
+    }
+}
+
+// MARK: - Second review
+
+/// A server that keeps an order and places a moved id right after another, as `PUT …/position` does.
+@MainActor
+private final class OrderedServer {
+    private(set) var order: [String]
+
+    init(_ order: [String]) {
+        self.order = order
+    }
+
+    func place(_ id: String, after: String?) {
+        order.removeAll { $0 == id }
+        let index = after.flatMap { order.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        order.insert(id, at: index)
+    }
+}
+
+@MainActor
+@Suite struct SecondReviewTests {
+    @Test func afterAFailedWriteTheNextValueIsAlwaysSent() async {
+        let writer = LatestWrite(confirmed: "private")
+        var sent: [String] = []
+
+        await writer.request("friends", send: { _ in throw Failed() }, failed: { _, _ in })
+        #expect(writer.current == "private")
+        #expect(!writer.isConfirmedKnown)
+        await writer.request("private", send: { sent.append($0); return $0 }, failed: { _, _ in })
+
+        #expect(sent == ["private"])
+        #expect(writer.isConfirmedKnown)
+    }
+
+    @Test func aLostVisibilityAnswerIsCorrectedFromTheServer() async {
+        let backend = FakeBackend()
+        var server: BoardVisibility = .private
+        backend.onBoards = { _ in [summary("b1", visibility: server)] }
+        backend.onSetVisibility = { value in
+            server = value
+            throw Failed()
+        }
+        let boards = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await boards.load()
+
+        await boards.toggleVisibility(of: "b1")
+        await eventually { boards.boards.first?.visibility == .friends }
+
+        #expect(server == .friends)
+        #expect(boards.boards.first?.visibility == .friends)
+    }
+
+    @Test func theBoardScreenAndItsCardShareOneWriter() async {
+        let backend = FakeBackend()
+        backend.onBoards = { _ in [summary("b1")] }
+        backend.onBoard = { BoardContents(board: summary("b1"), items: []) }
+        var inFlight = 0
+        var mostInFlight = 0
+        let gate = Gate()
+        backend.onSetVisibility = { value in
+            inFlight += 1
+            mostInFlight = max(mostInFlight, inFlight)
+            if value == .friends { await gate.wait() }
+            inFlight -= 1
+            return value
+        }
+        let boards = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await boards.load()
+        let model = BoardModel(board: summary("b1"), boards: boards, backend: backend, sharePrompt: noPrompt, retryDelay: .zero)
+        await model.load()
+
+        let first = Task { await model.toggleVisibility() }
+        await eventually { backend.calls("visibility").count == 1 }
+        await boards.toggleVisibility(of: "b1")
+        #expect(model.board.visibility == .private)
+        gate.open()
+        await first.value
+
+        #expect(mostInFlight == 1)
+        #expect(backend.calls("visibility") == ["visibility b1 friends", "visibility b1 private"])
+        #expect(model.board.visibility == .private)
+        #expect(boards.boards.first?.visibility == .private)
+    }
+
+    @Test func updateFromTheBoardScreenNeverConfirmsAnUnsavedVisibility() async {
+        let backend = FakeBackend()
+        backend.onBoards = { _ in [summary("b1")] }
+        let boards = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await boards.load()
+
+        boards.update(summary("b1", visibility: .friends, count: 3))
+
+        #expect(boards.boards.first?.visibility == .private)
+        #expect(boards.boards.first?.tagCount == 3)
+    }
+
+    @Test func fastTagMovesEndWithTheServerInTheScreensOrder() async {
+        let backend = FakeBackend()
+        let ids = ["a", "b", "c", "d", "e"]
+        let server = OrderedServer(ids)
+        let gate = Gate()
+        var first = true
+        backend.onBoard = { BoardContents(board: summary(count: 5), items: items(ids)) }
+        backend.onMoveTag = { id, after in
+            if first {
+                first = false
+                await gate.wait()
+            }
+            server.place(id, after: after)
+        }
+        let model = BoardModel(
+            board: summary(count: 5), boards: BoardsModel(backend: backend, defaults: isolatedDefaults()),
+            backend: backend, sharePrompt: noPrompt, retryDelay: .zero
+        )
+        await model.load()
+
+        let moving = Task { await model.move("e", onto: "d") }
+        await eventually { backend.calls("moveTag").count == 1 }
+        await model.move("e", onto: "a")
+        await model.move("d", onto: "b")
+        await model.move("d", onto: "e")
+        gate.open()
+        await moving.value
+
+        #expect(server.order == model.items.map(\.id))
+    }
+
+    @Test func fastBoardMovesEndWithTheServerInTheScreensOrder() async {
+        let backend = FakeBackend()
+        let ids = ["a", "b", "c", "d", "e"]
+        let server = OrderedServer(ids)
+        let gate = Gate()
+        var first = true
+        backend.onBoards = { _ in ids.map { summary($0) } }
+        backend.onMoveBoard = { id, after in
+            if first {
+                first = false
+                await gate.wait()
+            }
+            server.place(id, after: after)
+        }
+        let boards = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await boards.load()
+        func move(_ id: String, onto target: String) async {
+            let order = boards.boards.map(\.id)
+            let from = order.firstIndex(of: id)!
+            let to = order.firstIndex(of: target)!
+            await boards.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        }
+
+        let moving = Task { await move("e", onto: "d") }
+        await eventually { backend.calls("moveBoard").count == 1 }
+        await move("e", onto: "a")
+        await move("d", onto: "b")
+        await move("d", onto: "e")
+        gate.open()
+        await moving.value
+
+        #expect(server.order == boards.boards.map(\.id))
+    }
+
+    @Test func aLoadSkippedForAMoveRunsAgainOnceTheMoveIsSaved() async {
+        let backend = FakeBackend()
+        var serverItems = ["a", "b"]
+        backend.onBoard = { BoardContents(board: summary(count: serverItems.count), items: items(serverItems)) }
+        let gate = Gate()
+        backend.onMoveTag = { _, _ in
+            await gate.wait()
+            serverItems = ["b", "a", "c"]
+        }
+        let model = BoardModel(
+            board: summary(count: 2), boards: BoardsModel(backend: backend, defaults: isolatedDefaults()),
+            backend: backend, sharePrompt: noPrompt, retryDelay: .zero
+        )
+        await model.load()
+
+        let moving = Task { await model.move("a", onto: "b") }
+        await eventually { backend.calls("moveTag").count == 1 }
+        await model.load()
+        #expect(model.items.map(\.id) == ["b", "a"])
+        gate.open()
+        await moving.value
+
+        #expect(model.items.map(\.id) == ["b", "a", "c"])
+    }
+
+    @Test func aBoardCreatedWhileAFetchIsOutIsKept() async {
+        let backend = FakeBackend()
+        let gate = Gate()
+        backend.onBoards = { _ in
+            await gate.wait()
+            return [summary("old")]
+        }
+        let boards = BoardsModel(backend: backend, defaults: isolatedDefaults())
+
+        let loading = Task { await boards.load() }
+        await eventually { backend.calls("boards").count == 1 }
+        boards.insert(created: summary("new", name: "Spring trip"))
+        gate.open()
+        await loading.value
+
+        #expect(boards.boards.map(\.id) == ["new", "old"])
+    }
+
+    @Test func asecondLoadMoreWaitsForTheRunningOne() async {
+        let backend = FakeBackend()
+        let gate = Gate()
+        backend.onTags = { cursor in
+            guard cursor == "1" else { return SavedTagsPage(tags: [tag("a")], nextCursor: "1") }
+            await gate.wait()
+            return SavedTagsPage(tags: [tag("b")], nextCursor: nil)
+        }
+        let model = SavedTagsModel(backend: backend)
+        await model.load()
+
+        let first = Task { await model.loadMore() }
+        await eventually { backend.calls("tags 1").count == 1 }
+        let second = Task { await model.loadMore() }
+        for _ in 0..<20 { await Task.yield() }
+        gate.open()
+
+        #expect(await first.value)
+        #expect(await second.value)
+        #expect(backend.calls("tags 1").count == 1)
+        #expect(model.tags.map(\.id) == ["a", "b"])
+    }
+
+    @Test func thePickerShowsRetryWhenAPageFails() async {
+        let backend = FakeBackend()
+        let onBoard = [("b1", "Summer linen")]
+        backend.onTags = { cursor in
+            guard cursor == "1" else { return SavedTagsPage(tags: [tag("t1", boards: onBoard)], nextCursor: "1") }
+            throw Failed()
+        }
+        let model = AddTagsModel(boardID: "b1", backend: backend)
+
+        await model.load()
+
+        #expect(model.failed)
+        #expect(model.candidates.isEmpty)
+        backend.onTags = { _ in SavedTagsPage(tags: [tag("t2")], nextCursor: nil) }
+        await model.loadMoreCandidates()
+        #expect(!model.failed)
+        #expect(model.candidates.map(\.id) == ["t2"])
+    }
+
+    @Test func scrollingKeepsPagingPastAPageWithNoMatch() async {
+        let onBoard = [("b1", "Summer linen")]
+        let backend = FakeBackend()
+        let pages: [String: SavedTagsPage] = [
+            "-": SavedTagsPage(tags: [tag("t1")], nextCursor: "1"),
+            "1": SavedTagsPage(tags: [tag("t2", boards: onBoard)], nextCursor: "2"),
+            "2": SavedTagsPage(tags: [tag("t3")], nextCursor: nil),
+        ]
+        backend.onTags = { cursor in pages[cursor ?? "-"]! }
+        let model = AddTagsModel(boardID: "b1", backend: backend)
+        await model.load()
+        #expect(model.candidates.map(\.id) == ["t1"])
+
+        await model.loadMoreCandidates()
+
+        #expect(model.candidates.map(\.id) == ["t1", "t3"])
+        #expect(!model.mayHaveMore)
     }
 }

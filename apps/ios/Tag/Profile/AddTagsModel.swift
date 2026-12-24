@@ -35,16 +35,27 @@ final class AddTagsModel {
     /// Whether more Tags may still match: the list has pages left to load.
     var mayHaveMore: Bool { tags.hasMore }
 
+    /// Whether loading more Tags failed; the picker shows Retry.
+    private(set) var failed = false
+
     /// Loads the first page, then more pages until some Tags can be picked or none are left.
     func load() async {
         await tags.load()
-        await fillCandidates()
+        if candidates.isEmpty { await loadMoreCandidates() }
     }
 
-    /// Loads pages until some Tags can be picked or none are left, for the current search too.
-    func fillCandidates() async {
-        while candidates.isEmpty, tags.hasMore, !Task.isCancelled {
-            guard await tags.loadMore() else { return }
+    /// Loads pages until the current search gains a Tag to pick or no pages are left, so a page with no match never
+    /// stops it. Waits for a page that is already loading; a failure stops it and shows Retry.
+    func loadMoreCandidates() async {
+        failed = false
+        let before = candidates.count
+        while candidates.count == before, tags.hasMore, !Task.isCancelled {
+            if await tags.loadMore() { continue }
+            if tags.loadMoreFailed {
+                failed = true
+                return
+            }
+            await Task.yield()
         }
     }
 

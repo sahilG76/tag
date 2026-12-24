@@ -43,6 +43,8 @@ struct NameBoardSheet: View {
                 .font(.custom(Theme.Typography.family, size: 16))
                 .foregroundStyle(Theme.colors.text)
                 .tint(Theme.colors.lavender)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
                 .focused($focused)
                 .submitLabel(.done)
                 .onSubmit(submit)

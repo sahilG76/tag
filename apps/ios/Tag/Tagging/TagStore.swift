@@ -9,8 +9,9 @@ import Observation
 /// and shows a red-dot toast with Retry. The same product shows the same state on every screen.
 ///
 /// The save sheet lists the app-wide ``BoardsModel``, so Profile and the sheet see one boards list. Each confirmed
-/// save or removal bumps ``revision`` so Profile's screens refresh, and Profile reports its own Tag changes through
-/// ``boardsChanged(forProducts:)`` so the sheet never saves a board list it no longer knows to be true.
+/// save or removal bumps ``revision`` so Profile's screens refresh. Profile reports its own Tag changes through
+/// ``boardsWillChange(forProducts:)`` and ``boardsDidChange(forProducts:)``: from the start of such a change until the
+/// sheet fetches them again, a product's boards are unknown, so the sheet never saves a board list that may be old.
 @MainActor
 @Observable
 final class TagStore {
@@ -71,7 +72,7 @@ final class TagStore {
         var sheetOverride: Bool?
         var queued = 0
         var generation = 0
-        var boardsVersion = 0
+        var awaitingBoards = false
         var tail: Task<Void, Never>?
     }
 
@@ -99,6 +100,8 @@ final class TagStore {
     @ObservationIgnored private let sharePrompt: SharePrompt
     @ObservationIgnored private let defaults: UserDefaults
     private var entries: [String: Entry] = [:]
+    private var boardsVersions: [String: Int] = [:]
+    private var boardChangesInFlight: [String: Int] = [:]
 
     private static let lastBoardsKey = "tagging.lastBoardIDs"
 
@@ -162,7 +165,7 @@ final class TagStore {
     ///
     /// - Parameter productID: The product.
     func boardIDs(for productID: String) -> [String]? {
-        guard let entry = entries[productID] else { return nil }
+        guard !isBoardsChangePending(for: productID), let entry = entries[productID], !entry.awaitingBoards else { return nil }
         if let intent = entry.intent { return intent.tagged ? intent.boardIDs : nil }
         guard let confirmed = entry.confirmed, confirmed.tagged else { return nil }
         return confirmed.boardIDs
@@ -207,17 +210,45 @@ final class TagStore {
         await boards.load()
     }
 
-    /// Forgets the boards this session knows for products whose boards Profile just changed, so the save sheet
-    /// fetches them again instead of saving an old list back.
+    /// Goes up whenever what this session knows of a product's boards is thrown away, so an open save sheet sets its
+    /// checks again.
     ///
-    /// - Parameter productIDs: The products whose Tags joined or left a board.
-    func boardsChanged(forProducts productIDs: [String]) {
+    /// - Parameter productID: The product.
+    func boardsVersion(for productID: String) -> Int {
+        boardsVersions[productID, default: 0]
+    }
+
+    /// Whether Profile is still saving a change to which boards a product's Tag is on.
+    ///
+    /// - Parameter productID: The product.
+    func isBoardsChangePending(for productID: String) -> Bool {
+        boardChangesInFlight[productID, default: 0] > 0
+    }
+
+    /// Profile started adding Tags to a board or taking them off: their boards are unknown until the change ends.
+    ///
+    /// - Parameter productIDs: The products whose Tags are joining or leaving a board.
+    func boardsWillChange(forProducts productIDs: [String]) {
         for productID in productIDs {
-            guard var entry = entries[productID] else { continue }
-            entry.boardsVersion += 1
-            entry.confirmed?.boardIDs = nil
-            entries[productID] = entry
+            boardChangesInFlight[productID, default: 0] += 1
+            forgetBoards(of: productID)
         }
+    }
+
+    /// Profile's change to a board ended, saved or not: the save sheet fetches these products' boards again.
+    ///
+    /// - Parameter productIDs: The products from ``boardsWillChange(forProducts:)``.
+    func boardsDidChange(forProducts productIDs: [String]) {
+        for productID in productIDs {
+            let remaining = boardChangesInFlight[productID, default: 1] - 1
+            boardChangesInFlight[productID] = remaining > 0 ? remaining : nil
+            forgetBoards(of: productID)
+        }
+    }
+
+    private func forgetBoards(of productID: String) {
+        boardsVersions[productID, default: 0] += 1
+        entries[productID]?.confirmed?.boardIDs = nil
     }
 
     /// Shows a toast from another screen, such as Profile, in the same place as tagging toasts.
@@ -231,7 +262,7 @@ final class TagStore {
     func shareOfferedBoard() async {
         guard let board = shareOffer else { return }
         shareOffer = nil
-        await boards.setVisibility(.friends, of: board.id)
+        await boards.setVisibility(.friends, of: boards.boards.first { $0.id == board.id } ?? board)
     }
 
     /// Finds the boards an already tagged product is on, so the sheet can check them. Does nothing when they are known.
@@ -239,13 +270,19 @@ final class TagStore {
     /// - Parameter productID: The product.
     /// - Throws: When the API can't be reached; the sheet shows it with Retry.
     func loadSavedTag(productID: String) async throws {
-        guard boardIDs(for: productID) == nil else { return }
-        let startVersion = entries[productID]?.boardsVersion ?? 0
+        guard boardIDs(for: productID) == nil, !isBoardsChangePending(for: productID),
+              entries[productID]?.awaitingBoards != true else { return }
+        let startVersion = boardsVersion(for: productID)
         let tag = try await backend.savedTag(productID: productID)
-        guard boardIDs(for: productID) == nil, (entries[productID]?.boardsVersion ?? 0) == startVersion else { return }
+        guard boardIDs(for: productID) == nil, boardsVersion(for: productID) == startVersion,
+              !isBoardsChangePending(for: productID) else { return }
         entries[productID, default: Entry()].confirmed = Confirmed(
             tagged: tag != nil, tagID: tag?.id, boardIDs: tag?.boardIDs ?? []
         )
+        if tag == nil, let request = sheet, request.product.id == productID, request.mode == .edit {
+            entries[productID]?.sheetOverride = true
+            sheet = SheetRequest(product: request.product, source: request.source, mode: .new)
+        }
     }
 
     /// Saves the open sheet's Tag onto the picked boards, or into Tags only when none are picked (Skip).
@@ -322,12 +359,16 @@ final class TagStore {
         let productID = request.product.id
         let backend = backend
         enqueue(productID, intent: Intent(tagged: true, boardIDs: boardIDs)) { [weak self] in
-            let startVersion = self?.entries[productID]?.boardsVersion
+            var startVersion = self?.boardsVersion(for: productID)
             let countsBefore = Dictionary(
                 (self?.boards.boards ?? []).map { ($0.id, $0.tagCount) }, uniquingKeysWith: { first, _ in first }
             )
             var ids = boardIDs
-            if let boardID = try await newBoard() { ids.append(boardID) }
+            if let boardID = try await newBoard() {
+                ids.append(boardID)
+                self?.newBoardJoinedSave(boardID, for: productID, boardIDs: ids)
+                startVersion = self?.boardsVersion(for: productID)
+            }
             let tagID = self?.entries[productID]?.confirmed?.tagID
             let tag: SavedTag
             if let tagID {
@@ -341,7 +382,7 @@ final class TagStore {
                 tag = try await backend.tag(productID: productID, boardIDs: ids, source: request.source)
             }
             guard let self else { return }
-            let current = entries[productID]?.boardsVersion == startVersion
+            let current = boardsVersion(for: productID) == startVersion && !isBoardsChangePending(for: productID)
             entries[productID]?.confirmed = Confirmed(tagged: true, tagID: tag.id, boardIDs: current ? tag.boardIDs : nil)
             if !ids.isEmpty { defaults.set(ids, forKey: Self.lastBoardsKey) }
             if request.mode == .new {
@@ -350,6 +391,7 @@ final class TagStore {
             show(Toast(message: message, kind: .success, retry: nil))
             revision += 1
             await boards.load()
+            boardsLoaded(for: productID)
             await offerShare(boardIDs: ids, countsBefore: countsBefore)
         } retry: { [weak self] in
             self?.enqueueSave(request, boardIDs: boardIDs, message: message, newBoard: newBoard)
@@ -398,6 +440,7 @@ final class TagStore {
                 } catch {
                     entries[productID]?.generation += 1
                     entries[productID]?.intent = nil
+                    boardsLoaded(for: productID)
                     show(Toast(message: Self.failureMessage, kind: .failure, retry: retry))
                 }
             }
@@ -412,14 +455,28 @@ final class TagStore {
         boards.insert(created: board)
     }
 
+    /// While a save that created a board is out, the new board joins its intent and the product's boards count as
+    /// unknown until the boards list has reloaded with it.
+    private func newBoardJoinedSave(_ boardID: String, for productID: String, boardIDs: [String]) {
+        guard var entry = entries[productID] else { return }
+        if entry.queued == 1 { entry.intent?.boardIDs = boardIDs }
+        entry.awaitingBoards = true
+        entries[productID] = entry
+        boardsVersions[productID, default: 0] += 1
+    }
+
+    private func boardsLoaded(for productID: String) {
+        guard entries[productID]?.awaitingBoards == true else { return }
+        entries[productID]?.awaitingBoards = false
+        boardsVersions[productID, default: 0] += 1
+    }
+
     private func offerShare(boardIDs: [String], countsBefore: [String: Int]) async {
         guard !sharePrompt.isSettled,
               let board = boards.boards.first(where: { boardIDs.contains($0.id) && (countsBefore[$0.id] ?? 0) == 0 })
         else { return }
-        let others = boards.boards
-        let offered = await sharePrompt.offer(for: board, previousCount: 0) {
-            others.contains { !boardIDs.contains($0.id) && $0.tagCount > 0 }
-        }
+        let hadTags = countsBefore.values.contains { $0 > 0 }
+        let offered = await sharePrompt.offer(for: board, previousCount: 0) { hadTags }
         if offered { shareOffer = board }
     }
 

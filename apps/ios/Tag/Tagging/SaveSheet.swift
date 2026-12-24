@@ -33,17 +33,32 @@ struct SaveSheet: View {
         .padding(.bottom, Theme.Spacing.space3)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.colors.surface)
-        .presentationDetents(naming ? [.height(300)] : [request.mode == .edit ? .fraction(0.6) : .medium, .large])
+        .presentationDetents(naming ? [.height(300)] : [mode == .edit ? .fraction(0.6) : .medium, .large])
         .presentationDragIndicator(.visible)
         .presentationBackground(Theme.colors.surface)
         .presentationCornerRadius(24)
         .task {
             seed()
             async let boards: Void = tags.loadBoards()
-            if request.mode == .edit { await loadSavedTag() }
+            if mode == .edit { await loadSavedTag() }
             await boards
             seed()
         }
+        .onChange(of: tags.boardsVersion(for: request.product.id)) {
+            guard mode == .edit else { return }
+            seeded = false
+            Task {
+                seed()
+                await loadSavedTag()
+                seed()
+            }
+        }
+    }
+
+    /// The sheet's mode now: an edit sheet whose Tag turns out not to exist becomes a sheet for a new Tag.
+    private var mode: TagStore.SheetRequest.Mode {
+        guard let current = tags.sheet, current.product.id == request.product.id else { return request.mode }
+        return current.mode
     }
 
     // MARK: - Pick boards
@@ -72,7 +87,7 @@ struct SaveSheet: View {
             .scrollBounceBehavior(.basedOnSize)
             saveButton
             skipButton
-            if request.mode == .edit {
+            if mode == .edit {
                 removeButton
             }
         }
@@ -222,6 +237,8 @@ struct SaveSheet: View {
                 }
                 .font(.custom(Theme.Typography.family, size: 16))
                 .foregroundStyle(Theme.colors.text)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
                 .focused($nameFocused)
                 .submitLabel(.done)
                 .onSubmit(createBoard)
@@ -260,8 +277,11 @@ struct SaveSheet: View {
 
     // MARK: - Checked boards
 
-    /// Whether Save, Skip and + New board can run: always for a new Tag, and once the checks are set when editing one.
-    private var ready: Bool { request.mode == .new || seeded }
+    /// Whether Save, Skip and + New board can run: always for a new Tag, and once the checks are set when editing one,
+    /// never while Profile is still saving a change to this Tag's boards.
+    private var ready: Bool {
+        (mode == .new || seeded) && !tags.isBoardsChangePending(for: request.product.id)
+    }
 
     private func loadSavedTag() async {
         savedTagFailed = false
@@ -280,7 +300,7 @@ struct SaveSheet: View {
 
     private func seed() {
         guard !seeded else { return }
-        let initial: [String]? = switch request.mode {
+        let initial: [String]? = switch mode {
         case .new: tags.lastUsedBoardIDs
         case .edit: tags.boardIDs(for: request.product.id)
         }

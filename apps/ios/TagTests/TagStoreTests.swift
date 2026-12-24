@@ -62,6 +62,7 @@ private final class FakeTaggingBackend: TaggingBackend, BoardsBackend {
 
     func addTags(_ tagIDs: [String], to boardID: String) async throws -> Int {
         calls.append("addTags \(tagIDs) \(boardID)")
+        try await step("addTags")
         for (productID, tag) in saved where tagIDs.contains(tag.id) && !tag.boardIDs.contains(boardID) {
             saved[productID] = makeTag(id: tag.id, productID: productID, boardIDs: tag.boardIDs + [boardID])
         }
@@ -70,6 +71,7 @@ private final class FakeTaggingBackend: TaggingBackend, BoardsBackend {
 
     func removeTag(_ tagID: String, from boardID: String) async throws {
         calls.append("removeFromBoard \(tagID) \(boardID)")
+        try await step("removeFromBoard")
         guard let (productID, tag) = saved.first(where: { $0.value.id == tagID }) else { throw BoardsError.notFound }
         saved[productID] = makeTag(id: tagID, productID: productID, boardIDs: tag.boardIDs.filter { $0 != boardID })
     }
@@ -526,10 +528,14 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
     private func board(_ summary: BoardSummary) -> BoardModel {
         BoardModel(
             board: summary,
+            boards: store.boards,
             backend: backend,
             sharePrompt: SharePrompt(accountID: nil, defaults: defaults),
             retryDelay: .zero,
-            productsChanged: store.boardsChanged(forProducts:)
+            changes: TagBoardChanges(
+                willChange: store.boardsWillChange(forProducts:),
+                didChange: store.boardsDidChange(forProducts:)
+            )
         )
     }
 
@@ -570,7 +576,8 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         store.save(to: [summer])
         await settle { backend.isWaiting("tag") }
 
-        store.boardsChanged(forProducts: ["p1"])
+        store.boardsWillChange(forProducts: ["p1"])
+        store.boardsDidChange(forProducts: ["p1"])
         backend.release("tag")
         await settle { store.revision == 1 && store.boardIDs(for: "p1") == nil }
 
@@ -617,6 +624,101 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         store.save(to: [desk])
         await settle { store.revision == 2 }
         for _ in 0..<50 { await Task.yield() }
+        #expect(store.shareOffer == nil)
+    }
+
+    // MARK: - Second review
+
+    @Test func whileARemovalOnProfileIsOutTheSheetCantSeeOrSaveTheTagsBoards() async throws {
+        await tag(to: [summer])
+        await settle { store.boardIDs(for: "p1") == ["b1"] }
+        let summerBoard = board(summer)
+        await summerBoard.load()
+        backend.hold("removeFromBoard")
+
+        let removing = Task { await summerBoard.remove(try #require(backend.saved["p1"]).id) }
+        await settle { backend.isWaiting("removeFromBoard") }
+
+        #expect(store.isBoardsChangePending(for: "p1"))
+        #expect(store.boardIDs(for: "p1") == nil)
+        try await store.loadSavedTag(productID: "p1")
+        #expect(store.boardIDs(for: "p1") == nil)
+        let versionDuring = store.boardsVersion(for: "p1")
+        backend.release("removeFromBoard")
+        try await removing.value
+
+        #expect(!store.isBoardsChangePending(for: "p1"))
+        #expect(store.boardsVersion(for: "p1") > versionDuring)
+        try await store.loadSavedTag(productID: "p1")
+        #expect(store.boardIDs(for: "p1") == [])
+    }
+
+    @Test func whileAnAddOnProfileIsOutTheSheetCantSeeTheTagsBoards() async throws {
+        await tag(to: [summer])
+        await settle { store.boardIDs(for: "p1") == ["b1"] }
+        let deskBoard = board(desk)
+        await deskBoard.load()
+        backend.hold("addTags")
+
+        let adding = Task { await deskBoard.add([try #require(backend.saved["p1"])]) }
+        await settle { backend.isWaiting("addTags") }
+        #expect(store.boardIDs(for: "p1") == nil)
+        #expect(store.isBoardsChangePending(for: "p1"))
+        backend.release("addTags")
+        try await adding.value
+
+        try await store.loadSavedTag(productID: "p1")
+        #expect(store.boardIDs(for: "p1") == ["b1", "b2"])
+    }
+
+    @Test func aChangeIsRecordedForAProductTheStoreHasNeverSeen() {
+        store.boardsWillChange(forProducts: ["p9"])
+
+        #expect(store.boardsVersion(for: "p9") == 1)
+        #expect(store.isBoardsChangePending(for: "p9"))
+        store.boardsDidChange(forProducts: ["p9"])
+        #expect(!store.isBoardsChangePending(for: "p9"))
+    }
+
+    @Test func aTagSavedToANewBoardKeepsItWhileTheSaveIsOut() async {
+        backend.hold("tag")
+        store.tapTagButton(product(), source: .explore)
+
+        store.saveToNewBoard(named: "Spring trip", with: [summer])
+        await settle { backend.isWaiting("tag") }
+
+        #expect(store.boardIDs(for: "p1") == nil)
+        backend.release("tag")
+        await settle { store.boardIDs(for: "p1") != nil }
+        #expect(store.boardIDs(for: "p1") == ["b1", "new-Spring trip"])
+        #expect(store.boards.boards.contains { $0.id == "new-Spring trip" })
+    }
+
+    @Test func anEditSheetForATagThatNoLongerExistsBecomesANewTag() async throws {
+        store.tapTagButton(product(tagged: true), source: .explore)
+        #expect(store.sheet?.mode == .edit)
+
+        try await store.loadSavedTag(productID: "p1")
+
+        #expect(store.sheet?.mode == .new)
+        #expect(store.isTagged(product(tagged: true)))
+    }
+
+    @Test func noShareOfferWhenAPickedBoardAlreadyHadTags() async {
+        let store = TagStore(
+            backend: backend,
+            boards: BoardsModel(backend: backend, defaults: defaults),
+            sharePrompt: SharePrompt(accountID: "u2", defaults: defaults),
+            defaults: defaults
+        )
+        backend.saved["p0"] = makeTag(id: "t0", productID: "p0", boardIDs: ["b1"])
+        await store.loadBoards()
+
+        store.tapTagButton(product(), source: .explore)
+        store.save(to: [summer, desk])
+        await settle { store.revision == 1 }
+        for _ in 0..<50 { await Task.yield() }
+
         #expect(store.shareOffer == nil)
     }
 }

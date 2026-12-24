@@ -21,18 +21,20 @@ struct BoardView: View {
     ///   - backend: The boards API.
     ///   - sharePrompt: Records the one-time "Share with friends?" prompt for the signed-in account.
     ///   - changed: Told the board each time it changes.
-    ///   - productsChanged: Told the products whose Tags joined or left the board, once confirmed.
+    ///   - boards: The viewer's boards, which own the board's visibility writer.
+    ///   - changes: Told when Tags start and finish joining or leaving the board.
     ///   - browseExplore: Opens the Explore tab.
     init(
         board: BoardSummary,
         backend: any BoardsBackend,
         sharePrompt: SharePrompt,
         changed: @escaping (BoardSummary) -> Void,
-        productsChanged: @escaping ([String]) -> Void,
+        boards: BoardsModel,
+        changes: TagBoardChanges,
         browseExplore: @escaping () -> Void
     ) {
         _model = State(initialValue: BoardModel(
-            board: board, backend: backend, sharePrompt: sharePrompt, productsChanged: productsChanged
+            board: board, boards: boards, backend: backend, sharePrompt: sharePrompt, changes: changes
         ))
         self.backend = backend
         self.changed = changed

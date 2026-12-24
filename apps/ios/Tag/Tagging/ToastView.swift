@@ -53,6 +53,25 @@ extension View {
         modifier(TaggingPresenter(tags: tags))
     }
 
+    /// Shows the app's toasts at the bottom of this view, such as inside a sheet that would otherwise hide them.
+    ///
+    /// - Parameters:
+    ///   - tags: The app-wide store that holds the toasts.
+    ///   - isVisible: Whether the toast counts down to hiding; a toast under the save sheet waits.
+    ///   - bottomPadding: Space below the toast, e.g. for the tab bar.
+    func tagToasts(_ tags: TagStore, isVisible: Bool = true, bottomPadding: CGFloat = Theme.Spacing.space4) -> some View {
+        overlay(alignment: .bottom) {
+            if let toast = tags.toast {
+                ToastView(toast: toast, isVisible: isVisible) { tags.dismissToast(toast) }
+                    .padding(.bottom, bottomPadding)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .onAppear { AccessibilityNotification.Announcement(toast.message).post() }
+                    .id(toast.id)
+            }
+        }
+        .animation(.snappy, value: tags.toast)
+    }
+
     /// Shows each new toast a screen's model sets in the app's one toast spot.
     ///
     /// - Parameters:
@@ -82,16 +101,7 @@ private struct TaggingPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .bottom) {
-                if let toast = tags.toast {
-                    ToastView(toast: toast, isVisible: tags.sheet == nil) { tags.dismissToast(toast) }
-                        .padding(.bottom, 88)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .onAppear { AccessibilityNotification.Announcement(toast.message).post() }
-                        .id(toast.id)
-                }
-            }
-            .animation(.snappy, value: tags.toast)
+            .tagToasts(tags, isVisible: tags.sheet == nil, bottomPadding: 88)
             .sheet(item: sheet) { request in
                 SaveSheet(request: request)
                     .environment(tags)

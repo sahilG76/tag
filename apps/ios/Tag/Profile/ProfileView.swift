@@ -77,7 +77,11 @@ struct ProfileScreen: View {
                     backend: backend,
                     sharePrompt: SharePrompt(accountID: session.userID?.uuidString.lowercased()),
                     changed: boards.update,
-                    productsChanged: tagStore.boardsChanged(forProducts:),
+                    boards: boards,
+                    changes: TagBoardChanges(
+                        willChange: tagStore.boardsWillChange(forProducts:),
+                        didChange: tagStore.boardsDidChange(forProducts:)
+                    ),
                     browseExplore: browseExplore
                 )
             }

@@ -5,8 +5,10 @@ import Observation
 /// Profile's Boards tab: the viewer's boards in Recent or Custom order, creating boards, switching who can see one,
 /// and reordering them in Custom order.
 ///
-/// Each board's visibility is written one change at a time, sending the latest wanted value. Board moves are queued
-/// and placed after their neighbor as it is when sent. A failed write undoes only its own change.
+/// It owns one ``LatestWrite`` per board for visibility, shared by the board card, the board's own screen and the
+/// "Share with friends?" prompt, so a board's visibility has one writer. Writes go one change at a time, sending the
+/// latest wanted value. Board moves are queued, and each is placed after the nearest board above it that isn't itself
+/// waiting to move, so the server ends in the order on screen. A failed write undoes only its own change.
 @MainActor
 @Observable
 final class BoardsModel {
@@ -33,6 +35,7 @@ final class BoardsModel {
     @ObservationIgnored private let backend: any BoardsBackend
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var orderVersion = 0
+    @ObservationIgnored private var created: [BoardSummary] = []
     @ObservationIgnored private var moveQueue: [(boardID: String, previousNeighbor: String?)] = []
     @ObservationIgnored private var sendingMoves = false
 
@@ -54,6 +57,17 @@ final class BoardsModel {
         }
     }
 
+    /// The one visibility writer for a board, made from the board's visibility the first time it is asked for.
+    ///
+    /// - Parameter board: The board.
+    /// - Returns: The writer every screen uses for this board.
+    func visibilityWriter(for board: BoardSummary) -> LatestWrite<BoardVisibility> {
+        if let writer = visibilities[board.id] { return writer }
+        let writer = LatestWrite(confirmed: board.visibility)
+        visibilities[board.id] = writer
+        return writer
+    }
+
     /// Whether Reorder boards can open: only once the Custom order is on screen.
     var canReorder: Bool {
         loadedSort == .custom && sort == .custom && !boards.isEmpty
@@ -72,11 +86,14 @@ final class BoardsModel {
         if phase == .failed { phase = .loading }
         let requested = sort
         let startOrder = orderVersion
+        let startCreated = created.count
         let startVisibility = visibilities.mapValues(\.version)
         do {
             let fetched = try await backend.boards(sort: requested)
             guard !Task.isCancelled, requested == sort else { return false }
-            apply(fetched, keepOrder: startOrder != orderVersion || sendingMoves, startVisibility: startVisibility)
+            let fetchedIDs = Set(fetched.map(\.id))
+            let missingNew = created[startCreated...].filter { !fetchedIDs.contains($0.id) }
+            apply(missingNew.reversed() + fetched, keepOrder: startOrder != orderVersion || sendingMoves, startVisibility: startVisibility)
             loadedSort = requested
             phase = .loaded
             return true
@@ -139,7 +156,8 @@ final class BoardsModel {
     /// - Parameter board: The new board.
     func insert(created board: BoardSummary) {
         guard !confirmedBoards.contains(where: { $0.id == board.id }) else { return }
-        visibilities[board.id] = LatestWrite(confirmed: board.visibility)
+        created.append(board)
+        _ = visibilityWriter(for: board)
         confirmedBoards.insert(board, at: 0)
         phase = .loaded
     }
@@ -153,34 +171,39 @@ final class BoardsModel {
     /// - Parameter boardID: The board to switch.
     func toggleVisibility(of boardID: String) async {
         guard let board = boards.first(where: { $0.id == boardID }) else { return }
-        await setVisibility(board.visibility.toggled, of: boardID)
+        await setVisibility(board.visibility.toggled, of: board)
     }
 
-    /// Shows a board's visibility at once with its toast, then saves it, such as from the "Share with friends?"
-    /// prompt. A failed save puts back only that board's confirmed visibility.
+    /// Shows a board's visibility at once with its toast, then saves it, from its card, its own screen or the
+    /// "Share with friends?" prompt.
+    ///
+    /// A failed save puts back only that board's last known visibility, then reloads the boards to learn what the
+    /// server has, since it may have applied the write.
     ///
     /// - Parameters:
     ///   - value: The visibility the person wants.
-    ///   - boardID: The board.
-    func setVisibility(_ value: BoardVisibility, of boardID: String) async {
-        guard let board = boards.first(where: { $0.id == boardID }), board.visibility != value else { return }
-        let writer = visibilities[boardID] ?? LatestWrite(confirmed: board.visibility)
-        visibilities[boardID] = writer
+    ///   - board: The board, for its id, name and current visibility.
+    func setVisibility(_ value: BoardVisibility, of board: BoardSummary) async {
+        let writer = visibilityWriter(for: board)
+        guard writer.current != value || !writer.isConfirmedKnown else { return }
         toast = .success(value.toast(boardName: board.name))
         let backend = backend
+        let boardID = board.id
         await writer.request(value) { wanted in
             let answer = try await backend.setVisibility(wanted, of: boardID)
             Analytics.capture(.boardVisibilityChanged, properties: ["visibility": answer.visibility.rawValue])
             return answer.visibility
         } failed: { [weak self] _, _ in
-            self?.toast = .failure("Couldn't change who can see \(board.name) — try again")
+            guard let self else { return }
+            toast = .failure("Couldn't change who can see \(board.name) — try again")
+            Task { await self.load() }
         }
     }
 
     /// Takes a board as it is after changes on its own screen.
     ///
-    /// Its name, Tag count and cover replace the ones here; its visibility does too unless a change made here is
-    /// still being saved.
+    /// Its name, Tag count and cover replace the ones here. Its visibility needs nothing: both screens share one
+    /// writer for it.
     ///
     /// - Parameter board: The board as it is now.
     func update(_ board: BoardSummary) {
@@ -188,17 +211,15 @@ final class BoardsModel {
         confirmedBoards[index].name = board.name
         confirmedBoards[index].tagCount = board.tagCount
         confirmedBoards[index].cover = board.cover
-        if let writer = visibilities[board.id] {
-            writer.applyRead(board.visibility, startedAt: writer.version)
-        }
     }
 
     // MARK: - Custom order
 
     /// Moves a board in the Custom order, at once, then saves the move.
     ///
-    /// Moves are sent one at a time, each placed after its neighbor as it is when sent. A failed move puts back
-    /// only that board, after the neighbor it had, and shows a failure toast; later moves stay.
+    /// Moves are sent one at a time, each placed after the nearest board above it that isn't itself waiting to move,
+    /// so the server ends in the order on screen. A failed move puts back only that board, after the neighbor it had,
+    /// and shows a failure toast; later moves stay.
     ///
     /// - Parameters:
     ///   - source: The offsets of the boards being moved, as `onMove` gives them. Only one board moves at a time.
@@ -221,8 +242,9 @@ final class BoardsModel {
         defer { sendingMoves = false }
         while !moveQueue.isEmpty {
             let move = moveQueue.removeFirst()
-            guard let index = confirmedBoards.firstIndex(where: { $0.id == move.boardID }) else { continue }
-            let after = index > 0 ? confirmedBoards[index - 1].id : nil
+            guard confirmedBoards.contains(where: { $0.id == move.boardID }) else { continue }
+            let waiting = Set(moveQueue.map(\.boardID))
+            let after = Self.settledNeighbor(before: move.boardID, in: confirmedBoards.map(\.id), skipping: waiting)
             do {
                 try await backend.moveBoard(move.boardID, after: after)
             } catch {
@@ -231,6 +253,18 @@ final class BoardsModel {
                 toast = .failure("Couldn't save the new order — try again")
             }
         }
+    }
+
+    /// The nearest id above `id` that isn't waiting to move, which the server already has in place.
+    ///
+    /// - Parameters:
+    ///   - id: The item being placed.
+    ///   - order: Every id in the order on screen.
+    ///   - waiting: Ids still waiting to be placed.
+    /// - Returns: The id to place `id` right after, or `nil` to place it first.
+    static func settledNeighbor(before id: String, in order: [String], skipping waiting: Set<String>) -> String? {
+        guard let index = order.firstIndex(of: id) else { return nil }
+        return order[..<index].last { !waiting.contains($0) }
     }
 
     private func putBack(_ boardID: String, after neighbor: String?) {

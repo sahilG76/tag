@@ -3,12 +3,15 @@ import Observation
 /// One value kept in step with the server: the value the server last confirmed, plus the value the person wants now.
 ///
 /// Writes run one at a time. Each sends the latest wanted value and takes the server's answer as confirmed, so
-/// rapid changes end on the last one. A failed write drops only its own wanted value, never a newer one.
+/// rapid changes end on the last one. A failed write drops only its own wanted value, never a newer one, and leaves
+/// the server's value unknown: it may have applied the write, so the next wanted value is always sent.
 @MainActor
 @Observable
 final class LatestWrite<Value: Equatable & Sendable> {
-    /// What the server last said.
+    /// What the server last said, shown while nothing is wanted.
     private(set) var confirmed: Value
+    /// Whether ``confirmed`` is known to match the server; false after a write failed.
+    private(set) var isConfirmedKnown = true
     /// What the person asked for and the server hasn't confirmed yet.
     private(set) var wanted: Value?
     /// Goes up with every request, so a read that started before one can tell it is stale.
@@ -34,11 +37,13 @@ final class LatestWrite<Value: Equatable & Sendable> {
     func applyRead(_ value: Value, startedAt startVersion: Int) {
         guard startVersion == version, !isPending else { return }
         confirmed = value
+        isConfirmedKnown = true
     }
 
     /// Asks for a value and writes it, one write at a time.
     ///
-    /// While a write is running, this only records the newest value; the running write sends it next.
+    /// While a write is running, this only records the newest value; the running write sends it next. A value equal
+    /// to the confirmed one is skipped only while the confirmed value is known.
     ///
     /// - Parameters:
     ///   - value: The value the person wants.
@@ -52,14 +57,16 @@ final class LatestWrite<Value: Equatable & Sendable> {
         writing = true
         defer { writing = false }
         while let target = wanted {
-            if target == confirmed {
+            if isConfirmedKnown, target == confirmed {
                 wanted = nil
                 break
             }
             do {
                 confirmed = try await send(target)
+                isConfirmedKnown = true
                 if wanted == target { wanted = nil }
             } catch {
+                isConfirmedKnown = false
                 guard wanted == target else { continue }
                 wanted = nil
                 failed(target, error)

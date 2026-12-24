@@ -89,12 +89,14 @@ struct AddTagsView: View {
             }
         case .loaded:
             ScrollView {
-                if model.candidates.isEmpty && model.mayHaveMore {
+                if model.candidates.isEmpty && model.failed {
+                    retryRow
+                } else if model.candidates.isEmpty && model.mayHaveMore {
                     ProgressView()
                         .tint(Theme.colors.muted)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, Theme.Spacing.space8)
-                        .task(id: "\(model.query)|\(model.tags.tags.count)") { await model.fillCandidates() }
+                        .task(id: model.query) { await model.loadMoreCandidates() }
                 } else if model.candidates.isEmpty {
                     Text(emptyMessage)
                         .font(Theme.Typography.body.font)
@@ -107,10 +109,13 @@ struct AddTagsView: View {
                         ForEach(model.candidates) { tag in
                             PickableTag(tag: tag, selected: model.isSelected(tag.id)) { model.toggle(tag.id) }
                                 .onAppear {
-                                    if tag.id == model.candidates.last?.id { Task { await model.tags.loadMore() } }
+                                    if tag.id == model.candidates.last?.id { Task { await model.loadMoreCandidates() } }
                                 }
                         }
                     }
+                }
+                if model.failed && !model.candidates.isEmpty {
+                    retryRow
                 }
                 exploreLink
                     .padding(.top, Theme.Spacing.space4)
@@ -118,6 +123,18 @@ struct AddTagsView: View {
             .contentMargins(Theme.Spacing.space4, for: .scrollContent)
             .scrollDismissesKeyboard(.immediately)
         }
+    }
+
+    private var retryRow: some View {
+        HStack(spacing: Theme.Spacing.space2) {
+            Text("Couldn't load more Tags.")
+                .font(Theme.Typography.caption.font)
+                .foregroundStyle(Theme.colors.redText)
+            Button("Retry") { Task { await model.loadMoreCandidates() } }
+                .font(Theme.Typography.label.font)
+                .tint(Theme.colors.lavender)
+        }
+        .frame(maxWidth: .infinity, minHeight: 52)
     }
 
     private var emptyMessage: String {

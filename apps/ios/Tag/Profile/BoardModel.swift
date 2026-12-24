@@ -5,9 +5,10 @@ import Observation
 /// One of the viewer's boards: its Tags in board order, view and edit modes, who can see it, and adding,
 /// removing and reordering Tags.
 ///
-/// Every change shows at once. Writes for the board run one at a time: visibility always sends the latest wanted
-/// value, and Tag moves are queued and placed after their neighbor as it is when the move is sent. A failed write
-/// undoes only its own change, and a refresh never overwrites a change that is still being saved.
+/// Every change shows at once. Visibility goes through the board's one writer in ``BoardsModel``, shared with its card
+/// and the save sheet's prompt. Tag moves are queued, and each is placed after the nearest Tag above it that isn't
+/// itself waiting to move, so the server ends in the order on screen. A failed write undoes only its own change, and
+/// a refresh never overwrites a change still being saved; it runs again once the change is saved.
 @MainActor
 @Observable
 final class BoardModel {
@@ -34,34 +35,39 @@ final class BoardModel {
     private var summary: BoardSummary
     private let visibility: LatestWrite<BoardVisibility>
 
+    @ObservationIgnored private let boards: BoardsModel
     @ObservationIgnored private let backend: any BoardsBackend
     @ObservationIgnored private let sharePrompt: SharePrompt
-    @ObservationIgnored private let productsChanged: ([String]) -> Void
+    @ObservationIgnored private let changes: TagBoardChanges
     @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private var itemsVersion = 0
     @ObservationIgnored private var itemWritesInFlight = 0
+    @ObservationIgnored private var reloadWhenIdle = false
     @ObservationIgnored private var moveQueue: [String] = []
     @ObservationIgnored private var sendingMoves = false
 
     /// - Parameters:
     ///   - board: The board as Profile last saw it, shown in the header while its Tags load.
+    ///   - boards: The viewer's boards, which own the board's visibility writer.
     ///   - backend: The boards API.
     ///   - sharePrompt: Records the one-time "Share with friends?" prompt.
     ///   - retryDelay: The wait between Tag move attempts.
-    ///   - productsChanged: Told the products whose Tags joined or left this board, once the server confirms it, so the
-    ///     save sheet forgets the boards it knew for them.
+    ///   - changes: Told when Tags start and finish joining or leaving this board, so the save sheet never saves an
+    ///     old board list for them.
     init(
         board: BoardSummary,
+        boards: BoardsModel,
         backend: any BoardsBackend,
         sharePrompt: SharePrompt,
         retryDelay: Duration = .seconds(1),
-        productsChanged: @escaping ([String]) -> Void = { _ in }
+        changes: TagBoardChanges = .ignored
     ) {
         summary = board
-        visibility = LatestWrite(confirmed: board.visibility)
+        visibility = boards.visibilityWriter(for: board)
+        self.boards = boards
         self.backend = backend
         self.sharePrompt = sharePrompt
-        self.productsChanged = productsChanged
+        self.changes = changes
         self.retryDelay = retryDelay
     }
 
@@ -102,6 +108,8 @@ final class BoardModel {
                 items = contents.items
                 summary.tagCount = contents.board.tagCount
                 summary.cover = contents.board.cover
+            } else {
+                reloadWhenIdle = true
             }
             phase = .loaded
         } catch BoardsError.notFound {
@@ -114,36 +122,14 @@ final class BoardModel {
 
     // MARK: - Visibility
 
-    /// Switches the board between private and friends-visible.
+    /// Switches the board between private and friends-visible, through its one writer.
     func toggleVisibility() async {
-        await setVisibility(board.visibility.toggled)
+        await boards.setVisibility(board.visibility.toggled, of: board)
     }
 
     /// Makes the board friends-visible, from the "Share with friends?" prompt.
     func shareWithFriends() async {
-        await setVisibility(.friends)
-    }
-
-    /// Shows a visibility at once with its toast, then saves it. A failed save goes back to the confirmed value.
-    ///
-    /// - Parameter value: The visibility the person wants.
-    func setVisibility(_ value: BoardVisibility) async {
-        guard value != board.visibility else { return }
-        toast = .success(value.toast(boardName: summary.name))
-        let backend = backend
-        let boardID = summary.id
-        await visibility.request(value) { wanted in
-            let answer = try await backend.setVisibility(wanted, of: boardID)
-            Analytics.capture(.boardVisibilityChanged, properties: ["visibility": answer.visibility.rawValue])
-            return answer.visibility
-        } failed: { [weak self] _, error in
-            guard let self else { return }
-            if case BoardsError.notFound = error {
-                phase = .gone
-            } else {
-                toast = .failure("Couldn't change who can see \(summary.name) — try again")
-            }
-        }
+        await boards.setVisibility(.friends, of: board)
     }
 
     // MARK: - Tags
@@ -151,8 +137,9 @@ final class BoardModel {
     /// Moves a dragged Tag to where another Tag is, at once, then saves the move.
     ///
     /// Dragged forward, it lands right after the target; dragged back, right before it. Moves are sent one at a
-    /// time, each placed after its neighbor as it is when sent. A failed move is retried unless a later move of the
-    /// same Tag replaced it, and the failure toast shows only after ``reorderAttempts`` tries; the new order stays.
+    /// time, each placed after the nearest Tag above it that isn't itself waiting to move. A failed move is retried
+    /// unless a later move of the same Tag replaced it, and the failure toast shows only after ``reorderAttempts``
+    /// tries; the new order stays.
     ///
     /// - Parameters:
     ///   - tagID: The dragged Tag.
@@ -173,15 +160,11 @@ final class BoardModel {
         guard !sendingMoves else { return }
         sendingMoves = true
         itemWritesInFlight += 1
-        defer {
-            sendingMoves = false
-            itemWritesInFlight -= 1
-        }
         while !moveQueue.isEmpty {
             let tagID = moveQueue.removeFirst()
             for attempt in 1...Self.reorderAttempts {
-                guard let index = items.firstIndex(where: { $0.id == tagID }) else { break }
-                let after = index > 0 ? items[index - 1].id : nil
+                guard items.contains(where: { $0.id == tagID }) else { break }
+                let after = BoardsModel.settledNeighbor(before: tagID, in: items.map(\.id), skipping: Set(moveQueue))
                 do {
                     try await backend.moveTag(tagID, on: summary.id, after: after)
                     break
@@ -197,6 +180,15 @@ final class BoardModel {
                 }
             }
         }
+        sendingMoves = false
+        await finishItemWrite()
+    }
+
+    private func finishItemWrite() async {
+        itemWritesInFlight -= 1
+        guard itemWritesInFlight == 0, reloadWhenIdle else { return }
+        reloadWhenIdle = false
+        await load()
     }
 
     /// Takes a Tag off this board, at once, then saves it. It stays in Tags.
@@ -212,21 +204,23 @@ final class BoardModel {
         summary.tagCount -= 1
         itemsVersion += 1
         itemWritesInFlight += 1
-        defer { itemWritesInFlight -= 1 }
+        changes.willChange([removed.product.id])
+        var succeeded = true
         do {
             try await backend.removeTag(tagID, from: summary.id)
         } catch BoardsError.notFound {
         } catch {
+            succeeded = false
             if !items.contains(where: { $0.id == tagID }) {
                 items.insert(removed, at: min(index, items.count))
                 itemsVersion += 1
             }
             summary.tagCount += 1
             toast = .failure("Couldn't remove \(removed.product.title) — try again")
-            return
         }
-        productsChanged([removed.product.id])
-        await refreshCover()
+        changes.didChange([removed.product.id])
+        if succeeded { await refreshCover() }
+        await finishItemWrite()
     }
 
     /// Adds Tags from the Add Tags picker to the end of the board.
@@ -238,9 +232,11 @@ final class BoardModel {
     func add(_ picked: [SavedTag]) async {
         guard !picked.isEmpty else { return }
         let previousCount = summary.tagCount
+        let productIDs = picked.map(\.productID)
+        changes.willChange(productIDs)
+        defer { changes.didChange(productIDs) }
         do {
             let added = try await backend.addTags(picked.map(\.id), to: summary.id)
-            productsChanged(picked.map(\.productID))
             toast = .success(added == 1 ? "Added 1 Tag" : "Added \(added) Tags")
             await load()
             let boardID = summary.id
@@ -261,4 +257,15 @@ final class BoardModel {
         guard let contents = try? await backend.board(summary.id) else { return }
         summary.cover = contents.board.cover
     }
+}
+
+/// Hooks Profile uses to tell the save sheet that Tags are joining or leaving a board, at the start and the end.
+struct TagBoardChanges {
+    /// Told the products as the change starts: their boards are unknown until it ends.
+    let willChange: ([String]) -> Void
+    /// Told the products when the change ends, whether it succeeded or not.
+    let didChange: ([String]) -> Void
+
+    /// Hooks that do nothing, for screens without a save sheet.
+    static let ignored = TagBoardChanges(willChange: { _ in }, didChange: { _ in })
 }

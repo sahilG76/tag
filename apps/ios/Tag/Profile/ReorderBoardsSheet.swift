@@ -5,6 +5,8 @@ import SwiftUI
 struct ReorderBoardsSheet: View {
     let model: BoardsModel
 
+    @Environment(TagStore.self) private var tags
+
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -40,6 +42,7 @@ struct ReorderBoardsSheet: View {
                     Button("Done") { dismiss() }
                 }
             }
+            .tagToasts(tags)
         }
     }
 }

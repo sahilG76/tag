@@ -17,10 +17,12 @@ final class SavedTagsModel {
     private(set) var tags: [SavedTag] = []
     /// Whether more pages are left to load.
     private(set) var hasMore = false
+    /// Whether the last attempt to load another page failed.
+    private(set) var loadMoreFailed = false
 
     @ObservationIgnored private let backend: any BoardsBackend
     @ObservationIgnored private var nextCursor: String?
-    @ObservationIgnored private var loadingMore = false
+    @ObservationIgnored private var moreTask: Task<Bool, Never>?
     @ObservationIgnored private var generation = 0
 
     init(backend: any BoardsBackend) {
@@ -55,23 +57,36 @@ final class SavedTagsModel {
         }
     }
 
-    /// Fetches the next page, if there is one and none is loading, and appends it.
+    /// Fetches the next page, if there is one, and appends it. While a page is already loading, waits for it instead.
     ///
-    /// The page is dropped when the list was reloaded while it was out.
+    /// The page is dropped when the list was reloaded while it was out. A failure sets ``loadMoreFailed``.
     ///
     /// - Returns: Whether a page was appended.
     @discardableResult
     func loadMore() async -> Bool {
-        guard let cursor = nextCursor, !loadingMore else { return false }
-        loadingMore = true
-        defer { loadingMore = false }
+        if let running = moreTask { return await running.value }
+        guard let cursor = nextCursor else { return false }
+        let task = Task { await fetchPage(after: cursor) }
+        moreTask = task
+        let appended = await task.value
+        if moreTask == task { moreTask = nil }
+        return appended
+    }
+
+    private func fetchPage(after cursor: String) async -> Bool {
         let current = generation
-        guard let page = try? await backend.tags(after: cursor),
-              !Task.isCancelled, current == generation, nextCursor == cursor else { return false }
-        tags = Self.appending(page.tags, to: tags)
-        nextCursor = page.nextCursor
-        hasMore = page.nextCursor != nil
-        return true
+        loadMoreFailed = false
+        do {
+            let page = try await backend.tags(after: cursor)
+            guard current == generation, nextCursor == cursor else { return false }
+            tags = Self.appending(page.tags, to: tags)
+            nextCursor = page.nextCursor
+            hasMore = page.nextCursor != nil
+            return true
+        } catch {
+            if current == generation { loadMoreFailed = true }
+            return false
+        }
     }
 
     private static func appending(_ page: [SavedTag], to list: [SavedTag]) -> [SavedTag] {

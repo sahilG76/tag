@@ -1,0 +1,84 @@
+import DesignTokens
+import SwiftUI
+
+/// The Name board sheet: name a new board, which starts private.
+struct NameBoardSheet: View {
+    /// Creates the board; returns whether it was made, closing the sheet when it was.
+    let create: (String) async -> Bool
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var creating = false
+    @FocusState private var focused: Bool
+
+    /// The most characters a board name may have.
+    static let maxLength = 60
+
+    private var trimmed: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Name your board")
+                .font(.custom(Theme.Typography.family, size: 20).weight(.bold))
+                .foregroundStyle(Theme.colors.text)
+                .accessibilityAddTraits(.isHeader)
+            TextField("Board name", text: $name)
+                .font(.custom(Theme.Typography.family, size: 16))
+                .foregroundStyle(Theme.colors.text)
+                .tint(Theme.colors.lavender)
+                .focused($focused)
+                .submitLabel(.done)
+                .onSubmit(submit)
+                .onChange(of: name) { _, value in
+                    if value.count > Self.maxLength { name = String(value.prefix(Self.maxLength)) }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 52)
+                .background(Theme.colors.ground, in: .rect(cornerRadius: Theme.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.colors.text, lineWidth: 1.5))
+            Text("Starts private. Switch it to friends whenever you're ready.")
+                .font(Theme.Typography.caption.font)
+                .foregroundStyle(Theme.colors.muted)
+            Button(action: submit) {
+                Group {
+                    if creating {
+                        ProgressView().tint(Theme.colors.ink)
+                    } else {
+                        Text("Create board")
+                    }
+                }
+                .font(.custom(Theme.Typography.family, size: 16).weight(.bold))
+                .foregroundStyle(trimmed.isEmpty ? Theme.colors.muted : Theme.colors.ink)
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .background(trimmed.isEmpty ? Theme.colors.line : Theme.colors.lavender, in: .capsule)
+                .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .disabled(trimmed.isEmpty || creating)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, Theme.Spacing.space6)
+        .padding(.bottom, Theme.Spacing.space4)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Theme.colors.surface)
+        .presentationDetents([.height(300)])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.colors.surface)
+        .onAppear { focused = true }
+    }
+
+    private func submit() {
+        guard !trimmed.isEmpty, !creating else { return }
+        creating = true
+        Task {
+            if await create(trimmed) {
+                dismiss()
+            } else {
+                creating = false
+            }
+        }
+    }
+}

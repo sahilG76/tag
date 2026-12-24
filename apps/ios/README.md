@@ -38,6 +38,10 @@ Signed out, the app shows Welcome; Continue with Google runs the [GoogleSignIn](
 
 `Tag/Onboarding/` holds Make your profile, Pick your taste and Add friends (Continue without friends only, until friend requests exist), then the tabs open on the empty profile. Each step saves through `AccountBackend` and records the next step with `PATCH /v1/me`, so relaunching resumes there. Phone has no screen yet: a resumed `phone` step shows Pick your taste. Profile photos are shrunk to a 1080 px JPEG, uploaded with `POST /v1/me/photo` and loaded from `<TAG_IMAGE_BASE_URL>/<photoKey>/<96|240|480>.webp`; without a photo, the name's initial shows.
 
+## Profile
+
+`Tag/Profile/` holds Boards | Tags, Board, Board edit, the Name board sheet and the Add Tags picker, over `BoardsBackend` (`/v1/me/boards`, `/v1/boards`, `/v1/me/tags`). Each screen's model shows changes at once and puts them back with a red-dot toast when the API refuses. A reorder is tried 3 times before its toast. Layouts are remembered per view on the device (`layout.boards`, `layout.tags`, `layout.board`), as is the board sort and the one-time "Share with friends?" prompt. The Share button links to `<TAG_WEB_BASE_URL>/b/<id>` and stays hidden while that build setting is empty.
+
 ## Deep links
 
 `tag://friends`, `tag://explore` and `tag://profile` open a tab; one opened before the tabs appear (signed out, onboarding, or while the session loads) is kept and shown when they do, e.g. `xcrun simctl openurl booted tag://profile`. Debug builds launched with `-skipSignInGate YES` show the tabs while signed out (`scripts/verify-ios --signed-out-tabs`). [`scripts/verify-ios`](../../scripts/verify-ios) uses them to screenshot a screen.

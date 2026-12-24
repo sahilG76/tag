@@ -1,0 +1,53 @@
+import Foundation
+import Observation
+
+/// The Add Tags picker: the viewer's Tags to pick from, minus the ones already on the board, filtered by a search.
+@MainActor
+@Observable
+final class AddTagsModel {
+    let tags: SavedTagsModel
+    /// The search text; matches a Tag's title or store.
+    var query = ""
+    /// The picked Tags, in the order they were picked.
+    private(set) var selection: [String] = []
+
+    @ObservationIgnored private let boardID: String
+
+    /// - Parameters:
+    ///   - boardID: The board the picked Tags go on.
+    ///   - backend: The boards API.
+    init(boardID: String, backend: any BoardsBackend) {
+        self.boardID = boardID
+        tags = SavedTagsModel(backend: backend)
+    }
+
+    /// The Tags to show: not on this board yet, matching the search.
+    var candidates: [SavedTag] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return tags.tags.filter { tag in
+            !tag.boardIDs.contains(boardID)
+                && (needle.isEmpty
+                    || tag.product.title.localizedStandardContains(needle)
+                    || tag.product.store.localizedStandardContains(needle))
+        }
+    }
+
+    /// Whether a Tag is picked.
+    func isSelected(_ tagID: String) -> Bool {
+        selection.contains(tagID)
+    }
+
+    /// Picks a Tag, or un-picks it when it is picked.
+    func toggle(_ tagID: String) {
+        if let index = selection.firstIndex(of: tagID) {
+            selection.remove(at: index)
+        } else {
+            selection.append(tagID)
+        }
+    }
+
+    /// The add button's title: `Add 3`, or `Select Tags to add` with nothing picked.
+    var addTitle: String {
+        selection.isEmpty ? "Select Tags to add" : "Add \(selection.count)"
+    }
+}

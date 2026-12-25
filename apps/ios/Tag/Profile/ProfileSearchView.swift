@@ -51,6 +51,7 @@ struct ProfileSearchView: View {
             }
             if model.phase != .start { Task { await model.refresh() } }
         }
+        .onDisappear { typing = false }
         .onChange(of: tags.revision) { Task { await model.refresh() } }
     }
 

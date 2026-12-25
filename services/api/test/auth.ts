@@ -189,6 +189,8 @@ export function testApp(
       | "suggestionsLimiter"
       | "userSearchLimiter"
       | "friendRequestLimiter"
+      | "exploreLimiter"
+      | "impressionsLimiter"
       | "devRoutes"
     >
   > = {},

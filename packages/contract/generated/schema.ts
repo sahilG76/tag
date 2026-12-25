@@ -146,6 +146,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/explore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Explore feed
+         * @description One feed ranked for the viewer, up to 300 products. Without `cursor` it ranks again, as on pull to refresh. With one it continues that ranking, which lasts 30 minutes. Never has products the viewer tagged or that are unavailable. Rate-limited per user.
+         */
+        get: operations["getExplore"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/friend-requests": {
         parameters: {
             query?: never;
@@ -272,6 +292,26 @@ export interface paths {
         get: operations["getHealth"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/impressions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Log viewed Explore cards
+         * @description Logs a batch of cards the viewer saw, once per card and `requestId`. Cards that weren't in that ranking, or whose ranking is gone, are ignored. Rate-limited per user.
+         */
+        post: operations["postImpressions"];
         delete?: never;
         options?: never;
         head?: never;
@@ -728,6 +768,20 @@ export interface components {
         DevProducts: {
             products: components["schemas"]["ProductCard"][];
         };
+        ExplorePage: {
+            /** @description Pass as `cursor` for the next page. Null on the last page. */
+            nextCursor: string | null;
+            products: components["schemas"]["ProductCard"][];
+            /**
+             * Format: uuid
+             * @description The ranking this page came from. Send it with `POST /v1/impressions`.
+             */
+            requestId: string;
+        };
+        FeedExpired: {
+            /** @enum {string} */
+            error: "feed_expired";
+        };
         Friend: components["schemas"]["UserCard"] & {
             /**
              * @description Display only.
@@ -775,6 +829,15 @@ export interface components {
              * @enum {string}
              */
             status: "ok" | "degraded";
+        };
+        Impressions: {
+            /** @description Products whose cards were on screen. Repeats count once. */
+            productIds: string[];
+            /**
+             * Format: uuid
+             * @description `requestId` of the page the cards came from.
+             */
+            requestId: string;
         };
         InvalidAppVersion: {
             /**
@@ -1725,6 +1788,75 @@ export interface operations {
             };
         };
     };
+    getExplore: {
+        parameters: {
+            query?: {
+                /** @description `nextCursor` from the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the feed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplorePage"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The cursor's ranking has expired: start again without a cursor. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedExpired"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+            /** @description Too many requests: wait `retryAfter` seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+        };
+    };
     getFriendRequests: {
         parameters: {
             query?: never;
@@ -2175,6 +2307,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    postImpressions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Impressions"];
+            };
+        };
+        responses: {
+            /** @description The batch is logged. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+            /** @description Too many requests: wait `retryAfter` seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
                 };
             };
         };

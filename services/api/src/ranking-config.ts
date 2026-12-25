@@ -16,4 +16,39 @@ export const rankingConfig = {
     /** Lifetime Tags that halve the boost. */
     fadeTags: 20,
   },
+  candidates: {
+    /** Products scored for one snapshot. */
+    total: 1000,
+    /** Of those, products from the viewer's top brands. */
+    brand: 100,
+    /** Of those, random products for exploration. More when taste matches too few. */
+    random: 100,
+    /** The viewer's strongest labels a product can match. */
+    topLabels: 12,
+    /** The viewer's strongest brands a product can match. */
+    topBrands: 5,
+  },
+  score: {
+    category: 0.3,
+    brand: 0.4,
+    freshness: 0.2,
+    seen: 0.15,
+    /** Days for freshness to fall from 1 to 0. */
+    freshnessDays: 14,
+    /** Days an impression counts as seen. */
+    seenDays: 14,
+  },
+  rerank: {
+    /** Weight of relevance against style diversity (MMR). */
+    relevance: 0.7,
+    /** Most products of one brand in any {@link brandWindow} cards. */
+    brandLimit: 2,
+    brandWindow: 10,
+    /** One card in this many is an exploration product. */
+    explorationEvery: 8,
+  },
+  snapshot: {
+    size: 300,
+    lifetimeMinutes: 30,
+  },
 } as const;

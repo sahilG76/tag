@@ -165,6 +165,9 @@ struct SearchView: View {
                 FilterChip(title: "Department", value: model.filters.departmentTitle, open: openFilters) {
                     clear { $0.narrowing.departments = [] }
                 }
+                FilterChip(title: "Color", value: model.filters.colorTitle, open: openFilters) {
+                    clear { $0.narrowing.colors = [] }
+                }
                 FilterChip(title: "Price", value: model.filters.narrowing.price?.title, open: openFilters) {
                     clear { $0.narrowing.price = nil }
                 }

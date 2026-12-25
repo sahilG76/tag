@@ -32,6 +32,28 @@ enum SearchDepartment: String, CaseIterable, Identifiable, Sendable {
     var title: String { ProductDetail.departmentName(rawValue) }
 }
 
+/// A color to search for: the one in a product's main photo. Raw values are the API's.
+enum SearchColor: String, CaseIterable, Identifiable, Sendable {
+    case black
+    case white
+    case gray
+    case beige
+    case brown
+    case red
+    case pink
+    case orange
+    case yellow
+    case green
+    case blue
+    case purple
+    case multicolor
+
+    var id: Self { self }
+
+    /// The name shown on chips, e.g. `Black`.
+    var title: String { rawValue.capitalized }
+}
+
 /// A ready-made price range. Raw values are the API's.
 enum PricePreset: String, CaseIterable, Identifiable, Sendable {
     case under50 = "under_50"
@@ -96,23 +118,33 @@ struct SearchFilters: Hashable, Sendable {
     /// The filters that change which products match, and so their count. Sort doesn't.
     struct Narrowing: Hashable, Sendable {
         var departments: Set<SearchDepartment> = []
+        var colors: Set<SearchColor> = []
         var price: PriceFilter?
 
-        var isEmpty: Bool { departments.isEmpty && price == nil }
+        var isEmpty: Bool { departments.isEmpty && colors.isEmpty && price == nil }
     }
 
     var sort: SearchSort = .relevance
     var narrowing = Narrowing()
 
-    /// How many of Sort, Department and Price are set, for the Filters chip's badge.
+    /// How many of Sort, Department, Color and Price are set, for the Filters chip's badge.
     var activeCount: Int {
-        (sort == .relevance ? 0 : 1) + (narrowing.departments.isEmpty ? 0 : 1) + (narrowing.price == nil ? 0 : 1)
+        [sort != .relevance, !narrowing.departments.isEmpty, !narrowing.colors.isEmpty, narrowing.price != nil]
+            .count { $0 }
     }
 
     /// The Department chip's value, e.g. `Men's +1`, or `nil` when none is picked.
     var departmentTitle: String? {
-        let picked = SearchDepartment.allCases.filter(narrowing.departments.contains)
+        Self.title(of: SearchDepartment.allCases.filter(narrowing.departments.contains).map(\.title))
+    }
+
+    /// The Color chip's value, e.g. `Black +1`, or `nil` when none is picked.
+    var colorTitle: String? {
+        Self.title(of: SearchColor.allCases.filter(narrowing.colors.contains).map(\.title))
+    }
+
+    private static func title(of picked: [String]) -> String? {
         guard let first = picked.first else { return nil }
-        return picked.count == 1 ? first.title : "\(first.title) +\(picked.count - 1)"
+        return picked.count == 1 ? first : "\(first) +\(picked.count - 1)"
     }
 }

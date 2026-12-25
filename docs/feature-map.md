@@ -34,8 +34,8 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 |---|---|
 | Explore | One ranked masonry feed |
 | Search | Search bar with recent and suggested searches, before any results |
-| Search results | Results with Filters · Department · Price chips |
-| Filters sheet | Sort, Department, Price, "Show N results" |
+| Search results | Results with Filters · Department · Color · Price chips |
+| Filters sheet | Sort, Department, Color, Price, "Show N results" |
 
 ### Profile tab (spec §4.3, §4.4, §4.7)
 

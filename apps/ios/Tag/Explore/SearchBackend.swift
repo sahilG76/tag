@@ -45,7 +45,8 @@ struct APISearchBackend: SearchBackend {
         let price = PriceQuery(filters.narrowing.price)
         let response = try await client.searchProducts(query: .init(
             q: query,
-            dept: Self.departments(filters.narrowing),
+            dept: Self.list(filters.narrowing.departments),
+            color: Self.list(filters.narrowing.colors),
             price: price.preset.flatMap { .init(rawValue: $0.rawValue) },
             priceMin: price.min,
             priceMax: price.max,
@@ -61,7 +62,8 @@ struct APISearchBackend: SearchBackend {
         let price = PriceQuery(narrowing.price)
         let response = try await client.countSearchResults(query: .init(
             q: query,
-            dept: Self.departments(narrowing),
+            dept: Self.list(narrowing.departments),
+            color: Self.list(narrowing.colors),
             price: price.preset.flatMap { .init(rawValue: $0.rawValue) },
             priceMin: price.min,
             priceMax: price.max
@@ -76,9 +78,8 @@ struct APISearchBackend: SearchBackend {
         return body.popular + body.styles.map(\.name)
     }
 
-    private static func departments(_ narrowing: SearchFilters.Narrowing) -> String? {
-        let picked = SearchDepartment.allCases.filter(narrowing.departments.contains)
-        return picked.isEmpty ? nil : picked.map(\.rawValue).joined(separator: ",")
+    private static func list<Value: RawRepresentable<String>>(_ picked: Set<Value>) -> String? {
+        picked.isEmpty ? nil : picked.map(\.rawValue).sorted().joined(separator: ",")
     }
 }
 

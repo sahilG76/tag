@@ -1,7 +1,7 @@
 import DesignTokens
 import SwiftUI
 
-/// The Filters sheet: Sort, Department and Price, with a live "Show N results". Closing it any way keeps the choices.
+/// The Filters sheet: Sort, Department, Color and Price, with a live "Show N results". Closing it any way keeps the choices.
 struct FiltersSheet: View {
     @Binding var filters: SearchFilters
 
@@ -42,6 +42,15 @@ struct FiltersSheet: View {
                 Text("None picked means all departments.")
                     .font(Theme.Typography.caption.font)
                     .foregroundStyle(Theme.colors.muted)
+                SectionTitle("Color · pick any")
+                FlowLayout(spacing: Theme.Spacing.space2) {
+                    ForEach(SearchColor.allCases) { color in
+                        let selected = filters.narrowing.colors.contains(color)
+                        FilterOption(title: color.title, selected: selected, swatch: ColorSwatch(color: color)) {
+                            filters.narrowing.colors.formSymmetricDifference([color])
+                        }
+                    }
+                }
                 SectionTitle("Price")
                 FlowLayout(spacing: Theme.Spacing.space2) {
                     ForEach(PricePreset.allCases) { preset in
@@ -181,20 +190,61 @@ private struct SectionTitle: View {
 private struct FilterOption: View {
     let title: String
     let selected: Bool
+    var swatch: ColorSwatch?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.custom(Theme.Typography.family, size: 13).weight(.bold))
-                .foregroundStyle(selected ? Theme.colors.ink : Theme.colors.text)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 36)
-                .background(selected ? Theme.colors.text : Theme.colors.surface, in: .capsule)
-                .overlay { Capsule().strokeBorder(selected ? Theme.colors.text : Theme.colors.lineStrong) }
-                .contentShape(.capsule)
+            HStack(spacing: 6) {
+                swatch
+                Text(title)
+                    .font(.custom(Theme.Typography.family, size: 13).weight(.bold))
+            }
+            .foregroundStyle(selected ? Theme.colors.ink : Theme.colors.text)
+            .padding(.leading, swatch == nil ? 14 : 10)
+            .padding(.trailing, 14)
+            .frame(minHeight: 36)
+            .background(selected ? Theme.colors.text : Theme.colors.surface, in: .capsule)
+            .overlay { Capsule().strokeBorder(selected ? Theme.colors.text : Theme.colors.lineStrong) }
+            .contentShape(.capsule)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A dot of a search color beside its name. VoiceOver reads only the name.
+private struct ColorSwatch: View {
+    let color: SearchColor
+
+    var body: some View {
+        Circle()
+            .fill(fill)
+            .strokeBorder(Theme.colors.muted, lineWidth: 1)
+            .frame(width: 16, height: 16)
+            .accessibilityHidden(true)
+    }
+
+    private var fill: AnyShapeStyle {
+        switch color {
+        case .black: Self.solid(0x0D0D0D)
+        case .white: Self.solid(0xFFFFFF)
+        case .gray: Self.solid(0x8E8E8E)
+        case .beige: Self.solid(0xD9C6A5)
+        case .brown: Self.solid(0x6F4A2F)
+        case .red: Self.solid(0xC4262E)
+        case .pink: Self.solid(0xF29BB7)
+        case .orange: Self.solid(0xEE7B30)
+        case .yellow: Self.solid(0xF2CB3E)
+        case .green: Self.solid(0x3F7D4A)
+        case .blue: Self.solid(0x2F62B5)
+        case .purple: Self.solid(0x7B4BA6)
+        case .multicolor: AnyShapeStyle(AngularGradient(colors: [.red, .yellow, .green, .blue, .purple, .red], center: .center))
+        }
+    }
+
+    private static func solid(_ hex: UInt32) -> AnyShapeStyle {
+        let channel = { (shift: UInt32) in Double((hex >> shift) & 0xFF) / 255 }
+        return AnyShapeStyle(Color(.sRGB, red: channel(16), green: channel(8), blue: channel(0)))
     }
 }

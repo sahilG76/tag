@@ -1,5 +1,6 @@
 import json
 import logging
+from collections import Counter
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -916,3 +917,68 @@ def test_a_batch_whose_row_was_settled_meanwhile_is_canceled(
     assert db.execute("select status from label_batches").fetchall() == [("abandoned",)]
     assert labeling.spent_this_month(db) > 0
     assert db.execute("select count(*) from jobs where kind = 'poll_label_batch'").fetchone() == (0,)
+
+
+def add_store(db: Connection, name: str) -> UUID:
+    row = db.execute(
+        "insert into sources (kind, name, domain) values ('shopify', %s, %s) returning id",
+        (name, f"{name}.example.com"),
+    ).fetchone()
+    assert row is not None
+    store: UUID = row[0]
+    return store
+
+
+def tag(db: Connection, product_id: UUID) -> None:
+    db.execute("insert into tags (user_id, product_id, source) values (gen_random_uuid(), %s, 'detail')", (product_id,))
+
+
+def test_pending_products_take_turns_across_stores_with_tagged_ones_first(db: Connection) -> None:
+    big, middle, small = (add_store(db, name) for name in ("big", "middle", "small"))
+    of_store = {add_product(db, big, f"big-{n}"): "big" for n in range(20)}
+    of_store |= {add_product(db, middle, f"middle-{n}"): "middle" for n in range(6)}
+    of_store |= {add_product(db, small, f"small-{n}"): "small" for n in range(2)}
+    tagged = [product_id for product_id, store in of_store.items() if store == "big"][-2:]
+    for product_id in tagged:
+        tag(db, product_id)
+
+    found = [product.id for product in labeling.pending_products(db, 13)]
+
+    assert set(found[:2]) == set(tagged)
+    assert Counter(of_store[product_id] for product_id in found[2:8]) == {"big": 2, "middle": 2, "small": 2}
+    assert Counter(of_store[product_id] for product_id in found[8:]) == {"big": 3, "middle": 2} or Counter(
+        of_store[product_id] for product_id in found[8:]
+    ) == {"big": 2, "middle": 3}
+
+
+def test_the_months_budget_is_spread_evenly_across_stores(
+    db: Connection, api: FakeBatches, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sizes = {"gymshark": 60, "edikted": 40, "small-a": 12, "small-b": 12}
+    of_store: dict[str, str] = {}
+    for name, size in sizes.items():
+        store = add_store(db, name)
+        for n in range(size):
+            of_store[str(add_product(db, store, f"{name}-{n}"))] = name
+    menu = labeling.load_menu(db)
+    one = labeling.estimate_cost(
+        labeling.pending_products(db, 1), labeling.system_prompt(menu), labeling.output_schema(menu)
+    )
+    monkeypatch.setattr(labeling, "MONTHLY_COST_CAP_USD", one.usd * 41)
+    monkeypatch.setattr(labeling, "MAX_BATCH_COST_USD", one.usd * Decimal("16.5"))
+
+    while labeling.submit_batch(db, api.client()) is not None:
+        db.execute("update label_batches set status = 'ended', provider_batch_id = gen_random_uuid()::text")
+        db.execute(
+            """
+            update products set label_version = 1, labeled_content_hash = content_hash
+            where id in (select (item ->> 'product_id')::uuid from label_batches, jsonb_array_elements(items) item)
+            """
+        )
+
+    rows = db.execute("select item ->> 'product_id' from label_batches, jsonb_array_elements(items) item").fetchall()
+    sent = Counter(of_store[product_id] for (product_id,) in rows)
+    assert len(api.created) >= 3
+    assert sum(sent.values()) >= 38
+    assert set(sent) == set(sizes)
+    assert max(sent.values()) - min(sent.values()) <= len(api.created)

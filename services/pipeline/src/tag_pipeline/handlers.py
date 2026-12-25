@@ -8,7 +8,7 @@ import httpx
 from psycopg import Connection
 from pydantic import TypeAdapter, ValidationError
 
-from tag_pipeline import images, importer, labeling, labels, profile_photos, refresh
+from tag_pipeline import images, importer, labeling, labels, profile_photos, refresh, store_cap
 from tag_pipeline.admin.sources import IMPORT_JOB_KIND
 from tag_pipeline.jobs import PermanentJobError, enqueue
 from tag_pipeline.schema import Jobs
@@ -61,6 +61,16 @@ def import_source(conn: Connection, job: Jobs) -> None:
     except (KeyError, ValueError) as error:
         raise PermanentJobError(f"payload has no valid source_id: {job.payload!r}") from error
     importer.import_source(conn, source_id)
+
+
+def apply_store_cap(conn: Connection, job: Jobs) -> None:
+    """Hide every source's products over the store cap, including sources whose import failed or is paused.
+
+    Args:
+        conn: Database connection.
+        job: The claimed job.
+    """
+    log.info("store cap: %d products hidden", store_cap.enforce_all(conn))
 
 
 def label_products(conn: Connection, job: Jobs) -> None:
@@ -195,6 +205,7 @@ HANDLERS: Mapping[str, Handler] = {
     "heartbeat": heartbeat,
     "sync_labels": sync_labels,
     IMPORT_JOB_KIND: import_source,
+    store_cap.JOB_KIND: apply_store_cap,
     labeling.LABEL_JOB_KIND: label_products,
     labeling.POLL_JOB_KIND: poll_label_batch,
     images.COPY_JOB_KIND: copy_images,

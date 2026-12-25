@@ -98,7 +98,7 @@ def test_throttle_spaces_calls() -> None:
     assert clock.slept == [pytest.approx(0.3)]
 
 
-def test_fetch_products_pages_until_a_short_page(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fetch_pages_pages_until_a_short_page(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shopify, "PAGE_SIZE", 2)
     pages = {1: [{"id": 1}, {"id": 2}], 2: [{"id": 3}, {"id": 4}], 3: [{"id": 5}]}
     requests: list[httpx.Request] = []
@@ -108,7 +108,7 @@ def test_fetch_products_pages_until_a_short_page(monkeypatch: pytest.MonkeyPatch
         return httpx.Response(200, json={"products": pages[int(request.url.params["page"])]})
 
     with shopify.client(httpx.MockTransport(handler)) as http:
-        products = list(shopify.fetch_products(http, "shop.example.com", no_wait()))
+        products = [p for page in shopify.fetch_pages(http, "shop.example.com", no_wait()) for p in page]
 
     assert [p["id"] for p in products] == [1, 2, 3, 4, 5]
     assert [str(r.url) for r in requests] == [
@@ -119,7 +119,7 @@ def test_fetch_products_pages_until_a_short_page(monkeypatch: pytest.MonkeyPatch
     assert "@" not in shopify.USER_AGENT
 
 
-def test_fetch_products_waits_for_the_throttle_before_every_request(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fetch_pages_waits_for_the_throttle_before_every_request(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shopify, "PAGE_SIZE", 1)
     clock = FakeClock()
     throttle = Throttle(shopify.MIN_REQUEST_INTERVAL, clock=clock, sleep=clock.sleep)
@@ -131,26 +131,26 @@ def test_fetch_products_waits_for_the_throttle_before_every_request(monkeypatch:
         return httpx.Response(200, json={"products": [{"id": page}] if page < 4 else []})
 
     with shopify.client(httpx.MockTransport(handler)) as http:
-        list(shopify.fetch_products(http, "shop.example.com", throttle))
+        list(shopify.fetch_pages(http, "shop.example.com", throttle))
 
     gaps = [later - earlier for earlier, later in itertools.pairwise(times)]
     assert gaps == [pytest.approx(0.5)] * 3
 
 
-def test_fetch_products_stops_at_the_page_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fetch_pages_stops_at_the_page_cap(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shopify, "PAGE_SIZE", 1)
     monkeypatch.setattr(shopify, "MAX_PAGES", 3)
     transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"products": [{"id": 1}]}))
 
     with shopify.client(transport) as http, pytest.raises(TooManyPagesError):
-        list(shopify.fetch_products(http, "shop.example.com", no_wait()))
+        list(shopify.fetch_pages(http, "shop.example.com", no_wait()))
 
 
-def test_fetch_products_raises_on_an_error_status() -> None:
+def test_fetch_pages_raises_on_an_error_status() -> None:
     transport = httpx.MockTransport(lambda request: httpx.Response(429))
 
     with shopify.client(transport) as http, pytest.raises(httpx.HTTPStatusError):
-        list(shopify.fetch_products(http, "shop.example.com", no_wait()))
+        list(shopify.fetch_pages(http, "shop.example.com", no_wait()))
 
 
 def test_fetch_currency() -> None:
@@ -213,8 +213,8 @@ def test_a_product_without_an_id_is_still_dropped(raw: object) -> None:
         httpx.Response(200, json={"products": "nope"}),
     ],
 )
-def test_fetch_products_rejects_a_malformed_page(response: httpx.Response) -> None:
+def test_fetch_pages_rejects_a_malformed_page(response: httpx.Response) -> None:
     transport = httpx.MockTransport(lambda request: response)
 
     with shopify.client(transport) as http, pytest.raises(shopify.MalformedResponseError):
-        list(shopify.fetch_products(http, "shop.example.com", no_wait()))
+        list(shopify.fetch_pages(http, "shop.example.com", no_wait()))

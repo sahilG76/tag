@@ -11,6 +11,8 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
+from tag_pipeline import config, store_cap
+
 
 class SourceGoneError(LookupError):
     """The source was deleted before its import was written."""
@@ -101,6 +103,17 @@ class FeedProduct(BaseModel):
             found.append("store")
         return found
 
+    def fills_cap(self, store_name: str) -> bool:
+        """Whether the product counts toward filling the store's cap: valid and in stock.
+
+        Args:
+            store_name: The store the product is listed under.
+
+        Returns:
+            True for a product that can be listed and bought.
+        """
+        return self.available and not self.problems(store_name)
+
 
 @dataclass(frozen=True)
 class ImportReport:
@@ -110,9 +123,9 @@ class ImportReport:
         seen: Distinct products in the feed.
         inserted: Products new to the catalog.
         changed: Existing products whose content hash changed.
-        invalid: Products stored unlisted because they failed validation.
+        invalid: Products stored unlisted because they failed validation. Products over the store cap don't count.
         unavailable: Products newly marked unavailable after missing from the feed.
-        started_at: The run's time, now `sources.last_import_at`.
+        started_at: The run's time. After a complete read it is also `sources.last_import_at`.
     """
 
     seen: int
@@ -163,27 +176,45 @@ def _unique(products: Iterable[FeedProduct]) -> list[FeedProduct]:
     return list(by_id.values())
 
 
+def _shown(conn: Connection, source_id: UUID, store_name: str, feed: list[FeedProduct]) -> set[str]:
+    valid = [product for product in feed if not product.problems(store_name)]
+    read = {product.external_id for product in feed}
+    tagged = store_cap.tagged_products(conn, source_id)
+    shown = {product.external_id for product in valid if product.external_id in tagged}
+    unread_tagged = sum(is_valid for external_id, is_valid in tagged.items() if external_id not in read)
+    places = max(0, config.STORE_PRODUCT_CAP - len(shown) - unread_tagged)
+    untagged = [product for product in valid if product.external_id not in tagged]
+    in_stock_first = sorted(untagged, key=lambda product: not product.available)
+    return shown | {product.external_id for product in in_stock_first[:places]}
+
+
 def write_feed(
     conn: Connection,
     source_id: UUID,
     products: Iterable[FeedProduct],
     *,
     dropped: int = 0,
+    complete: bool = True,
     fetch_started_at: datetime | None = None,
 ) -> ImportReport | None:
-    """Write a source's complete feed in one transaction, unless the source is paused by then.
+    """Write what was read of a source's feed in one transaction, unless the source is paused by then.
 
-    Every product is upserted with `last_seen_at` at the run's time, and listed only when valid. Price,
+    Every product is upserted with `last_seen_at` at the run's time. It is listed only when valid and within
+    `config.STORE_PRODUCT_CAP`: tagged products first, then in stock, then sold out, each in feed order. Price,
     availability and listing update every run; a department the feed doesn't give keeps its stored value.
-    An available product missing from this run and the one before it becomes unavailable. The run's time
-    then becomes `sources.last_import_at`, which is how the next run knows what the previous run saw.
+    Products not read keep their listing until `store_cap.enforce`.
+
+    Only a complete read says anything about missing products: an available product missing from this complete
+    read and the one before it becomes unavailable, and the run's time becomes `sources.last_import_at`, which
+    is how the next complete read knows what this one saw. A partial read does neither.
     The run's counts are added to `import_runs` in the same transaction, so a written feed always has its run.
 
     Args:
         conn: Database connection in autocommit mode.
         source_id: The source the feed belongs to.
-        products: Every product in the feed. The first of any repeated `external_id` wins.
+        products: The products read, newest first. The first of any repeated `external_id` wins.
         dropped: Products in the feed dropped before writing for having no id.
+        complete: Whether the whole feed was read, not just enough of it to fill the cap.
         fetch_started_at: When the run started fetching the feed; the transaction's start when None.
 
     Returns:
@@ -205,9 +236,9 @@ def write_feed(
         store_name, status, previous_run, started_at = row
         if status == "paused":
             return None
+        shown = _shown(conn, source_id, store_name, feed)
         rows = []
         for product in feed:
-            problems = product.problems(store_name)
             rows.append(
                 {
                     "source_id": source_id,
@@ -221,7 +252,7 @@ def write_feed(
                     "currency": product.currency,
                     "department": product.department,
                     "availability": "available" if product.available else "unavailable",
-                    "listed": not problems,
+                    "listed": product.external_id in shown,
                     "content_hash": product.content_hash(),
                     "source_images": Jsonb([image.model_dump() for image in product.images]),
                     "description": product.description,
@@ -239,7 +270,7 @@ def write_feed(
                 if not cur.nextset():
                     break
         unavailable = 0
-        if previous_run is not None:
+        if complete and previous_run is not None:
             unavailable = conn.execute(
                 """
                 update products set availability = 'unavailable'
@@ -247,12 +278,13 @@ def write_feed(
                 """,
                 (source_id, previous_run),
             ).rowcount
-        conn.execute("update sources set last_import_at = %s where id = %s", (started_at, source_id))
+        if complete:
+            conn.execute("update sources set last_import_at = %s where id = %s", (started_at, source_id))
         report = ImportReport(
             seen=len(feed),
             inserted=inserted,
             changed=changed,
-            invalid=sum(not row["listed"] for row in rows),
+            invalid=sum(bool(product.problems(store_name)) for product in feed),
             unavailable=unavailable,
             started_at=started_at,
         )

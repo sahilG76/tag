@@ -8,7 +8,7 @@ import pytest
 from psycopg import Connection
 from pydantic import JsonValue
 
-from tag_pipeline import importer, shopify
+from tag_pipeline import config, importer, shopify
 from tag_pipeline.admin import sources
 from tag_pipeline.admin.sources import NewSource
 from tag_pipeline.cron import enqueue_imports
@@ -91,13 +91,15 @@ def test_a_source_paused_during_the_fetch_is_not_written(
     db: Connection, store: FakeStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source_id = add(db)
-    real_fetch = shopify.fetch_products
+    real_fetch = shopify.fetch_pages
 
-    def fetch_then_pause(http: httpx.Client, domain: str, throttle: shopify.Throttle) -> Iterator[dict[str, object]]:
+    def fetch_then_pause(
+        http: httpx.Client, domain: str, throttle: shopify.Throttle
+    ) -> Iterator[list[dict[str, object]]]:
         yield from real_fetch(http, domain, throttle)
         sources.set_status(db, source_id, "paused")
 
-    monkeypatch.setattr(shopify, "fetch_products", fetch_then_pause)
+    monkeypatch.setattr(shopify, "fetch_pages", fetch_then_pause)
 
     assert importer.import_source(db, source_id) is None
     assert listed(db) == []
@@ -282,3 +284,112 @@ def test_a_run_that_cannot_be_recorded_writes_nothing(db: Connection, store: Fak
 
     assert listed(db) == []
     assert db.execute("select last_import_at from sources where id = %s", (source_id,)).fetchone() == (None,)
+
+
+def raw_product(number: int, *, available: bool = True) -> dict[str, object]:
+    return {
+        "id": number,
+        "title": f"Product {number}",
+        "handle": f"product-{number}",
+        "variants": [{"price": "20.00", "available": available}],
+        "images": [{"src": f"https://cdn.example.com/{number}.jpg"}],
+    }
+
+
+@pytest.fixture
+def paged(store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> FakeStore:
+    def answer(self: FakeStore, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if request.url.path == "/meta.json":
+            return httpx.Response(200, json={"currency": "USD"})
+        start = (int(request.url.params["page"]) - 1) * 2
+        return httpx.Response(200, json={"products": self.products[start : start + 2]})
+
+    monkeypatch.setattr(FakeStore, "__call__", answer)
+    monkeypatch.setattr(shopify, "PAGE_SIZE", 2)
+    monkeypatch.setattr(config, "STORE_PRODUCT_CAP", 3)
+    return store
+
+
+def shown(db: Connection) -> set[int]:
+    return {int(external_id) for external_id, is_listed in listed(db) if is_listed}
+
+
+def pages_read(store: FakeStore) -> list[str]:
+    return [request.url.params["page"] for request in store.requests if request.url.path == "/products.json"]
+
+
+def test_reading_stops_once_the_cap_can_be_filled(db: Connection, paged: FakeStore) -> None:
+    paged.products = [raw_product(9), raw_product(8, available=False), *(raw_product(n) for n in range(7, 0, -1))]
+
+    importer.import_source(db, add(db))
+
+    assert pages_read(paged) == ["1", "2"]
+    assert shown(db) == {9, 7, 6}
+    assert listed(db) == [("6", True), ("7", True), ("8", False), ("9", True)]
+
+
+def test_a_partial_read_never_marks_unread_products_unavailable(
+    db: Connection, paged: FakeStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source_id = add(db)
+    paged.products = [raw_product(n) for n in range(9, 0, -1)]
+    with monkeypatch.context() as patch:
+        patch.setattr(config, "STORE_PRODUCT_CAP", 100)
+        importer.import_source(db, source_id)
+    assert len(shown(db)) == 9
+
+    for _ in range(3):
+        importer.import_source(db, source_id)
+
+    assert shown(db) == {9, 8, 7}
+    assert db.execute("select count(*) from products where availability = 'available'").fetchone() == (9,)
+
+    paged.products = [raw_product(9)]
+    report = importer.import_source(db, source_id)
+
+    assert report is not None
+    assert report.unavailable == 0
+
+
+def test_raising_the_cap_brings_hidden_products_back(
+    db: Connection, paged: FakeStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source_id = add(db)
+    paged.products = [raw_product(n) for n in range(9, 0, -1)]
+    importer.import_source(db, source_id)
+
+    monkeypatch.setattr(config, "STORE_PRODUCT_CAP", 5)
+    importer.import_source(db, source_id)
+
+    assert shown(db) == {9, 8, 7, 6, 5}
+
+
+def test_a_new_product_replaces_only_the_oldest_shown_one(db: Connection, paged: FakeStore) -> None:
+    source_id = add(db)
+    paged.products = [raw_product(n) for n in range(9, 0, -1)]
+    importer.import_source(db, source_id)
+    importer.import_source(db, source_id)
+    assert shown(db) == {9, 8, 7}
+
+    paged.products = [raw_product(10), *paged.products]
+    importer.import_source(db, source_id)
+
+    assert shown(db) == {10, 9, 8}
+
+
+def test_tagged_products_stay_and_take_places_first(db: Connection, paged: FakeStore) -> None:
+    source_id = add(db)
+    paged.products = [raw_product(n) for n in range(9, 0, -1)]
+    importer.import_source(db, source_id)
+    db.execute(
+        """
+        insert into tags (user_id, product_id, source)
+        select gen_random_uuid(), id, 'detail' from products where external_id = '7'
+        """
+    )
+    paged.products = [raw_product(12), raw_product(11), raw_product(10), *paged.products]
+
+    importer.import_source(db, source_id)
+
+    assert shown(db) == {12, 11, 7}

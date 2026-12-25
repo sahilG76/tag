@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -11,7 +12,7 @@ from psycopg import Connection
 from pydantic import ValidationError
 from streamlit.delta_generator import DeltaGenerator
 
-from tag_pipeline import shopify
+from tag_pipeline import import_health, shopify
 from tag_pipeline.admin import bulk_add, sources
 from tag_pipeline.admin.settings import AdminSettings
 from tag_pipeline.schema import Sources
@@ -174,13 +175,13 @@ def _bulk_add_form(locked: bool) -> DeltaGenerator:
     return area
 
 
-def _source_card(source: Sources, import_pending: bool, locked: bool) -> None:
+def _source_card(source: Sources, imported_at: datetime | None, import_pending: bool, locked: bool) -> None:
     paused = source.status == "paused"
     with st.container(border=True):
         heading, actions = st.columns([3, 2], vertical_alignment="center")
         status = ":orange-badge[Paused]" if paused else ":green-badge[Active]"
         heading.markdown(f"**{source.name}** {status}")
-        last_import = source.last_import_at.strftime("%Y-%m-%d %H:%M UTC") if source.last_import_at else "never"
+        last_import = imported_at.strftime("%Y-%m-%d %H:%M UTC") if imported_at else "never"
         heading.caption(f"{KIND_LABELS[source.kind]} · {source.domain} · last import {last_import}")
         if source.feed_url:
             heading.caption(f"Feed: {source.feed_url}")
@@ -226,9 +227,10 @@ def render() -> None:
     with _connect() as conn:
         rows = sources.list_sources(conn)
         pending = sources.pending_imports(conn)
+        imported_at = {source_id: run.finished_at for source_id, [run] in import_health.recent_runs(conn, 1).items()}
     if not rows:
         st.info("No sources yet. Add the first brand above.")
     for source in rows:
-        _source_card(source, source.id in pending, running)
+        _source_card(source, imported_at.get(source.id), source.id in pending, running)
     if running:
         _run_bulk_add(area)

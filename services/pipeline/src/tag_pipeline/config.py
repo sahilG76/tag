@@ -4,6 +4,9 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+STORE_PRODUCT_CAP = 1_000
+"""The most products one store shows. The rest are hidden, never deleted."""
+
 
 class MissingSettingError(RuntimeError):
     """A required environment variable is not set."""

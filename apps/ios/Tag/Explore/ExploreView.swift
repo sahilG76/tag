@@ -25,7 +25,7 @@ struct ExploreScreen: View {
     @State private var feed: ExploreFeedModel
     @State private var viewed: ViewedCards
 
-    private static let layout = GridLayout.default
+    @AppStorage(GridLayout.exploreKey) private var layout: GridLayout = .default
 
     /// - Parameters:
     ///   - backend: The Explore API.
@@ -61,12 +61,15 @@ struct ExploreScreen: View {
     }
 
     private var header: some View {
-        HStack {
+        HStack(spacing: Theme.Spacing.space3) {
             Text("Explore")
                 .font(.custom(Theme.Typography.family, size: 28).weight(.bold))
                 .foregroundStyle(Theme.colors.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
+            LayoutPicker(selection: $layout)
             NavigationLink(value: Route.search) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 17, weight: .medium))
@@ -88,7 +91,7 @@ struct ExploreScreen: View {
     @ViewBuilder private var content: some View {
         switch feed.phase {
         case .loading:
-            ProductGridPlaceholder(layout: Self.layout)
+            ProductGridPlaceholder(layout: layout)
                 .accessibilityLabel("Loading Explore")
         case .failed:
             ProfileMessage(title: "Couldn't load Explore", message: "Check your connection and try again.", actionTitle: "Retry") {
@@ -104,19 +107,16 @@ struct ExploreScreen: View {
     }
 
     private var grid: some View {
-        ScrollView {
-            ProductResultsGrid(
-                products: feed.products,
-                layout: Self.layout,
-                source: .explore,
-                hasMore: feed.hasMore,
-                loadMoreFailed: feed.loadMoreFailed,
-                loadMore: { await feed.loadMore() },
-                ranking: { feed.requestID(for: $0.id) },
-                viewed: { viewed.record($0.id, requestID: $1) }
-            )
-        }
-        .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
+        ProductResultsGrid(
+            products: feed.products,
+            layout: layout,
+            source: .explore,
+            hasMore: feed.hasMore,
+            loadMoreFailed: feed.loadMoreFailed,
+            loadMore: { await feed.loadMore() },
+            ranking: { feed.requestID(for: $0.id) },
+            viewed: { viewed.record($0, requestID: $1) }
+        )
         .refreshable { await Task { await feed.refresh() }.value }
     }
 }

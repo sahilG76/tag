@@ -406,7 +406,9 @@ describe("Explore", () => {
     await add([]);
     const { matched: before, random } = await candidates();
     const firstOfEach = random.slice(0, 100);
-    expect(inBrand(large, random)).toBe(Math.ceil((1000 - before.length) / 10));
+    expect(random.length).toBeLessThanOrEqual(1000 - before.length);
+    const turns = random.filter((id) => sized.some((product) => product.id === id));
+    expect(inBrand(large, turns.slice(24))).toBe(turns.length - 24);
     expect(Math.abs(inBrand(large, firstOfEach) - inBrand(small, firstOfEach))).toBeLessThanOrEqual(
       1,
     );
@@ -431,6 +433,47 @@ describe("Explore", () => {
     await db.deleteFrom("products").where("brand", "in", [large, small]).execute();
     expect(inBrand(large, matched)).toBe(80);
     expect(inBrand(small, matched)).toBe(12);
+  });
+
+  it("fills the feed when only one brand is left to show", async () => {
+    const one = Array.from({ length: 320 }, () => randomUUID() as string);
+    await db
+      .insertInto("products")
+      .values(
+        one.map((id) => ({
+          id,
+          source_id: sourceId,
+          external_id: id,
+          title: "Explore product",
+          brand: "Only Brand",
+          store_name: "Explore Store",
+          url: "https://explore.example/p",
+          currency: "USD",
+          image_key: "products/explore",
+          image_w: 1080,
+          image_h: 1350,
+        })),
+      )
+      .execute();
+    const feed = await db
+      .transaction()
+      .execute(async (trx) => {
+        await trx
+          .updateTable("products")
+          .set({ listed: false })
+          .where("brand", "is distinct from", "Only Brand")
+          .where("source_id", "=", sourceId)
+          .execute();
+        await sql`insert into tags (user_id, product_id, source) select ${me.id}, id, 'explore' from products where listed and brand is distinct from 'Only Brand'`.execute(
+          trx,
+        );
+        const ranked = await rankFeed(trx, await loadViewer(trx, me.id));
+        throw Object.assign(new Error("rollback"), { ranked });
+      })
+      .catch((error: { ranked?: string[] }) => error.ranked);
+    await db.deleteFrom("products").where("id", "in", one).execute();
+    expect(new Set(feed).size).toBe(300);
+    expect(feed?.filter((id) => !one.includes(id)).length).toBeLessThan(10);
   });
 
   it("caps the batch, limits the rate and needs a session", async () => {

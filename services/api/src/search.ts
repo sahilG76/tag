@@ -125,8 +125,8 @@ function tasteScore(viewerId: string) {
  * of the query must match, through full-text search or through trigram similarity for typos, and at
  * least one must be searchable: a query of only stop words or punctuation matches nothing. Relevance is `ts_rank` plus
  * trigram similarity rounded to 2 decimals, with the viewer's decayed label taste breaking ties.
- * That order then has at most 3 products of one brand in any 10 while other brands match, unless the
- * query names a matching brand or store.
+ * That order then has at most 3 products of one brand in any 10 while other brands match. Products of
+ * a brand or store the query names don't count toward that.
  *
  * @param db - The database.
  * @param viewerId - The signed-in user, for `tagged` and the taste tie-break.
@@ -154,17 +154,21 @@ export async function searchProducts(
   return { products: rows.map((row) => toProductCard(row, tagged.has(row.id))), total };
 }
 
-function plainWords(text: string) {
-  return ` ${text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim()} `;
+function foldedPhrases(q: string) {
+  const words = queryWords(q).map((word) =>
+    word
+      .normalize("NFKD")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ""),
+  );
+  const phrases = words.flatMap((_, start) =>
+    words.slice(start).map((_, length) => words.slice(start, start + length + 1).join("")),
+  );
+  return [...new Set(phrases)].filter(Boolean);
 }
 
-function namesBrand(q: string, products: { brand: string | null; store_name: string }[]) {
-  const query = plainWords(q);
-  const names = new Set(products.flatMap(({ brand, store_name }) => [brand ?? "", store_name]));
-  return [...names].some((name) => name.trim() !== "" && query.includes(plainWords(name)));
+function folded(name: Expression<string>) {
+  return sql<string>`regexp_replace(lower(normalize(${name}, NFKD)), '[^[:alnum:]]+', '', 'g')`;
 }
 
 async function relevantPage(
@@ -185,28 +189,51 @@ async function relevantPage(
         tasteScore(viewerId).as("taste"),
       ]),
     )
+    .with("names", (cte) =>
+      cte
+        .selectFrom("matches")
+        .select("brand as name")
+        .where("brand", "is not", null)
+        .union(cte.selectFrom("matches").select("store_name as name")),
+    )
+    .with("named", (cte) =>
+      cte
+        .selectFrom("names")
+        .select("name")
+        .where(
+          sql<boolean>`${folded(sql.ref("name"))} = any(${sql.val(foldedPhrases(filters.q))}::text[])`,
+        ),
+    )
+    .with("ranked", (cte) =>
+      cte
+        .selectFrom("matches")
+        .selectAll()
+        .select(
+          sql<boolean>`(coalesce(brand, '') in (select name from named) or store_name in (select name from named))`.as(
+            "exempt",
+          ),
+        ),
+    )
     .selectFrom((eb) =>
       eb
-        .selectFrom("matches")
+        .selectFrom("ranked")
         .selectAll()
         .select([
           sql<string>`count(*) over ()`.as("total"),
-          sql<number>`row_number() over (partition by "brandKey" order by relevance desc, taste desc, id)`.as(
+          sql<number>`row_number() over (partition by "brandKey", exempt order by relevance desc, taste desc, id)`.as(
             "place",
           ),
         ])
         .as("placed"),
     )
-    .select(["id", "brand", "store_name", "brandKey", "total"])
+    .select(["id", "brandKey", "exempt", "total"])
     .where("place", "<=", end)
     .orderBy("relevance", "desc")
     .orderBy("taste", "desc")
     .orderBy("id")
     .execute();
   const { brandLimit: limit, brandWindow: window } = rankingConfig.search;
-  const ordered = namesBrand(filters.q, ranked)
-    ? ranked
-    : spreadBrands(ranked, { limit, window, size: end });
+  const ordered = spreadBrands(ranked, { limit, window, size: end });
   const ids = ordered.slice(page.offset, end).map((row) => row.id);
   const cards =
     ids.length === 0

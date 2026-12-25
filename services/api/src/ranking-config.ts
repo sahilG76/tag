@@ -27,7 +27,7 @@ export const rankingConfig = {
     topLabels: 12,
     /** The viewer's strongest brands a product can match. */
     topBrands: 5,
-    /** Most of the label matches, and of the random products, that can be one brand. */
+    /** Most of the label matches that can be one brand. */
     brandShare: 0.1,
   },
   score: {

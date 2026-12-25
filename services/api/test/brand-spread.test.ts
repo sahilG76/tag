@@ -31,4 +31,20 @@ describe("spreadBrands", () => {
       expect(ids(spreadBrands(enough, { ...rule, size }))).toEqual(whole.slice(0, size));
     }
   });
+
+  it("leaves exempt products alone and still limits the others", () => {
+    const list = items("aaaaaabbbbbcdefg").map((item) => ({
+      ...item,
+      exempt: item.brandKey === "a",
+    }));
+    const spread = spreadBrands(list, { ...rule, size: list.length });
+    expect(spread.map((item) => item.brandKey).join("")).toBe("aaaaaabbbcdefgbb");
+  });
+
+  it("stays fast on a deep page with many brands", () => {
+    const list = Array.from({ length: 20_000 }, (_, id) => ({ id, brandKey: `b${id % 1000}` }));
+    const started = performance.now();
+    expect(spreadBrands(list, { ...rule, size: 10_000 })).toHaveLength(10_000);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
 });

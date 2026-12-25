@@ -126,7 +126,7 @@ function brandMost(total: number) {
  * @param viewer - The viewer.
  * @returns About 1,000 ids: the best matches of the top labels, the newest of the top brands, and
  * random others, taken a brand at a time so large and small brands are as likely. No brand has more
- * than its share of the label matches or of the random products.
+ * than its share of the label matches, and a brand past its share of the random products comes last.
  */
 export async function findCandidates(db: Db, viewer: Viewer): Promise<Candidates> {
   const labelLimit = candidates.total - candidates.brand - candidates.random;
@@ -203,7 +203,6 @@ export async function findCandidates(db: Db, viewer: Viewer): Promise<Candidates
         .as("placed"),
     )
     .select("id")
-    .where("place", "<=", brandMost(randomLimit))
     .orderBy("place")
     .orderBy(sql`hashtextextended(brand_key || place || ${viewer.seed}, 0)`)
     .orderBy("id")

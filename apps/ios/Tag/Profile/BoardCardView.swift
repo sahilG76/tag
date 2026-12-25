@@ -3,24 +3,27 @@ import NukeUI
 import SwiftUI
 
 /// A board card on Profile · Boards: the cover collage (one large photo, two stacked) with the friends ↔ lock chip,
-/// then the name and "7 Tags · Friends" below.
+/// then the name and "7 Tags · Friends" below. A friend's board has no chip, and only "7 Tags".
 struct BoardCardView: View {
     let board: BoardSummary
     let layout: GridLayout
-    let toggleVisibility: () -> Void
+    /// Switches who can see the board, or `nil` on a friend's board, which is read-only.
+    var toggleVisibility: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             BoardCover(cover: board.cover, layout: layout)
                 .frame(height: layout.coverHeight)
                 .clipShape(.rect(cornerRadius: layout == .compact ? Theme.Radius.md : 16))
-                .overlay(alignment: .topTrailing) { visibilityChip }
+                .overlay(alignment: .topTrailing) {
+                    if let toggleVisibility { visibilityChip(toggleVisibility) }
+                }
             VStack(alignment: .leading, spacing: 0) {
                 Text(board.name)
                     .font(.custom(Theme.Typography.family, size: layout == .compact ? 13 : 15).weight(.bold))
                     .foregroundStyle(Theme.colors.text)
                     .lineLimit(1)
-                Text(board.cardCaption)
+                Text(toggleVisibility == nil ? board.countLabel : board.cardCaption)
                     .font(Theme.Typography.caption.font)
                     .foregroundStyle(Theme.colors.muted)
                     .lineLimit(1)
@@ -31,8 +34,8 @@ struct BoardCardView: View {
         }
     }
 
-    private var visibilityChip: some View {
-        Button(action: toggleVisibility) {
+    private func visibilityChip(_ toggle: @escaping () -> Void) -> some View {
+        Button(action: toggle) {
             Image(systemName: board.visibility.symbolName)
                 .font(.system(size: layout == .compact ? 11 : 14, weight: .semibold))
                 .foregroundStyle(Theme.colors.text)

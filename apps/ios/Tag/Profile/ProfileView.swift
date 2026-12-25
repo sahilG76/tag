@@ -305,7 +305,7 @@ struct ProfileScreen: View {
 }
 
 /// Board cards' shapes on `surface-raised` while the boards load.
-private struct BoardsPlaceholderGrid: View {
+struct BoardsPlaceholderGrid: View {
     let layout: GridLayout
 
     var body: some View {

@@ -165,7 +165,7 @@ start_api() {
   google=$(sed -n 's/.*GOOGLE_IOS_CLIENT_ID = \(.*\);/\1/p' "$repo/apps/ios/Tag.xcodeproj/project.pbxproj" | head -1)
   (
     cd "$repo/services/api"
-    env -u RAILWAY_ENVIRONMENT_ID DATABASE_URL="$database_url" PORT="$port" BETTER_AUTH_URL="$api" \
+    env -u RAILWAY_ENVIRONMENT_ID DEV_ROUTES=1 DATABASE_URL="$database_url" PORT="$port" BETTER_AUTH_URL="$api" \
       BETTER_AUTH_SECRET="$(cat "$state/secret")" GOOGLE_IOS_CLIENT_ID="$google" \
       nohup node --import tsx src/server.ts >"$state/api.log" 2>&1 &
     echo $! >"$state/api.pid"

@@ -17,6 +17,26 @@ export const searchDepartments = ["men", "women", "unisex"] as const;
 /** A department search can be narrowed to. */
 export type SearchDepartment = (typeof searchDepartments)[number];
 
+/** Colors a search can be narrowed to: the ones the pipeline gives products (`colors.COLORS`). */
+export const searchColors = [
+  "black",
+  "white",
+  "gray",
+  "beige",
+  "brown",
+  "red",
+  "pink",
+  "orange",
+  "yellow",
+  "green",
+  "blue",
+  "purple",
+  "multicolor",
+] as const;
+
+/** A color search can be narrowed to. */
+export type SearchColor = (typeof searchColors)[number];
+
 /** How results are ordered. */
 export const searchSorts = ["relevance", "price_asc", "price_desc", "newest"] as const;
 
@@ -54,6 +74,7 @@ const POPULAR_CHECKS_AT_ONCE = 4;
 export interface SearchFilters {
   q: string;
   departments: SearchDepartment[];
+  colors: SearchColor[];
   priceMin: number | null;
   priceMax: number | null;
 }
@@ -101,6 +122,9 @@ function matchingProducts(db: QueryCreator<Database>, filters: SearchFilters) {
     .where((eb) => eb.and(queryWords(filters.q).map((word) => matchesWord(sql.val(word)))))
     .$if(filters.departments.length > 0, (qb) =>
       qb.where(sql<boolean>`products.department && ${sql.val(filters.departments)}::text[]`),
+    )
+    .$if(filters.colors.length > 0, (qb) =>
+      qb.where(sql<boolean>`products.colors && ${sql.val(filters.colors)}::text[]`),
     )
     .$if(filters.priceMin !== null, (qb) =>
       qb.where("products.price_cents", ">=", filters.priceMin as number),
@@ -405,7 +429,13 @@ export async function popularQueries(db: Db) {
     .limit(POPULAR_CANDIDATES)
     .execute();
   const hasResults = async (query: string) =>
-    (await matchingProducts(db, { q: query, departments: [], priceMin: null, priceMax: null })
+    (await matchingProducts(db, {
+      q: query,
+      departments: [],
+      colors: [],
+      priceMin: null,
+      priceMax: null,
+    })
       .select(sql.lit(1).as("one"))
       .limit(1)
       .executeTakeFirst()) !== undefined;

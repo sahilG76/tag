@@ -11,8 +11,10 @@ import {
   popularQueries,
   pricePresets,
   recordSearch,
+  type SearchColor,
   type SearchDepartment,
   type SearchFilters,
+  searchColors,
   searchDepartments,
   searchProducts,
   searchSorts,
@@ -34,9 +36,9 @@ const MAX_PAGE_SIZE = 50;
 const MAX_OFFSET = 9999;
 const MAX_COUNTED_SEARCHES_PER_DAY = 100_000;
 
-const departmentList = new RegExp(
-  `^(${searchDepartments.join("|")})(,(${searchDepartments.join("|")}))*$`,
-);
+function listOf(values: readonly string[]) {
+  return new RegExp(`^(${values.join("|")})(,(${values.join("|")}))*$`);
+}
 
 const filterShape = {
   q: z
@@ -47,11 +49,19 @@ const filterShape = {
     .openapi({ description: "The search text.", example: "linen shirt" }),
   dept: z
     .string()
-    .regex(departmentList)
+    .regex(listOf(searchDepartments))
     .optional()
     .openapi({
       description: `Departments to include, comma-separated: any of ${searchDepartments.join(", ")}. Missing means all.`,
       example: "men,unisex",
+    }),
+  color: z
+    .string()
+    .regex(listOf(searchColors))
+    .optional()
+    .openapi({
+      description: `Colors to include, comma-separated: any of ${searchColors.join(", ")}. Matches the color in the product's main photo; products whose color isn't known never match. Missing means all.`,
+      example: "black,gray",
     }),
   price: z
     .enum(Object.keys(pricePresets) as [PricePreset, ...PricePreset[]])
@@ -227,7 +237,8 @@ function toFilters(query: FilterQuery): SearchFilters {
   const departments = query.dept
     ? [...new Set(query.dept.split(",") as SearchDepartment[])].sort()
     : [];
-  return { q: query.q, departments, priceMin: range.min, priceMax: range.max };
+  const colors = query.color ? [...new Set(query.color.split(",") as SearchColor[])].sort() : [];
+  return { q: query.q, departments, colors, priceMin: range.min, priceMax: range.max };
 }
 
 /**
@@ -248,6 +259,7 @@ function isPlainSearch(query: SearchQuery) {
   return (
     query.sort === "relevance" &&
     query.dept === undefined &&
+    query.color === undefined &&
     query.price === undefined &&
     query.price_min === undefined &&
     query.price_max === undefined

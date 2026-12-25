@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { loadViewer, rankFeed, scoreProducts } from "../src/explore.js";
+import { findCandidates, loadViewer, rankFeed, scoreProducts } from "../src/explore.js";
 import { FixedWindowLimiter } from "../src/rate-limit.js";
 import { IMPRESSION_BATCH_LIMIT } from "../src/routes/explore.js";
 import type { Timestamp } from "../src/schema.js";
@@ -96,6 +96,7 @@ describe("Explore", () => {
       .execute();
 
   const styleOf = new Map<string, string>(products.map((product) => [product.id, product.style]));
+  const own = (ids: string[]) => ids.filter((id) => styleOf.has(id));
 
   beforeAll(async () => {
     mock = await mockProviders();
@@ -186,9 +187,22 @@ describe("Explore", () => {
   });
 
   it("gives a cold-start user a full feed from picks, and one with no picks too", async () => {
-    expect(new Set(await wholeFeed()).size).toBe(300);
+    const fillsFeed = async () => {
+      expect(new Set(await ranking()).size).toBe(300);
+      const feed = await wholeFeed();
+      expect(new Set(feed).size).toBe(feed.length);
+      const { product_ids } = await db
+        .selectFrom("feed_snapshots")
+        .select("product_ids")
+        .where("user_id", "=", me.id)
+        .orderBy("created_at", "desc")
+        .limit(1)
+        .executeTakeFirstOrThrow();
+      expect(own(feed)).toEqual(own(product_ids));
+    };
+    await fillsFeed();
     await pickTaste([minimal, coats]);
-    expect(new Set(await wholeFeed()).size).toBe(300);
+    await fillsFeed();
   });
 
   it("gives the same order for the same data, and new exploration once a page is served", async () => {
@@ -254,7 +268,9 @@ describe("Explore", () => {
       .execute();
 
     expect(second.requestId).toBe(first.requestId);
-    expect(second.products.map((product) => product.id)).toEqual(product_ids.slice(7, 12));
+    const expected = own(product_ids.slice(7, 12));
+    const served = own(second.products.map((product) => product.id));
+    expect(served.slice(0, expected.length)).toEqual(expected);
     expect(second.products.every((product) => product.available && !product.tagged)).toBe(true);
   });
 
@@ -294,6 +310,7 @@ describe("Explore", () => {
   });
 
   it("logs viewed cards once, only from the viewer's own ranking", async () => {
+    await pickTaste([minimal]);
     const page = await explore("?limit=3");
     const [a, b] = page.products.map((product) => product.id) as [string, string];
     const batch = { requestId: page.requestId, productIds: [a, a, b, noPhoto] };
@@ -329,6 +346,134 @@ describe("Explore", () => {
     const features = (await scoreProducts(db, await loadViewer(db, me.id), [id])).get(id)?.features;
     expect(features?.lean).toBe(1.25);
     expect(features?.brand).toBeCloseTo(2, 4);
+  });
+
+  it("fills the feed by lean and moves seen products down when nothing matches taste", async () => {
+    const leaned: string[] = products.slice(0, 200).map((product) => product.id);
+    const setLeaned = (department: string[]) =>
+      db.updateTable("products").set({ department }).where("id", "in", leaned).execute();
+    await setLeaned(["women"]);
+    await db
+      .updateTable("profiles")
+      .set({ browse_lean: ["women"] })
+      .where("user_id", "=", me.id)
+      .execute();
+    const fillers = async () =>
+      (await ranking()).filter((id, index) => index % 8 !== 7 && styleOf.has(id));
+
+    const first = (await fillers()).slice(0, 60);
+    expect(first.filter((id) => !leaned.includes(id))).toEqual([]);
+
+    const page = await explore("?limit=24");
+    const seen = page.products.map((product) => product.id);
+    const next = (await fillers()).slice(0, 60);
+    expect(next.filter((id) => seen.includes(id))).toEqual([]);
+    await setLeaned([]);
+  });
+
+  it("gives a large and a small brand similar room among the candidates", async () => {
+    await pickTaste([minimal]);
+    const [large, small] = [`Large ${randomUUID()}`, `Small ${randomUUID()}`];
+    const sized = [
+      ...Array.from({ length: 300 }, () => ({ id: randomUUID(), brand: large })),
+      ...Array.from({ length: 12 }, () => ({ id: randomUUID(), brand: small })),
+    ];
+    const inBrand = (brand: string, ids: string[]) =>
+      sized.filter((product) => product.brand === brand && ids.includes(product.id)).length;
+    const add = (labels: string[]) =>
+      db
+        .insertInto("products")
+        .values(
+          sized.map(({ id, brand }) => ({
+            id,
+            source_id: sourceId,
+            external_id: id,
+            title: "Explore product",
+            brand,
+            store_name: "Explore Store",
+            url: "https://explore.example/p",
+            currency: "USD",
+            image_key: "products/explore",
+            image_w: 1080,
+            image_h: 1350,
+            label_ids: labels,
+            first_seen_at: sql<Timestamp>`now() - interval '60 days'`,
+          })),
+        )
+        .execute();
+    const candidates = async () => findCandidates(db, await loadViewer(db, me.id));
+
+    await add([]);
+    const { matched: before, random } = await candidates();
+    const firstOfEach = random.slice(0, 100);
+    expect(random.length).toBeLessThanOrEqual(1000 - before.length);
+    const turns = random.filter((id) => sized.some((product) => product.id === id));
+    expect(inBrand(large, turns.slice(24))).toBe(turns.length - 24);
+    expect(Math.abs(inBrand(large, firstOfEach) - inBrand(small, firstOfEach))).toBeLessThanOrEqual(
+      1,
+    );
+
+    await db
+      .insertInto("product_labels")
+      .values(
+        sized.map(({ id }) => ({
+          product_id: id,
+          label_id: minimal,
+          weight: 1,
+          label_version: 1,
+        })),
+      )
+      .execute();
+    await db
+      .updateTable("products")
+      .set({ label_ids: [minimal] })
+      .where("brand", "in", [large, small])
+      .execute();
+    const { matched } = await candidates();
+    await db.deleteFrom("products").where("brand", "in", [large, small]).execute();
+    expect(inBrand(large, matched)).toBe(80);
+    expect(inBrand(small, matched)).toBe(12);
+  });
+
+  it("fills the feed when only one brand is left to show", async () => {
+    const one = Array.from({ length: 320 }, () => randomUUID() as string);
+    await db
+      .insertInto("products")
+      .values(
+        one.map((id) => ({
+          id,
+          source_id: sourceId,
+          external_id: id,
+          title: "Explore product",
+          brand: "Only Brand",
+          store_name: "Explore Store",
+          url: "https://explore.example/p",
+          currency: "USD",
+          image_key: "products/explore",
+          image_w: 1080,
+          image_h: 1350,
+        })),
+      )
+      .execute();
+    const feed = await db
+      .transaction()
+      .execute(async (trx) => {
+        await trx
+          .updateTable("products")
+          .set({ listed: false })
+          .where("brand", "is distinct from", "Only Brand")
+          .where("source_id", "=", sourceId)
+          .execute();
+        await sql`insert into tags (user_id, product_id, source) select ${me.id}, id, 'explore' from products where listed and brand is distinct from 'Only Brand'`.execute(
+          trx,
+        );
+        const ranked = await rankFeed(trx, await loadViewer(trx, me.id));
+        throw Object.assign(new Error("rollback"), { ranked });
+      })
+      .catch((error: { ranked?: string[] }) => error.ranked);
+    await db.deleteFrom("products").where("id", "in", one).execute();
+    expect(new Set(feed).size).toBe(300);
+    expect(feed?.filter((id) => !one.includes(id)).length).toBeLessThan(10);
   });
 
   it("caps the batch, limits the rate and needs a session", async () => {

@@ -47,21 +47,23 @@ function dot(a: Float64Array, b: Float64Array) {
 /**
  * Orders scored products into the feed (Tech Spec §6.2 step 3): by MMR over relevance and style
  * similarity, with an exploration product in every eighth position and at most 2 products of one
- * brand in any 10 cards. The brand limit gives way only when every product left would break it,
+ * brand in any 10 cards. Fillers go in once no ranked product fits. The brand limit gives way only when every product left would break it,
  * and then the brand least present goes first.
  *
  * @param ranked - Products matched to the viewer's taste. Equal scores order by id.
+ * @param fillers - Products that don't match the viewer's taste, in the order to use them.
  * @param exploration - Random products, in the order to use them.
  * @param size - Most products to return.
  * @returns The products' ids, in feed order.
  */
 export function rerank(
   ranked: RankedProduct[],
+  fillers: RankedProduct[],
   exploration: RankedProduct[],
   size: number,
 ): string[] {
   const dimensions = new Map<string, number>();
-  for (const product of [...ranked, ...exploration]) {
+  for (const product of [...ranked, ...fillers, ...exploration]) {
     for (const label of Object.keys(product.styles)) {
       if (!dimensions.has(label)) dimensions.set(label, dimensions.size);
     }
@@ -70,6 +72,7 @@ export function rerank(
     [...ranked].sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1)),
     dimensions,
   );
+  const filler = toEntries(fillers, dimensions);
   const random = toEntries(exploration, dimensions);
   const picked: RankedProduct[] = [];
 
@@ -94,12 +97,15 @@ export function rerank(
       undefined,
     );
 
-  while (picked.length < size && main.length + random.length > 0) {
+  while (picked.length < size && main.length + filler.length + random.length > 0) {
     const explores = picked.length % explorationEvery === explorationEvery - 1;
     const next =
-      (explores ? (first(random) ?? best(main)) : (best(main) ?? first(random))) ??
-      (leastPresent([...main, ...random]) as Entry);
-    const pool = main.includes(next) ? main : random;
+      (explores ? first(random) : undefined) ??
+      best(main) ??
+      first(filler) ??
+      first(random) ??
+      (leastPresent([...main, ...filler, ...random]) as Entry);
+    const pool = [main, filler, random].find((entries) => entries.includes(next)) as Entry[];
     pool.splice(pool.indexOf(next), 1);
     picked.push(next.product);
     for (const entry of main) {

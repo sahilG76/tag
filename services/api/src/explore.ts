@@ -4,7 +4,7 @@ import { recordServed } from "./impressions.js";
 import { rankingConfig } from "./ranking-config.js";
 import { type RankedProduct, rerank } from "./rerank.js";
 import { type ProductCard, productCardColumns, toProductCard } from "./routes/product-card.js";
-import { brandDimId, browseLeanMultiplier, decayedScore, topTaste } from "./taste.js";
+import { brandDimId, brandKey, browseLeanMultiplier, decayedScore, topTaste } from "./taste.js";
 
 const { candidates, score: weights, snapshot: snapshotConfig } = rankingConfig;
 
@@ -114,6 +114,10 @@ function showable(viewerId: string) {
   )`;
 }
 
+function brandMost(total: number) {
+  return Math.ceil(total * candidates.brandShare);
+}
+
 /**
  * Finds the products to score (Tech Spec §6.2 step 1): listed, available, with a photo and not
  * tagged by the viewer.
@@ -121,7 +125,8 @@ function showable(viewerId: string) {
  * @param db - The database.
  * @param viewer - The viewer.
  * @returns About 1,000 ids: the best matches of the top labels, the newest of the top brands, and
- * random others.
+ * random others, taken a brand at a time so large and small brands are as likely. No brand has more
+ * than its share of the label matches, and a brand past its share of the random products comes last.
  */
 export async function findCandidates(db: Db, viewer: Viewer): Promise<Candidates> {
   const labelLimit = candidates.total - candidates.brand - candidates.random;
@@ -129,20 +134,43 @@ export async function findCandidates(db: Db, viewer: Viewer): Promise<Candidates
     viewer.topLabels.length === 0
       ? []
       : await db
-          .selectFrom("products")
-          .innerJoin("product_labels", "product_labels.product_id", "products.id")
-          .innerJoin("user_taste", (join) =>
-            join
-              .on("user_taste.user_id", "=", viewer.id)
-              .on("user_taste.dim", "=", "label")
-              .on(sql<boolean>`user_taste.dim_id = product_labels.label_id::text`),
+          .with("matches", (cte) =>
+            cte
+              .selectFrom("products")
+              .innerJoin("product_labels", "product_labels.product_id", "products.id")
+              .innerJoin("user_taste", (join) =>
+                join
+                  .on("user_taste.user_id", "=", viewer.id)
+                  .on("user_taste.dim", "=", "label")
+                  .on(sql<boolean>`user_taste.dim_id = product_labels.label_id::text`),
+              )
+              .select([
+                "products.id",
+                brandKey().as("brand_key"),
+                sql<string>`round(sum(${decayedScore()} * product_labels.weight)::numeric, 6)`.as(
+                  "match",
+                ),
+              ])
+              .where(sql<boolean>`products.label_ids && ${sql.val(viewer.topLabels)}::uuid[]`)
+              .where(showable(viewer.id))
+              .groupBy("products.id"),
           )
-          .select("products.id")
-          .where(sql<boolean>`products.label_ids && ${sql.val(viewer.topLabels)}::uuid[]`)
-          .where(showable(viewer.id))
-          .groupBy("products.id")
-          .orderBy(sql`round(sum(${decayedScore()} * product_labels.weight)::numeric, 6)`, "desc")
-          .orderBy("products.id")
+          .selectFrom((eb) =>
+            eb
+              .selectFrom("matches")
+              .select([
+                "id",
+                "match",
+                sql<number>`row_number() over (partition by brand_key order by match desc, id)`.as(
+                  "place",
+                ),
+              ])
+              .as("placed"),
+          )
+          .select("id")
+          .where("place", "<=", brandMost(labelLimit))
+          .orderBy("match", "desc")
+          .orderBy("id")
           .limit(labelLimit)
           .execute();
   const byBrand =
@@ -158,14 +186,27 @@ export async function findCandidates(db: Db, viewer: Viewer): Promise<Candidates
           .limit(candidates.brand)
           .execute();
   const matched = [...new Set([...byLabel, ...byBrand].map((row) => row.id))];
+  const randomLimit = candidates.total - matched.length;
   const random = await db
-    .selectFrom("products")
+    .selectFrom((eb) =>
+      eb
+        .selectFrom("products")
+        .select([
+          "id",
+          brandKey().as("brand_key"),
+          sql<number>`row_number() over (partition by ${brandKey()} order by hashtextextended(products.id::text || ${viewer.seed}, 0), id)`.as(
+            "place",
+          ),
+        ])
+        .where(showable(viewer.id))
+        .where(sql<boolean>`products.id <> all(${sql.val(matched)}::uuid[])`)
+        .as("placed"),
+    )
     .select("id")
-    .where(showable(viewer.id))
-    .where(sql<boolean>`products.id <> all(${sql.val(matched)}::uuid[])`)
-    .orderBy(sql`md5(products.id::text || ${viewer.seed})`)
+    .orderBy("place")
+    .orderBy(sql`hashtextextended(brand_key || place || ${viewer.seed}, 0)`)
     .orderBy("id")
-    .limit(candidates.total - matched.length)
+    .limit(randomLimit)
     .execute();
   return { matched, random: random.map((row) => row.id) };
 }
@@ -197,7 +238,7 @@ export async function scoreProducts(
   }>`
     select
       products.id,
-      coalesce(${brandDimId(sql.ref("products.brand"))}, 'store:' || products.store_name) as brand_key,
+      ${brandKey()} as brand_key,
       products.department,
       greatest(0, 1 - extract(epoch from now() - products.first_seen_at)::float8 / 86400 / ${sql.lit(weights.freshnessDays)}) as freshness,
       coalesce(label_match.taste, 0) as taste,
@@ -260,7 +301,8 @@ export async function scoreProducts(
 }
 
 /**
- * Ranks a viewer's feed. The same data gives the same order.
+ * Ranks a viewer's feed. The same data gives the same order. Random products past the exploration
+ * share fill what taste matches leave open, by score, then browse lean, then their random order.
  *
  * @param db - The database.
  * @param viewer - The viewer.
@@ -274,7 +316,15 @@ export async function rankFeed(db: Db, viewer: Viewer): Promise<string[]> {
       const product = scored.get(id);
       return product ? [product] : [];
     });
-  return rerank(pick(matched), pick(random), snapshotConfig.size);
+  const fillers = pick(random.slice(candidates.random)).sort(
+    (a, b) => b.score - a.score || b.features.lean - a.features.lean,
+  );
+  return rerank(
+    pick(matched),
+    fillers,
+    pick(random.slice(0, candidates.random)),
+    snapshotConfig.size,
+  );
 }
 
 /** A stored ranking a viewer pages through. */

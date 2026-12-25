@@ -40,6 +40,15 @@ export function brandDimId(brand: Expression<string | null>): RawBuilder<string 
 }
 
 /**
+ * What a product's brand limits count by: its {@link brandDimId}, or its store when it has none.
+ *
+ * @returns The expression, for queries that read `products` under its own name.
+ */
+export function brandKey(): RawBuilder<string> {
+  return sql<string>`coalesce(${brandDimId(sql.ref("products.brand"))}, 'store:' || products.store_name) collate "C"`;
+}
+
+/**
  * A `user_taste` row's score decayed to now, with the configured half-life.
  *
  * @returns The expression, for queries that read `user_taste` under its own name.

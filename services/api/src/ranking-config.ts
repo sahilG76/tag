@@ -27,6 +27,8 @@ export const rankingConfig = {
     topLabels: 12,
     /** The viewer's strongest brands a product can match. */
     topBrands: 5,
+    /** Most of the label matches that can be one brand. */
+    brandShare: 0.1,
   },
   score: {
     category: 0.3,
@@ -46,6 +48,11 @@ export const rankingConfig = {
     brandWindow: 10,
     /** One card in this many is an exploration product. */
     explorationEvery: 8,
+  },
+  search: {
+    /** Most products of one brand in any {@link brandWindow} results sorted by relevance. */
+    brandLimit: 3,
+    brandWindow: 10,
   },
   snapshot: {
     size: 300,

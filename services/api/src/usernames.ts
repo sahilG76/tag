@@ -29,6 +29,19 @@ export function isValidUsername(username: string): boolean {
   return USERNAME_PATTERN.test(username);
 }
 
+const RESERVED_USERNAMES = new Set(["search"]);
+
+/**
+ * Whether nobody may take a username because its profile couldn't be opened: `/v1/users/<name>`
+ * is another route.
+ *
+ * @param username - A username from {@link normalizeUsername}.
+ * @returns True when the username is reserved. Answer as if someone has it.
+ */
+export function isReservedUsername(username: string): boolean {
+  return RESERVED_USERNAMES.has(username);
+}
+
 function base(text: string): string {
   return text
     .normalize("NFKD")
@@ -67,7 +80,8 @@ export function usernameCandidates(requested: string, name: string): string[] {
     );
   }
   return [...new Set(candidates)].filter(
-    (candidate) => candidate !== requested && isValidUsername(candidate),
+    (candidate) =>
+      candidate !== requested && isValidUsername(candidate) && !isReservedUsername(candidate),
   );
 }
 

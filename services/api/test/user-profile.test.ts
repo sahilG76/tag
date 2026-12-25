@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { sql } from "kysely";
+import { type KyselyPlugin, sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { FixedWindowLimiter } from "../src/rate-limit.js";
 import { mockProviders, type ProviderMock, testApp } from "./auth.js";
@@ -242,6 +242,49 @@ describe("GET /v1/users/{username}", () => {
     const own = await open(maya, maya.username);
     expect(own).toMatchObject({ connection: "self", requestId: null, pronouns: "she/her" });
     expect(own.boards.map((b) => b.name)).toEqual(["Summer", "Home"]);
+  });
+
+  describe("when the friendship changes while the profile is being read", () => {
+    async function openWith(change: () => Promise<unknown>) {
+      let pending = true;
+      const plugin: KyselyPlugin = {
+        transformQuery: ({ node }) => node,
+        transformResult: async ({ result }) => {
+          if (pending && result.rows.some((row) => "friend" in row)) {
+            pending = false;
+            await change();
+          }
+          return result;
+        },
+      };
+      const { app: racing } = testApp(db.withPlugin(plugin), mock);
+      const res = await racing.request(`/v1/users/${maya.username}`, {
+        headers: { authorization: `Bearer ${alex.token}` },
+      });
+      expect(res.status).toBe(200);
+      expect(pending).toBe(false);
+      return (await res.json()) as UserProfile;
+    }
+
+    it("shows the friend view to someone who just became a friend", async () => {
+      const profile = await openWith(() => befriend(alex, maya));
+      expect(profile).toMatchObject({
+        connection: "friend",
+        requestId: null,
+        pronouns: "she/her",
+      });
+      expect(profile.boards.map((b) => b.name)).toEqual(["Summer", "Home"]);
+    });
+
+    it("hides pronouns and boards from someone just unfriended", async () => {
+      await befriend(alex, maya);
+      const profile = await openWith(async () => call(maya, "DELETE", `/friends/${alex.id}`));
+      expect(profile).toEqual(asStranger(maya, "maya test"));
+    });
+  });
+
+  it("opens your own profile before it is finished", async () => {
+    expect(await open(halfway, halfway.username)).toMatchObject({ connection: "self" });
   });
 
   it("ignores case and a leading @", async () => {

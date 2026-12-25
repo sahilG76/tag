@@ -1380,7 +1380,7 @@ export interface components {
         UsernameAvailability: {
             available: boolean;
             /**
-             * @description Why it isn't available: `invalid` breaks the 3–20 `a–z 0–9 . _` rule, `taken` belongs to someone else. Null when available.
+             * @description Why it isn't available: `invalid` breaks the 3–20 `a–z 0–9 . _` rule, `taken` belongs to someone else or is reserved. Null when available.
              * @enum {string|null}
              */
             reason: "invalid" | "taken" | null;
@@ -3152,7 +3152,7 @@ export interface operations {
                     "application/json": components["schemas"]["Unauthorized"];
                 };
             };
-            /** @description Someone else has the username. */
+            /** @description Someone else has the username, or it is reserved. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3875,7 +3875,7 @@ export interface operations {
                     "application/json": components["schemas"]["Unauthorized"];
                 };
             };
-            /** @description Nobody with that username has finished making a profile. */
+            /** @description Nobody has that username, or its owner is still on Make your profile. Your own profile opens either way. */
             404: {
                 headers: {
                     [name: string]: unknown;

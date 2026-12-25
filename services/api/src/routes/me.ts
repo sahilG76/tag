@@ -13,7 +13,12 @@ import type { Db } from "../db.js";
 import { requireSession, type SessionEnv, type SessionUser } from "../middleware/session.js";
 import type { PhotoStore } from "../photos.js";
 import type { Json, Profiles } from "../schema.js";
-import { isValidUsername, normalizeUsername, suggestUsernames } from "../usernames.js";
+import {
+  isReservedUsername,
+  isValidUsername,
+  normalizeUsername,
+  suggestUsernames,
+} from "../usernames.js";
 import { createRouter, defineRoute, sessionResponses, sessionSecurity } from "./define-route.js";
 
 const NAME_MAX = 50;
@@ -202,7 +207,7 @@ const putUsernameRoute = defineRoute({
     },
     ...sessionResponses,
     409: {
-      description: "Someone else has the username.",
+      description: "Someone else has the username, or it is reserved.",
       content: { "application/json": { schema: UsernameErrorSchema } },
     },
     422: {
@@ -536,6 +541,10 @@ export function meRoutes({ db, auth, apple, photos }: MeRoutesDeps) {
       const name = body.name ?? user.name.trim().slice(0, NAME_MAX);
       if (!existing && name.length === 0) {
         return c.json({ error: "name_required" as const }, 422);
+      }
+      if (isReservedUsername(username)) {
+        const suggestions = await suggestUsernames(db, username, name);
+        return c.json({ error: "username_taken" as const, suggestions }, 409);
       }
 
       try {

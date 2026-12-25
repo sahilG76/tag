@@ -91,7 +91,7 @@ struct ProfileScreen: View {
             }
             .navigationDestination(for: ProductCard.self) { TagDetailView(product: $0) }
             .navigationDestination(for: Route.self) { _ in
-                ProfileSearchView(backend: backend, layout: $tagsLayout)
+                ProfileSearchView(backend: backend, layout: $tagsLayout, path: $path)
             }
             .sheet(isPresented: $naming) {
                 NameBoardSheet { name in
@@ -239,9 +239,10 @@ struct ProfileScreen: View {
                 boardsSearchRow
                     .padding(.horizontal, Theme.Spacing.space4)
             }
-            EmptyProfileCard(startBoard: { naming = true }, browseExplore: browseExplore)
-                .padding(.top, Theme.Spacing.space6)
-                .padding(.bottom, 96)
+            ViewThatFits(in: .vertical) {
+                emptyProfile
+                ScrollView { emptyProfile }
+            }
         case .loaded:
             ScrollView {
                 boardsSearchRow
@@ -265,6 +266,12 @@ struct ProfileScreen: View {
             .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
             .refreshable { await boards.load() }
         }
+    }
+
+    private var emptyProfile: some View {
+        EmptyProfileCard(startBoard: { naming = true }, browseExplore: browseExplore)
+            .padding(.top, Theme.Spacing.space6)
+            .padding(.bottom, 96)
     }
 
     private var boardsControls: some View {
@@ -410,6 +417,7 @@ private struct EmptyProfileCard: View {
                 .font(.custom(Theme.Typography.family, size: 14))
                 .foregroundStyle(Theme.colors.muted)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 270)
             Button(action: startBoard) {
                 Label("Start a board", systemImage: "plus")

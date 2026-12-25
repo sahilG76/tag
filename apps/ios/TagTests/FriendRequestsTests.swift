@@ -43,6 +43,8 @@ private func eventually(_ condition: () -> Bool) async {
 private final class FakeRequests: FriendRequestsBackend {
     var lists: () async throws -> FriendRequestLists = { FriendRequestLists(incoming: [], outgoing: []) }
     var write: () async throws -> Void = {}
+    var friendList: () async throws -> [Friend] = { [] }
+    var sendsNew = true
     var searches: [String: () async throws -> [Person]] = [:]
     private(set) var calls: [String] = []
 
@@ -51,11 +53,13 @@ private final class FakeRequests: FriendRequestsBackend {
         return try await lists()
     }
 
-    func sendRequest(toUserID userID: String) async throws -> String {
+    func sendRequest(toUserID userID: String) async throws -> SentRequest {
         calls.append("send \(userID)")
         try await write()
-        return "sent-\(userID)"
+        return SentRequest(id: "sent-\(userID)", isNew: sendsNew)
     }
+
+    func friends() async throws -> [Friend] { try await friendList() }
 
     func cancelRequest(_ requestID: String) async throws {
         calls.append("cancel \(requestID)")
@@ -89,14 +93,14 @@ private final class FakeRequests: FriendRequestsBackend {
     @Test func acceptingTakesTheRequestOutAndSaysSo() async {
         var events: [AnalyticsEvent] = []
         backend.lists = { [maya] in FriendRequestLists(incoming: [maya, person("ben", .incoming(requestID: "r2"))], outgoing: []) }
-        let model = FriendRequestsModel(backend: backend) { events.append($0) }
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { events.append($0) }
         await model.load()
 
         await model.act(on: maya)
 
         #expect(ids(model.incoming) == ["ben"])
         #expect(model.toast?.message == "You and Maya are friends")
-        #expect(model.acceptedCount == 1)
+        #expect(model.friendshipCount == 1)
         #expect(events == [.friendRequestAccepted])
         #expect(backend.calls == ["list", "accept r1"])
     }
@@ -104,7 +108,7 @@ private final class FakeRequests: FriendRequestsBackend {
     @Test func aSecondTapWhileAcceptingDoesNothing() async {
         let gate = Gate()
         backend.write = { await gate.wait() }
-        let model = FriendRequestsModel(backend: backend) { _ in }
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
         let first = Task { await model.act(on: maya) }
         await eventually { model.isBusy(maya) }
 
@@ -112,14 +116,14 @@ private final class FakeRequests: FriendRequestsBackend {
         gate.open()
         _ = await first.value
 
-        #expect(model.acceptedCount == 1)
+        #expect(model.friendshipCount == 1)
         #expect(backend.calls == ["accept r1"])
     }
 
     @Test func aFailedAnswerBringsTheRequestBack() async {
         backend.lists = { [maya] in FriendRequestLists(incoming: [maya], outgoing: []) }
         backend.write = { throw Failed() }
-        let model = FriendRequestsModel(backend: backend) { _ in }
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
         await model.load()
 
         await model.decline(maya)
@@ -129,12 +133,12 @@ private final class FakeRequests: FriendRequestsBackend {
         await model.act(on: maya)
         #expect(ids(model.incoming) == ["maya"])
         #expect(model.toast?.message == "Couldn't accept — try again")
-        #expect(model.acceptedCount == 0)
+        #expect(model.friendshipCount == 0)
     }
 
     @Test func decliningSaysNothing() async {
         backend.lists = { [maya] in FriendRequestLists(incoming: [maya], outgoing: []) }
-        let model = FriendRequestsModel(backend: backend) { _ in }
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
         await model.load()
         await model.decline(maya)
         #expect(model.incoming.isEmpty)
@@ -143,7 +147,7 @@ private final class FakeRequests: FriendRequestsBackend {
 
     @Test func aRequestThatIsGoneReadsTheSameWhateverHappened() async {
         backend.write = { throw FriendRequestFailure.requestGone }
-        let model = FriendRequestsModel(backend: backend) { _ in }
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
 
         #expect(await !model.act(on: maya))
         #expect(model.toast?.message == FriendRequestsModel.goneMessage)
@@ -154,7 +158,7 @@ private final class FakeRequests: FriendRequestsBackend {
 
     @Test func aListAskedForBeforeAnAnswerNeverBringsTheRequestBack() async {
         let gate = Gate()
-        let model = FriendRequestsModel(backend: backend) { _ in }
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
         backend.lists = { [maya] in FriendRequestLists(incoming: [maya], outgoing: []) }
         await model.load()
         backend.lists = { [maya] in await gate.wait(); return FriendRequestLists(incoming: [maya], outgoing: []) }
@@ -170,7 +174,7 @@ private final class FakeRequests: FriendRequestsBackend {
 
     @Test func sendingAndCancellingShowAtOnceInEveryList() async {
         var events: [AnalyticsEvent] = []
-        let model = FriendRequestsModel(backend: backend) { events.append($0) }
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { events.append($0) }
         await model.load()
 
         await model.act(on: person("ben"))
@@ -184,7 +188,7 @@ private final class FakeRequests: FriendRequestsBackend {
 
     @Test func someoneWhoAskedFirstCanBeAccepted() async {
         backend.write = { throw FriendRequestFailure.alreadyAsked(requestID: "r9") }
-        let model = FriendRequestsModel(backend: backend) { _ in }
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
         let ben = person("ben")
         await model.act(on: ben)
         #expect(model.current(ben, asOf: 0).connection == .incoming(requestID: "r9"))
@@ -193,15 +197,106 @@ private final class FakeRequests: FriendRequestsBackend {
 
     @Test func tooManyRequestsHasItsOwnMessage() async {
         backend.write = { throw FriendRequestFailure.rateLimited }
-        let model = FriendRequestsModel(backend: backend) { _ in }
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
         await model.act(on: person("ben"))
         #expect(model.toast?.message == FriendRequestsModel.rateLimitedMessage)
         #expect(model.outgoing.isEmpty)
     }
 
+    @Test func retryingAnAcceptWhoseAnswerWasLostEndsAsFriends() async {
+        backend.lists = { [maya] in FriendRequestLists(incoming: [maya], outgoing: []) }
+        backend.write = { throw Failed() }
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
+        await model.load()
+        await model.act(on: maya)
+
+        backend.write = { throw FriendRequestFailure.requestGone }
+        backend.friendList = { [maya] in [maya.user] }
+        #expect(await model.act(on: maya))
+
+        #expect(model.current(maya, asOf: 0).connection == .friend)
+        #expect(model.incoming.isEmpty)
+        #expect(model.toast?.message == "You and Maya are friends")
+        #expect(model.friendshipCount == 1)
+        #expect(model.hasFriends)
+    }
+
+    @Test func aGoneRequestThatCantBeCheckedCanBeTriedAgain() async {
+        backend.write = { throw FriendRequestFailure.requestGone }
+        backend.friendList = { throw Failed() }
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
+        #expect(await model.act(on: maya))
+        #expect(model.current(maya, asOf: 0) == maya)
+        #expect(model.toast?.message == "Couldn't accept — try again")
+    }
+
+    @Test func addingSomeoneWhoIsAlreadyAFriendRefreshesTheFeed() async {
+        backend.write = { throw FriendRequestFailure.alreadyFriends }
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
+        await model.act(on: person("ben"))
+        #expect(model.friendshipCount == 1)
+        #expect(model.outgoing.isEmpty)
+    }
+
+    @Test func anOlderAnswerNeverShowsWhileAChangeIsBeingSaved() async {
+        let gate = Gate()
+        let ben = person("ben")
+        backend.lists = { [maya] in FriendRequestLists(incoming: [maya], outgoing: []) }
+        backend.write = { await gate.wait() }
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
+        let decline = Task { await model.decline(maya) }
+        let send = Task { await model.act(on: ben) }
+        await eventually { model.isBusy(maya) && model.isBusy(ben) }
+
+        await model.load()
+        #expect(model.incoming.isEmpty)
+        #expect(ids(model.outgoing) == ["ben"])
+        #expect(model.current(ben, asOf: model.moment).connection == .requested(requestID: ""))
+
+        gate.open()
+        await decline.value
+        _ = await send.value
+        #expect(model.incoming.isEmpty)
+        #expect(ids(model.outgoing) == ["ben"])
+    }
+
+    @Test func aDoubleTapOnAddNeverCancelsTheRequest() async {
+        let model = FriendRequestsModel(backend: backend, tapPause: .milliseconds(300)) { _ in }
+        await model.act(on: person("ben"))
+        await model.act(on: model.outgoing[0])
+        #expect(backend.calls == ["send ben"])
+        #expect(ids(model.outgoing) == ["ben"])
+
+        try? await Task.sleep(for: .milliseconds(350))
+        await model.act(on: model.outgoing[0])
+        #expect(backend.calls == ["send ben", "cancel sent-ben"])
+    }
+
+    @Test func aRequestThatWasAlreadyOutIsNotCountedAgain() async {
+        var events: [AnalyticsEvent] = []
+        backend.sendsNew = false
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { events.append($0) }
+        await model.act(on: person("ben"))
+        #expect(ids(model.outgoing) == ["ben"])
+        #expect(events.isEmpty)
+    }
+
+    @Test func remembersFriendsFromAnEarlierVisit() async {
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
+        await model.checkFriends()
+        #expect(!model.hasFriends)
+        backend.friendList = { [maya] in [maya.user] }
+        await model.checkFriends()
+        #expect(model.hasFriends)
+        backend.friendList = { throw Failed() }
+        await model.checkFriends()
+        #expect(model.hasFriends)
+        #expect(model.friendshipCount == 0)
+    }
+
     @Test func onlyAFailedFirstLoadReplacesTheScreen() async {
         backend.lists = { throw Failed() }
-        let model = FriendRequestsModel(backend: backend) { _ in }
+        let model = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
         await model.load()
         #expect(model.phase == .failed)
 
@@ -222,7 +317,7 @@ private final class FakeRequests: FriendRequestsBackend {
     private let search: PeopleSearchModel
 
     init() {
-        requests = FriendRequestsModel(backend: backend) { _ in }
+        requests = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
         search = PeopleSearchModel(backend: backend, requests: requests, pause: .zero)
     }
 
@@ -279,6 +374,29 @@ private final class FakeRequests: FriendRequestsBackend {
         backend.searches["ma"] = { [person("maya", .friend)] }
         await search.search()
         #expect(search.people.map(\.connection) == [.friend])
+    }
+
+    @Test func someoneWhoIsGoneLeavesTheResults() async {
+        backend.searches["ma"] = { [person("maya"), person("mark")] }
+        await type("ma")
+        backend.write = { throw FriendRequestFailure.personNotFound }
+
+        await requests.act(on: search.people[0])
+        #expect(search.people.map(\.id) == ["mark"])
+        #expect(requests.toast?.message == FriendRequestsModel.personNotFoundMessage)
+        #expect(requests.outgoing.isEmpty)
+
+        await search.search()
+        #expect(search.people.map(\.id) == ["maya", "mark"])
+    }
+
+    @Test func findingThatSomeoneAcceptedRefreshesTheFeedOnce() async {
+        await requests.act(on: person("maya"))
+        backend.searches["ma"] = { [person("maya", .friend), person("mark", .friend)] }
+        await type("ma")
+        await search.search()
+        #expect(requests.friendshipCount == 1)
+        #expect(requests.outgoing.isEmpty)
     }
 
     @Test func failuresAndLimitsShowTheirOwnState() async {

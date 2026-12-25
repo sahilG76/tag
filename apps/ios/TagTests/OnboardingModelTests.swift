@@ -428,12 +428,30 @@ struct AddFriendsModelTests {
         #expect(log.events.map(\.1) == [["step": "friends"]])
     }
 
+    @Test func theNewestErrorShows() async {
+        let backend = FakeAccountBackend()
+        backend.updateResult = .failure(BackendFailure())
+        let model = AddFriendsModel(backend: backend, capture: { _, _ in })
+        #expect(await model.finish() == false)
+
+        model.requestsChanged(.failure("Couldn't accept — try again"))
+        #expect(model.error == "Couldn't accept — try again")
+
+        #expect(await model.finish() == false)
+        #expect(model.error == AddFriendsModel.saveFailedMessage)
+
+        model.requestsChanged(nil)
+        #expect(model.error == nil)
+        model.requestsChanged(.success("You and Maya are friends"))
+        #expect(model.error == nil)
+    }
+
     @Test func aFailedContinueShowsARedInlineError() async {
         let backend = FakeAccountBackend()
         backend.updateResult = .failure(BackendFailure())
         let model = AddFriendsModel(backend: backend, capture: { _, _ in })
         #expect(await model.finish() == false)
-        #expect(model.saveError == AddFriendsModel.saveFailedMessage)
+        #expect(model.error == AddFriendsModel.saveFailedMessage)
     }
 }
 

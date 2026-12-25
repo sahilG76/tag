@@ -25,11 +25,20 @@ struct FriendRequestLists: Equatable, Sendable {
     let outgoing: [Person]
 }
 
+/// The open request that asking someone led to.
+struct SentRequest: Equatable, Sendable {
+    let id: String
+    /// Whether this call sent it, rather than an earlier one.
+    let isNew: Bool
+}
+
 /// Why a friend request or username search call failed.
 enum FriendRequestFailure: Error, Equatable {
     /// The request was already answered or cancelled; the API doesn't say which.
     case requestGone
     case alreadyFriends
+    /// Nobody to ask: their profile is gone.
+    case personNotFound
     /// They asked the viewer first.
     case alreadyAsked(requestID: String)
     case rateLimited
@@ -42,15 +51,17 @@ protocol FriendRequestsBackend: Sendable {
     func friendRequests() async throws -> FriendRequestLists
     /// Asks someone to be friends.
     ///
-    /// - Returns: The request's id.
-    /// - Throws: ``FriendRequestFailure`` when they're already friends, asked first, or there were too many requests.
-    func sendRequest(toUserID userID: String) async throws -> String
+    /// - Throws: ``FriendRequestFailure`` when they're already friends, asked first, can't be found, or there were too
+    ///   many requests.
+    func sendRequest(toUserID userID: String) async throws -> SentRequest
     /// Takes back a request the viewer sent.
     func cancelRequest(_ requestID: String) async throws
     /// Accepts a request sent to the viewer.
     func acceptRequest(_ requestID: String) async throws
     /// Declines a request sent to the viewer, silently for its sender.
     func declineRequest(_ requestID: String) async throws
+    /// Every friend of the viewer.
+    func friends() async throws -> [Friend]
     /// People whose username starts with the text, best match first.
     func searchPeople(_ username: String) async throws -> [Person]
 }
@@ -65,10 +76,11 @@ extension APIFriendsBackend: FriendRequestsBackend {
         )
     }
 
-    func sendRequest(toUserID userID: String) async throws -> String {
+    func sendRequest(toUserID userID: String) async throws -> SentRequest {
         switch try await client.postFriendRequest(body: .json(.init(userId: userID))) {
-        case .ok(let ok): return try ok.body.json.id
-        case .created(let created): return try created.body.json.id
+        case .ok(let ok): return SentRequest(id: try ok.body.json.id, isNew: false)
+        case .created(let created): return SentRequest(id: try created.body.json.id, isNew: true)
+        case .notFound: throw FriendRequestFailure.personNotFound
         case .tooManyRequests: throw FriendRequestFailure.rateLimited
         case .conflict(let conflict):
             let error = try conflict.body.json

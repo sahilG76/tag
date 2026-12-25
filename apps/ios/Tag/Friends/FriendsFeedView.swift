@@ -70,7 +70,7 @@ struct FriendsScreen: View {
             Task { await feed.refresh(quietly: true) }
             Task { await requests.load(quietly: true) }
         }
-        .onChange(of: requests.acceptedCount) { Task { await feed.refresh(quietly: true) } }
+        .onChange(of: requests.friendshipCount) { Task { await feed.refresh(quietly: true) } }
         .postingToasts(feed.toast, to: tags)
         .postingToasts(requests.toast, to: tags)
     }

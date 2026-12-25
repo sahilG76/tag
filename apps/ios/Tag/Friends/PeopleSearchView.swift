@@ -39,6 +39,7 @@ struct PeopleSearchView: View {
                 .padding(.horizontal, Theme.Spacing.space6)
                 .padding(.top, 20)
             results
+                .frame(maxHeight: .infinity, alignment: .top)
         }
         .onAppear { if startsTyping, search.phase == .start { typing = true } }
         .task(id: search.text) {
@@ -82,14 +83,12 @@ struct PeopleSearchView: View {
             ProgressView()
                 .tint(Theme.colors.muted)
                 .padding(.top, Theme.Spacing.space8)
-                .frame(maxHeight: .infinity, alignment: .top)
         case .failed:
             VStack(spacing: Theme.Spacing.space2) {
                 note("Couldn't search")
                 Button("Retry") { Task { await search.search() } }
                     .buttonStyle(.bordered)
                     .tint(Theme.colors.lavender)
-                Spacer()
             }
         case .rateLimited:
             note("Too many searches. Try again in a minute.")
@@ -132,7 +131,6 @@ struct PeopleSearchView: View {
             .multilineTextAlignment(.center)
             .padding(.top, top)
             .padding(.horizontal, Theme.Spacing.space6)
-            .frame(maxHeight: .infinity, alignment: .top)
     }
 }
 

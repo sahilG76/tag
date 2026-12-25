@@ -31,16 +31,16 @@ struct AddFriendsView: View {
                 }
                 PeopleSearchView(search: search, requests: requests)
                 VStack(spacing: Theme.Spacing.space2) {
-                    if requests.outgoing.isEmpty, requests.acceptedCount == 0 {
+                    if requests.outgoing.isEmpty, !requests.hasFriends {
                         Text("Your Friends feed stays empty until someone accepts.")
                             .font(.custom(Theme.Typography.family, size: 13))
                             .foregroundStyle(Theme.colors.muted)
                             .multilineTextAlignment(.center)
                             .padding(.bottom, Theme.Spacing.space1)
                     }
-                    if let error = model.saveError ?? requestError { InlineError(message: error) }
+                    if let error = model.error { InlineError(message: error) }
                     OnboardingPrimaryButton(
-                        title: AddFriendsModel.continueTitle(sent: requests.outgoing.count, hasFriend: requests.acceptedCount > 0),
+                        title: AddFriendsModel.continueTitle(sent: requests.outgoing.count, hasFriend: requests.hasFriends),
                         isWorking: model.isSaving
                     ) {
                         Task {
@@ -54,10 +54,7 @@ struct AddFriendsView: View {
             }
         }
         .task { await requests.load(quietly: true) }
-    }
-
-    /// Toasts belong to the tabs, so onboarding shows a failed request inline.
-    private var requestError: String? {
-        requests.toast.flatMap { $0.kind == .failure ? $0.message : nil }
+        .task { await requests.checkFriends() }
+        .onChange(of: requests.toast) { _, toast in model.requestsChanged(toast) }
     }
 }

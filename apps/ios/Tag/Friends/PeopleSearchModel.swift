@@ -39,8 +39,10 @@ final class PeopleSearchModel {
         self.pause = pause
     }
 
-    /// The people found, each as they stand now.
-    var people: [Person] { results.map { requests.current($0, asOf: resultsMoment) } }
+    /// The people found, each as they stand now, without anyone who turned out not to exist.
+    var people: [Person] {
+        results.filter { !requests.isMissing($0, asOf: resultsMoment) }.map { requests.current($0, asOf: resultsMoment) }
+    }
 
     /// Searches for the text once typing rests. A newer call replaces it.
     func textChanged() async {
@@ -69,6 +71,7 @@ final class PeopleSearchModel {
         do {
             let found = try await backend.searchPeople(query)
             guard mine == generation else { return }
+            requests.learn(from: found, asOf: started)
             results = found
             resultsMoment = started
             searched = query

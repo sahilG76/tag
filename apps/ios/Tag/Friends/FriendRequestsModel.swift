@@ -4,7 +4,7 @@ import Observation
 /// The viewer's friend requests both ways, and every change to them.
 ///
 /// Friend requests, Add friends and the empty feed all read from it, so they can't disagree. A change shows at once
-/// and outranks any list or search that was asked for before it was confirmed.
+/// and outranks any list or search that answers while it is being saved, or was asked for before it was confirmed.
 @MainActor
 @Observable
 final class FriendRequestsModel {
@@ -16,17 +16,22 @@ final class FriendRequestsModel {
     }
 
     static let goneMessage = "This request is no longer available"
+    static let personNotFoundMessage = "This person isn't available"
     static let rateLimitedMessage = "Too many requests for now. Try again later."
 
     private(set) var phase: Phase = .loading
-    /// How many requests were accepted here, so the feed knows to refresh.
-    private(set) var acceptedCount = 0
+    /// How many friendships the app has learned of here, so the feed knows to refresh.
+    private(set) var friendshipCount = 0
+    /// Whether the viewer is known to have a friend.
+    private(set) var hasFriends = false
     private(set) var toast: TagStore.Toast?
 
     private enum Outcome {
         case saved
         case failed
         case gone
+        /// The request was already gone because they're friends.
+        case alreadyFriends
         /// Another change for them is still being saved.
         case ignored
     }
@@ -40,21 +45,28 @@ final class FriendRequestsModel {
     private var listsMoment = 0
     private var changes: [String: Change] = [:]
     private var busy: Set<String> = []
+    /// People who couldn't be found, with the moment that was learned.
+    private var missing: [String: Int] = [:]
     /// Counts changes. What was asked for at a lower moment is older than a change.
     private(set) var moment = 0
 
     @ObservationIgnored private var loadGeneration = 0
+    @ObservationIgnored private var buttonChanged: [String: ContinuousClock.Instant] = [:]
+    @ObservationIgnored private let tapPause: Duration
     @ObservationIgnored private let backend: any FriendRequestsBackend
     @ObservationIgnored private let capture: @MainActor (AnalyticsEvent) -> Void
 
     /// - Parameters:
     ///   - backend: The friend request API.
+    ///   - tapPause: How long taps are ignored after a person's button changes, so a double tap can't undo the first.
     ///   - capture: Sends an analytics event, always without properties.
     init(
         backend: any FriendRequestsBackend,
+        tapPause: Duration = .seconds(1),
         capture: @escaping @MainActor (AnalyticsEvent) -> Void = { Analytics.capture($0) }
     ) {
         self.backend = backend
+        self.tapPause = tapPause
         self.capture = capture
     }
 
@@ -69,7 +81,7 @@ final class FriendRequestsModel {
     var outgoing: [Person] {
         let listed = Set(lists.outgoing.map(\.id))
         let added = changes.values
-            .filter { $0.moment > listsMoment && !listed.contains($0.person.id) }
+            .filter { outranks($0, answerFrom: listsMoment) && !listed.contains($0.person.id) }
             .sorted { $0.moment > $1.moment }
             .map(\.person)
         return (added + lists.outgoing.map { current($0, asOf: listsMoment) }).filter {
@@ -83,8 +95,13 @@ final class FriendRequestsModel {
     ///   - person: The person as the API answered.
     ///   - moment: ``moment`` when the call started.
     func current(_ person: Person, asOf moment: Int) -> Person {
-        guard let change = changes[person.id], change.moment > moment else { return person }
+        guard let change = changes[person.id], outranks(change, answerFrom: moment) else { return person }
         return Person(user: person.user, connection: change.person.connection)
+    }
+
+    /// Whether they turned out not to exist after they were asked for.
+    func isMissing(_ person: Person, asOf moment: Int) -> Bool {
+        missing[person.id].map { $0 > moment } ?? false
     }
 
     /// Whether a change for them is still being saved.
@@ -114,11 +131,31 @@ final class FriendRequestsModel {
         }
     }
 
+    /// Asks whether the viewer has friends, for ``hasFriends``. A failure leaves it as it was.
+    func checkFriends() async {
+        if let friends = try? await backend.friends(), !friends.isEmpty { hasFriends = true }
+    }
+
+    /// Notes anyone in a search answer who has become a friend since their request was last read.
+    ///
+    /// - Parameters:
+    ///   - people: The people as the API answered.
+    ///   - moment: ``moment`` when the search started.
+    func learn(from people: [Person], asOf moment: Int) {
+        let open = Set((incoming + outgoing).map(\.id))
+        for person in people where open.contains(person.id) && current(person, asOf: moment).connection == .friend {
+            becomeFriends(with: person)
+        }
+    }
+
     /// Does what the person's button says: Add, Requested (cancel) or Accept.
+    ///
+    /// A tap right after the button changed does nothing.
     ///
     /// - Returns: `false` when the request was already gone, so what is on screen should be read again.
     @discardableResult
     func act(on person: Person) async -> Bool {
+        if let changed = buttonChanged[person.id], changed.duration(to: .now) < tapPause { return true }
         switch person.connection {
         case .none:
             await send(to: person)
@@ -141,8 +178,8 @@ final class FriendRequestsModel {
     private func accept(_ person: Person, requestID: String) async -> Outcome {
         let outcome = await change(person, to: .friend, failure: "Couldn't accept — try again") { try await $0.acceptRequest(requestID) }
         if outcome == .saved {
-            acceptedCount += 1
-            toast = .success("You and \(person.user.firstName) are friends")
+            becomeFriends(with: person)
+            toast = .success(Self.friendsMessage(person))
             capture(.friendRequestAccepted)
         }
         return outcome
@@ -154,12 +191,18 @@ final class FriendRequestsModel {
         toast = nil
         record(person, .requested(requestID: ""))
         do {
-            record(person, .requested(requestID: try await backend.sendRequest(toUserID: person.id)))
-            capture(.friendRequestSent)
+            let request = try await backend.sendRequest(toUserID: person.id)
+            settle(person, .requested(requestID: request.id))
+            if request.isNew { capture(.friendRequestSent) }
         } catch FriendRequestFailure.alreadyFriends {
-            record(person, .friend)
+            becomeFriends(with: person)
+            toast = .success(Self.friendsMessage(person))
+        } catch FriendRequestFailure.personNotFound {
+            record(person, .none)
+            missing[person.id] = moment
+            toast = .failure(Self.personNotFoundMessage)
         } catch FriendRequestFailure.alreadyAsked(let requestID) {
-            record(person, .incoming(requestID: requestID))
+            settle(person, .incoming(requestID: requestID))
             await load(quietly: true)
         } catch {
             record(person, person.connection)
@@ -182,9 +225,19 @@ final class FriendRequestsModel {
         record(person, connection)
         do {
             try await save(backend)
-            record(person, connection)
+            settle(person, connection)
             return .saved
         } catch FriendRequestFailure.requestGone {
+            guard let friends = try? await backend.friends() else {
+                record(person, person.connection)
+                toast = .failure(failure)
+                return .failed
+            }
+            if friends.contains(where: { $0.id == person.id }) {
+                becomeFriends(with: person)
+                toast = .success(Self.friendsMessage(person))
+                return .alreadyFriends
+            }
             record(person, .none)
             toast = .failure(Self.goneMessage)
             await load(quietly: true)
@@ -194,6 +247,26 @@ final class FriendRequestsModel {
             toast = .failure(failure)
             return .failed
         }
+    }
+
+    private static func friendsMessage(_ person: Person) -> String {
+        "You and \(person.user.firstName) are friends"
+    }
+
+    private func outranks(_ change: Change, answerFrom moment: Int) -> Bool {
+        change.moment > moment || busy.contains(change.person.id)
+    }
+
+    private func becomeFriends(with person: Person) {
+        settle(person, .friend)
+        friendshipCount += 1
+        hasFriends = true
+    }
+
+    /// Records a confirmed change, which also changes the person's button.
+    private func settle(_ person: Person, _ connection: FriendConnection) {
+        record(person, connection)
+        buttonChanged[person.id] = .now
     }
 
     private func record(_ person: Person, _ connection: FriendConnection) {

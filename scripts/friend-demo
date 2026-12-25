@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Usage: scripts/friend-demo <command> [--as <person>] [--me <username>]
+
+Lets one person try the Friends tab: runs the API and a database with seeded
+people on this Mac, and plays those people for you.
+
+It only ever uses its own Postgres in .build/friend-demo, on localhost.
+
+Set up
+  start             Start the database and the API, add the seeded people with
+                    their boards, and print what to run next. Safe to repeat
+  stop              Stop the API and the database
+  reset             Stop both and delete the demo database
+  --fetch-products  Download 40 public products with photos from the
+                    production API into .build/friend-demo/products.json. Run
+                    it once, before the first start. Without it, products
+                    show placeholders instead of photos
+
+Play a person (after you signed in to the app and made your profile)
+  befriend          You become friends at once, without a request
+  request           They send you a friend request
+  accept            They accept the request you sent them
+  tag               They add a Tag to a board friends can see
+  share             They share a new board with 3 Tags
+  hide              They make their latest shared board private
+  unfriend          They unfriend you
+
+  --as <person>     ava (default), ben.k, cleo_m or dev
+  --me <username>   Your username. Needed only when several people signed up
+  -h, --help        Show this help
+USAGE
+}
+
+die() { echo "friend-demo: $*" >&2; exit 1; }
+
+repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+state="$repo/.build/friend-demo"
+products="$state/products.json"
+port=3061
+api="http://localhost:$port"
+db=tag_friend_demo
+db_port=5461
+data="$state/postgres"
+
+command="" person=ava me=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --as) person=${2:?}; shift 2 ;;
+    --me) me=${2:?}; me=${me#@}; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    --fetch-products|start|stop|reset|befriend|request|accept|tag|share|hide|unfriend)
+      [[ -z "$command" ]] || die "give one command"
+      command=$1; shift ;;
+    *) usage >&2; die "unknown option: $1" ;;
+  esac
+done
+[[ -n "$command" ]] || { usage >&2; die "give a command"; }
+case "$person" in ava|ben.k|cleo_m|dev) ;; *) die "unknown person '$person': ava, ben.k, cleo_m or dev" ;; esac
+
+if [[ -n "${DATABASE_URL:-}" && ! "$DATABASE_URL" =~ ^postgres(ql)?://([^@/]*@)?(localhost|127\.0\.0\.1)(:[0-9]+)?/[^?]*$ ]]; then
+  die "refusing to run: DATABASE_URL points at a database that isn't on localhost"
+fi
+unset DATABASE_URL PGHOST PGHOSTADDR PGPORT PGDATABASE PGSERVICE PGSERVICEFILE PGOPTIONS
+export PATH="/opt/homebrew/opt/node@22/bin:/opt/homebrew/opt/postgresql@18/bin:$PATH"
+database_url="postgres://postgres@localhost:$db_port/$db"
+mkdir -p "$state"
+
+sql() { psql -h localhost -p "$db_port" -U postgres -d "$db" -X -q -v ON_ERROR_STOP=1 -At "$@"; }
+
+stop_api() {
+  [[ -f "$state/api.pid" ]] || return 0
+  local pid
+  pid=$(cat "$state/api.pid")
+  if ps -p "$pid" -o command= 2>/dev/null | grep -q "src/server.ts"; then kill "$pid"; fi
+  rm -f "$state/api.pid"
+}
+
+stop_database() {
+  if [[ -d "$data" ]] && pg_ctl -D "$data" status >/dev/null; then pg_ctl -D "$data" -m fast stop >/dev/null; fi
+}
+
+start_database() {
+  command -v pg_ctl >/dev/null && [[ $(pg_ctl --version) == *" 18."* ]] \
+    || die "Postgres 18 is missing: see Local setup in services/api/README.md"
+  [[ -d "$data" ]] || initdb -D "$data" -U postgres --auth=trust --encoding=UTF8 >"$state/setup.log"
+  if ! pg_ctl -D "$data" status >/dev/null; then
+    pg_ctl -D "$data" -l "$state/postgres.log" -w -o "-p $db_port -c listen_addresses=localhost -c unix_socket_directories=''" start >/dev/null \
+      || die "the database didn't start, full log: $state/postgres.log"
+  fi
+  if ! psql -h localhost -p "$db_port" -U postgres -d postgres -X -Atc "select datname from pg_database" | grep -qx "$db"; then
+    createdb -h localhost -p "$db_port" -U postgres "$db"
+  fi
+  echo "Preparing the database…"
+  (cd "$repo" && DATABASE_URL="$database_url?sslmode=disable" pnpm --silent --filter @tag/db migrate) >"$state/setup.log" 2>&1 \
+    || { tail -20 "$state/setup.log" >&2; die "migrations failed"; }
+}
+
+add_people() {
+  [[ $(sql -c "select count(*) from profiles") == 0 ]] || return 0
+  if [[ -f "$products" ]]; then
+    sql -v items="$(cat "$products")" <<'SQL'
+with item as (
+  select * from json_to_recordset(:'items') as item (
+    title text, brand text, store_name text, price_cents integer, currency text, department text[],
+    image_key text, image_w integer, image_h integer, blurhash text
+  )
+), store as (
+  insert into sources (kind, name, domain)
+  select 'shopify', store_name, md5(store_name) || '.invalid' from item group by store_name
+  returning id, name
+)
+insert into products (source_id, external_id, title, brand, store_name, url, price_cents, currency, department, image_key, image_w, image_h, blurhash, refreshed_at)
+select store.id, item.image_key, item.title, item.brand, item.store_name, 'https://www.google.com/search?q=' || replace(item.store_name, ' ', '+'),
+  item.price_cents, item.currency, coalesce(item.department, '{}'), item.image_key, item.image_w, item.image_h, item.blurhash, now()
+from item join store on store.name = item.store_name;
+SQL
+  else
+    echo "No products with photos: run scripts/friend-demo --fetch-products, then reset and start, to see them."
+  fi
+  (cd "$repo" && DATABASE_URL="$database_url?sslmode=disable" pnpm --silent --filter @tag/db seed) >>"$state/setup.log" 2>&1 \
+    || { tail -20 "$state/setup.log" >&2; die "seeding failed"; }
+  sql <<'SQL'
+update profiles set name = case username
+  when 'ava' then 'Ava Chen' when 'ben.k' then 'Ben Kim' when 'cleo_m' then 'Cleo Marsh' else 'Dev Patel' end;
+update boards set shared_at = now() - interval '9 days' where shared_at is not null;
+update board_items set added_at = now() - case boards.name
+  when 'Summer' then interval '2 hours' when 'Fall layers' then interval '5 hours' else interval '1 day' end
+from boards where boards.id = board_items.board_id;
+SQL
+  share_board cleo_m "Studio desk" 5
+  share_board ava "Weekend market" 7
+}
+
+share_board() {
+  sql -v person="$1" -v name="$2" -v size="$3" <<'SQL'
+with owner as (
+  select user_id from profiles where username = :'person'
+), picked as (
+  insert into tags (user_id, product_id, source, price_cents_at_save)
+  select owner.user_id, products.id, 'explore', products.price_cents
+  from owner, products
+  where products.listed
+    and not exists (select from tags where tags.user_id = owner.user_id and tags.product_id = products.id)
+  order by random() limit :size
+  returning id
+), board as (
+  insert into boards (owner_id, name, visibility, position, shared_at)
+  select user_id, :'name', 'friends', 'b' || to_char(clock_timestamp(), 'YYMMDDHH24MISS') || 'V', now() from owner
+  returning id
+)
+insert into board_items (board_id, tag_id, position, added_at)
+select board.id, picked.id, 'a' || row_number() over (), now() from board, picked;
+SQL
+}
+
+start_api() {
+  stop_api
+  if curl -fs -o /dev/null "$api/v1/health"; then die "something else is already serving $api"; fi
+  [[ -f "$state/secret" ]] || (umask 077 && openssl rand -hex 32 >"$state/secret")
+  local google
+  google=$(sed -n 's/.*GOOGLE_IOS_CLIENT_ID = \(.*\);/\1/p' "$repo/apps/ios/Tag.xcodeproj/project.pbxproj" | head -1)
+  (
+    cd "$repo/services/api"
+    env -u RAILWAY_ENVIRONMENT_ID DATABASE_URL="$database_url" PORT="$port" BETTER_AUTH_URL="$api" \
+      BETTER_AUTH_SECRET="$(cat "$state/secret")" GOOGLE_IOS_CLIENT_ID="$google" \
+      nohup node --import tsx src/server.ts >"$state/api.log" 2>&1 &
+    echo $! >"$state/api.pid"
+  )
+  for _ in {1..40}; do
+    if curl -fs -o /dev/null "$api/v1/health"; then return 0; fi
+    sleep 0.5
+  done
+  tail -20 "$state/api.log" >&2
+  die "the API didn't start, full log: $state/api.log"
+}
+
+find_me() {
+  local others
+  if [[ -n "$me" ]]; then
+    [[ $(sql -v me="$me" <<<"select count(*) from profiles where username = :'me' and user_id::text not like '01900000-0000-7000-8000-00000000a00%'") == 1 ]] \
+      || die "nobody signed up as @$me"
+    return 0
+  fi
+  others=$(sql -c "select username from profiles where user_id::text not like '01900000-0000-7000-8000-00000000a00%' and coalesce(onboarding_step, 'profile') <> 'profile'")
+  [[ -n "$others" ]] || die "sign in to the app and make your profile first"
+  [[ $(wc -l <<<"$others") -eq 1 ]] || die "several people signed up, add --me with one of: $(tr '\n' ' ' <<<"$others")"
+  me=$others
+}
+
+as_them() {
+  local result
+  result=$(sql -v me="$me" -v person="$person" <<<"$1")
+  [[ -n "$result" ]] || die "$2"
+}
+
+fetch_products() {
+  local production
+  production=$(sed -n 's/.*productionURL = URL(string: "\(.*\)")!.*/\1/p' "$repo/apps/ios/Tag/Networking/APIEnvironment.swift")
+  [[ -n "$production" ]] || die "couldn't read the production URL from APIEnvironment.swift"
+  python3 - "$production" "$products" <<'PY'
+import collections, json, sys, time, urllib.request
+
+origin, path = sys.argv[1:]
+
+def get(route):
+    request = urllib.request.Request(origin + route, headers={"User-Agent": "tag-friend-demo"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.load(response)
+
+stores = collections.defaultdict(list)
+for card in get("/v1/dev/products")["products"]:
+    if card["image"] and card["available"]:
+        stores[card["store"]].append(card)
+picked = []
+while len(picked) < 40 and any(stores.values()):
+    picked += [cards.pop(0) for cards in stores.values() if cards]
+products = []
+for card in picked[:40]:
+    time.sleep(1)
+    image = card["image"]
+    products.append({
+        "title": card["title"], "brand": card["brand"], "store_name": card["store"],
+        "price_cents": card["priceCents"], "currency": card["currency"],
+        "department": get(f"/v1/products/{card['id']}")["department"],
+        "image_key": image["key"], "image_w": image["width"], "image_h": image["height"], "blurhash": image["blurhash"],
+    })
+with open(path, "w") as file:
+    json.dump(products, file, indent=1)
+print(f"Saved {len(products)} products to {path}")
+PY
+}
+
+case "$command" in
+  --fetch-products) fetch_products ;;
+  stop) stop_api; stop_database; echo "Stopped." ;;
+  reset)
+    stop_api
+    stop_database
+    rm -rf "$data"
+    echo "Deleted the demo database. Your sign-in on the simulator ends the next time the app opens."
+    ;;
+  start)
+    start_database
+    add_people
+    start_api
+    cat <<NEXT
+The demo API is running at $api. People: @ava, @ben.k, @cleo_m and @dev.
+
+1. Run the app, sign in with your Google account and make your profile:
+     scripts/verify-ios --screen Friends --api $api
+2. Make some friends, then pull to refresh the feed:
+     scripts/friend-demo befriend --as ava
+     scripts/friend-demo befriend --as cleo_m
+3. Then try: scripts/friend-demo tag, share, hide, unfriend (see --help)
+
+For a second person on a second simulator, use another Google account:
+     scripts/verify-ios --screen Friends --api $api --device "iPhone 17"
+Stop with: scripts/friend-demo stop
+NEXT
+    ;;
+  befriend)
+    find_me
+    as_them "insert into friendships (user_a, user_b)
+      select least(them.user_id, you.user_id), greatest(them.user_id, you.user_id) from profiles them, profiles you
+      where them.username = :'person' and you.username = :'me'
+      on conflict do nothing returning user_a" "you are already friends with @$person"
+    echo "@$person and @$me are friends."
+    ;;
+  request)
+    find_me
+    as_them "insert into friend_requests (from_id, to_id)
+      select them.user_id, you.user_id from profiles them, profiles you
+      where them.username = :'person' and you.username = :'me'
+        and not exists (select from friendships where user_a = least(them.user_id, you.user_id) and user_b = greatest(them.user_id, you.user_id))
+      on conflict do nothing returning id" "you are already friends with @$person, or a request is already open"
+    echo "@$person sent @$me a friend request."
+    ;;
+  accept)
+    find_me
+    as_them "with request as (
+        update friend_requests set status = 'accepted', resolved_at = now()
+        where status = 'pending' and to_id = (select user_id from profiles where username = :'person')
+          and from_id = (select user_id from profiles where username = :'me')
+        returning from_id, to_id)
+      insert into friendships (user_a, user_b) select least(from_id, to_id), greatest(from_id, to_id) from request
+      on conflict do nothing returning user_a" "@$me has no open request to @$person"
+    echo "@$person accepted @$me."
+    ;;
+  tag)
+    as_them "with board as (
+        select boards.id, owner_id from boards join profiles on user_id = owner_id
+        where username = :'person' and visibility = 'friends' order by boards.updated_at desc, boards.id desc limit 1
+      ), tag as (
+        insert into tags (user_id, product_id, source, price_cents_at_save)
+        select owner_id, products.id, 'explore', price_cents from board, products
+        where listed and not exists (select from tags where user_id = owner_id and product_id = products.id)
+        order by random() limit 1 returning id
+      ), item as (
+        insert into board_items (board_id, tag_id, position)
+        select board.id, tag.id, 'b' || to_char(clock_timestamp(), 'YYMMDDHH24MISS') || 'V' from board, tag
+        returning board_id)
+      update boards set updated_at = now() from item where id = item.board_id returning id" "@$person has no board friends can see, or has tagged everything"
+    echo "@$person added a Tag. Pull to refresh the feed."
+    ;;
+  share)
+    share_board "$person" "Weekend finds" 3
+    echo "@$person shared a new board. Pull to refresh the feed."
+    ;;
+  hide)
+    as_them "update boards set visibility = 'private' where id = (
+        select boards.id from boards join profiles on user_id = owner_id
+        where username = :'person' and visibility = 'friends' order by shared_at desc nulls last limit 1)
+      returning name" "@$person has no board friends can see"
+    echo "@$person made their latest shared board private."
+    ;;
+  unfriend)
+    find_me
+    as_them "delete from friendships using profiles them, profiles you
+      where them.username = :'person' and you.username = :'me'
+        and user_a = least(them.user_id, you.user_id) and user_b = greatest(them.user_id, you.user_id)
+      returning user_a" "@$person and @$me aren't friends"
+    echo "@$person unfriended @$me. The app never says so."
+    ;;
+esac

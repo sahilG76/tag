@@ -66,7 +66,7 @@ struct ProfileSearchView: View {
             }
         case .loaded:
             list {
-                if model.results.isEmpty {
+                if model.results.tags.isEmpty && foundBoards.isEmpty {
                     Text("Nothing in your boards or Tags for “\(model.query)”")
                         .font(Theme.Typography.body.font)
                         .foregroundStyle(Theme.colors.muted)
@@ -75,7 +75,7 @@ struct ProfileSearchView: View {
                         .padding(.vertical, 48)
                 }
                 if !model.results.tags.isEmpty { matchingTags }
-                if !model.results.boards.isEmpty { matchingBoards }
+                if !foundBoards.isEmpty { matchingBoards }
                 recents
             }
         }
@@ -123,12 +123,16 @@ struct ProfileSearchView: View {
 
     // MARK: - Your boards
 
-    @ViewBuilder private var matchingBoards: some View {
+    /// The boards found, as they are now, without any deleted since.
+    private var foundBoards: [BoardSummary] {
         let current = Dictionary(boards.boards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return model.results.boards.filter { !boards.wasDeleted($0.id) }.map { current[$0.id] ?? $0 }
+    }
+
+    @ViewBuilder private var matchingBoards: some View {
         sectionTitle("Your boards")
         LazyVStack(spacing: Theme.Spacing.space3) {
-            ForEach(model.results.boards) { found in
-                let board = current[found.id] ?? found
+            ForEach(foundBoards) { board in
                 NavigationLink(value: board) { BoardRow(board: board) }
                     .buttonStyle(.plain)
             }

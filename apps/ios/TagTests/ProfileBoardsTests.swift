@@ -65,6 +65,7 @@ private final class FakeBackend: BoardsBackend {
     var onBoards: (BoardSort) async throws -> [BoardSummary] = { _ in [] }
     var onCreate: (String) async throws -> BoardSummary = { summary("new", name: $0) }
     var onSetVisibility: (BoardVisibility) async throws -> BoardVisibility = { $0 }
+    var onDelete: (String) async throws -> Void = { _ in }
     var onMoveBoard: (String, String?) async throws -> Void = { _, _ in }
     var onBoard: () async throws -> BoardContents = { throw BoardsError.notFound }
     var onAddTags: ([String]) async throws -> Int = { $0.count }
@@ -96,6 +97,11 @@ private final class FakeBackend: BoardsBackend {
     func setVisibility(_ visibility: BoardVisibility, of boardID: String) async throws -> BoardSummary {
         record("visibility \(boardID) \(visibility.rawValue)")
         return summary(boardID, visibility: try await onSetVisibility(visibility))
+    }
+
+    func deleteBoard(_ boardID: String) async throws {
+        record("delete \(boardID)")
+        try await onDelete(boardID)
     }
 
     func moveBoard(_ boardID: String, after afterID: String?) async throws {
@@ -652,6 +658,53 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
         let created = await model.create(name: "Spring trip")
 
         #expect(created == nil)
+        #expect(model.boards.isEmpty)
+    }
+
+    @Test func aFailedDeleteKeepsTheBoard() async {
+        let backend = FakeBackend()
+        backend.onBoards = { _ in [summary("a"), summary("b")] }
+        backend.onDelete = { _ in throw Failed() }
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await model.load()
+
+        #expect(await !model.delete(summary("a")))
+
+        #expect(model.boards.map(\.id) == ["a", "b"])
+        #expect(!model.wasDeleted("a"))
+        #expect(model.toast == nil)
+    }
+
+    @Test func aBoardAlreadyGoneCountsAsDeleted() async {
+        let backend = FakeBackend()
+        backend.onBoards = { _ in [summary("a"), summary("b")] }
+        backend.onDelete = { _ in throw BoardsError.notFound }
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await model.load()
+
+        #expect(await model.delete(summary("a")))
+
+        #expect(model.boards.map(\.id) == ["b"])
+        #expect(model.toast?.kind == .success)
+    }
+
+    @Test func aBoardJustCreatedAndDeletedStaysGoneAfterAnOlderFetch() async {
+        let backend = FakeBackend()
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await model.load()
+        let gate = Gate()
+        backend.onBoards = { _ in
+            await gate.wait()
+            return []
+        }
+        let fetch = Task { await model.load() }
+        await eventually { backend.calls("boards").count == 2 }
+        let created = await model.create(name: "Spring trip")!
+
+        #expect(await model.delete(created))
+        gate.open()
+        await fetch.value
+
         #expect(model.boards.isEmpty)
     }
 

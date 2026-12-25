@@ -2,13 +2,14 @@ import APIClient
 import Foundation
 import Observation
 
-/// Profile's Boards tab: the viewer's boards in Recent or Custom order, creating boards, switching who can see one,
-/// and reordering them in Custom order.
+/// Profile's Boards tab: the viewer's boards in Recent or Custom order, creating and deleting boards, switching who can
+/// see one, and reordering them in Custom order.
 ///
 /// It owns one ``LatestWrite`` per board for visibility, shared by the board card, the board's own screen and the
 /// "Share with friends?" prompt, so a board's visibility has one writer. Writes go one change at a time, sending the
 /// latest wanted value. Board moves are queued, and each is placed after the nearest board above it that isn't itself
-/// waiting to move, so the server ends in the order on screen. A failed write undoes only its own change.
+/// waiting to move, so the server ends in the order on screen. A failed write undoes only its own change. A deleted
+/// board never comes back, even from a fetch that started before the delete.
 @MainActor
 @Observable
 final class BoardsModel {
@@ -31,6 +32,7 @@ final class BoardsModel {
 
     private var confirmedBoards: [BoardSummary] = []
     private var visibilities: [String: LatestWrite<BoardVisibility>] = [:]
+    private var deletedIDs: Set<String> = []
 
     @ObservationIgnored private let backend: any BoardsBackend
     @ObservationIgnored private let defaults: UserDefaults
@@ -120,7 +122,8 @@ final class BoardsModel {
         defaults.set(newSort.rawValue, forKey: Self.sortKey)
     }
 
-    private func apply(_ fetched: [BoardSummary], keepOrder: Bool, startVisibility: [String: Int]) {
+    private func apply(_ answer: [BoardSummary], keepOrder: Bool, startVisibility: [String: Int]) {
+        let fetched = answer.filter { !wasDeleted($0.id) }
         for board in fetched {
             if let writer = visibilities[board.id] {
                 writer.applyRead(board.visibility, startedAt: startVisibility[board.id] ?? -1)
@@ -155,11 +158,40 @@ final class BoardsModel {
     ///
     /// - Parameter board: The new board.
     func insert(created board: BoardSummary) {
-        guard !confirmedBoards.contains(where: { $0.id == board.id }) else { return }
+        guard !wasDeleted(board.id), !confirmedBoards.contains(where: { $0.id == board.id }) else { return }
         created.append(board)
         _ = visibilityWriter(for: board)
         confirmedBoards.insert(board, at: 0)
         phase = .loaded
+    }
+
+    // MARK: - Deleting
+
+    /// Deletes a board, then takes it out of the list. Its Tags stay in Tags.
+    ///
+    /// A board the server no longer has counts as deleted. On any other failure the board stays as it was.
+    ///
+    /// - Parameter board: The board to delete.
+    /// - Returns: Whether the board is gone.
+    func delete(_ board: BoardSummary) async -> Bool {
+        do {
+            try await backend.deleteBoard(board.id)
+        } catch BoardsError.notFound {
+        } catch {
+            return false
+        }
+        deletedIDs.insert(board.id)
+        moveQueue.removeAll { $0.boardID == board.id }
+        confirmedBoards.removeAll { $0.id == board.id }
+        toast = .success(board.tagCount == 0 ? "Deleted \(board.name)" : "Deleted \(board.name). Its Tags are still in your Tags.")
+        return true
+    }
+
+    /// Whether a board was deleted in this session, so nothing loaded or picked earlier brings it back.
+    ///
+    /// - Parameter boardID: The board.
+    func wasDeleted(_ boardID: String) -> Bool {
+        deletedIDs.contains(boardID)
     }
 
     // MARK: - Visibility
@@ -194,7 +226,7 @@ final class BoardsModel {
             Analytics.capture(.boardVisibilityChanged, properties: ["visibility": answer.visibility.rawValue])
             return answer.visibility
         } failed: { [weak self] _, _ in
-            guard let self else { return }
+            guard let self, !wasDeleted(boardID) else { return }
             toast = .failure("Couldn't change who can see \(board.name) — try again")
             Task { await self.load() }
         }

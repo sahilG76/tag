@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DailyKeySet, FixedWindowLimiter } from "../src/rate-limit.js";
@@ -76,6 +77,7 @@ describe("search routes", () => {
         eb.or([
           eb("query", "like", `%${word}%`),
           eb("query", "like", "%velvetine%"),
+          eb("query", "like", "%brindlewick%"),
           eb("query", "like", "%quilfeather%"),
           eb("query", "in", ["gossamerish", "gossamerih", "brambleton", "thornwick"]),
         ]),
@@ -102,7 +104,7 @@ describe("search routes", () => {
   beforeAll(async () => {
     await deleteStoredQueries();
     mock = await mockProviders();
-    ({ app } = testApp(db, mock));
+    ({ app } = testApp(db, mock, {}, { searchLimiter: new FixedWindowLimiter(10_000, 60_000) }));
     ({ token: bearer, id: userId } = await signIn("search-test@example.com"));
     others = [
       (await signIn("search-test-2@example.com")).token,
@@ -168,8 +170,8 @@ describe("search routes", () => {
         }),
         product(tote, `${word} Canvas Tote`, 7500, ["men", "women"]),
         product(scarf, `${word} Hidden Scarf`, 3000, ["men"], { listed: false }),
-        product(loaferA, "Velvetine Tiebreak Loafer", 9000, ["men"]),
-        product(loaferB, "Velvetine Tiebreak Loafer", 9000, ["men"]),
+        product(loaferA, "Velvetine Tiebreak Loafer", 9000, ["men"], { label_ids: [tasteA] }),
+        product(loaferB, "Velvetine Tiebreak Loafer", 9000, ["men"], { label_ids: [tasteB] }),
       ])
       .execute();
     await sql`
@@ -314,6 +316,83 @@ describe("search routes", () => {
     expect(ids(await search({ q: "velvetine loafer" }))).toEqual([loaferB, loaferA]);
     await setTaste({ [tasteA]: 2, [tasteB]: 1 });
     expect(ids(await search({ q: "velvetine loafer" }))).toEqual([loaferA, loaferB]);
+  });
+
+  describe("brand limit", () => {
+    const query = "brindlewick";
+    const [loud, frame] = ["Quor'v\u00e4ne", "Thornframe"];
+    const shop = "Lindenmoor Shop";
+    const spread = Array.from({ length: 63 }, (_, i) => ({
+      id: randomUUID() as string,
+      brand: i < 40 ? loud : i === 62 ? frame : `Spread Brand ${i % 5}`,
+      store: i >= 30 && i < 40 ? shop : "Search Test Supply",
+    }));
+    const brandOf = new Map(spread.map(({ id, brand }) => [id, brand]));
+    const loudIn = (found: string[]) => found.filter((id) => brandOf.get(id) === loud).length;
+    const everyId = spread.map(({ id }) => id).sort();
+
+    async function pages(params: Record<string, string>, limit: number) {
+      const found: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const page: Results = await search({
+          ...params,
+          limit: String(limit),
+          ...(cursor ? { cursor } : {}),
+        });
+        expect(page.total).toBe(spread.length);
+        found.push(...ids(page));
+        cursor = page.nextCursor;
+      } while (cursor);
+      return found;
+    }
+
+    beforeAll(async () => {
+      await db
+        .insertInto("products")
+        .values(
+          spread.map(({ id, brand, store }, i) => ({
+            id,
+            source_id: sourceId,
+            external_id: id,
+            title:
+              i < 30
+                ? `${query} lindenmoor shop quorvane thornframe ${query} lindenmoor shop`
+                : `${query} Long Wool Vest quorvane and thornframe by lindenmoor of a shop`,
+            brand,
+            store_name: store,
+            url: "https://search.example/spread",
+            price_cents: brand === loud ? 100 : 200,
+            currency: "USD",
+          })),
+        )
+        .execute();
+    });
+
+    it("shows every match exactly once at any page size", async () => {
+      for (const q of [query, `${query} quorvane`, `${query} thornframe`, `${query} ${shop}`]) {
+        const whole = await pages({ q }, 50);
+        expect([...whole].sort()).toEqual(everyId);
+        for (const limit of [3, 7, 10, 24]) expect(await pages({ q }, limit)).toEqual(whole);
+      }
+    });
+
+    it("limits a brand by relevance only", async () => {
+      const found = await pages({ q: query }, 50);
+      for (let i = 0; i + 10 <= 30; i++) {
+        expect(loudIn(found.slice(i, i + 10))).toBeLessThanOrEqual(3);
+      }
+      expect(loudIn((await pages({ q: query, sort: "price_asc" }, 50)).slice(0, 40))).toBe(40);
+    });
+
+    it("exempts a named brand, whatever its punctuation and accents, and only that one", async () => {
+      for (const name of ["quorvane", "Quor'v\u00e4ne", "quor vane"]) {
+        const found = ids(await search({ q: `${query} ${name}`, limit: "20" }));
+        expect(loudIn(found)).toBeGreaterThan(10);
+      }
+      const other = ids(await search({ q: `${query} thornframe`, limit: "20" }));
+      expect(loudIn(other)).toBeLessThanOrEqual(6);
+    });
   });
 
   it("pages with a cursor, and the count matches the total", async () => {

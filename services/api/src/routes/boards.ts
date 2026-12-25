@@ -75,7 +75,10 @@ const BoardItemSchema = z
   .object({
     tagId: z.uuid(),
     product: ProductCardSchema,
-    addedAt: z.iso.datetime(),
+    addedAt: z.iso.datetime().openapi({
+      description:
+        "When the Tag was added. On a friends-visible board, a Tag that was already on another one keeps the time it was added there.",
+    }),
   })
   .openapi("BoardItem");
 

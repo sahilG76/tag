@@ -4,6 +4,7 @@ import type { Db } from "../db.js";
 import { requireSession, type SessionEnv } from "../middleware/session.js";
 import { DailyKeySet, type FixedWindowLimiter } from "../rate-limit.js";
 import {
+  correctQuery,
   countProducts,
   normalizeQuery,
   type PricePreset,
@@ -17,6 +18,7 @@ import {
   searchSorts,
   visibleStyles,
 } from "../search.js";
+import { CatalogWords, loadWordList } from "../spelling.js";
 import {
   createRouter,
   defineRoute,
@@ -26,6 +28,7 @@ import {
 } from "./define-route.js";
 import { ProductCardSchema } from "./product-card.js";
 
+const WORD_LIST_LIFETIME_MS = 10 * 60_000;
 const DEFAULT_PAGE_SIZE = 24;
 const MAX_PAGE_SIZE = 50;
 const MAX_OFFSET = 9999;
@@ -273,6 +276,7 @@ export interface SearchRoutesDeps {
  */
 export function searchRoutes({ db, auth, limiter, suggestionsLimiter }: SearchRoutesDeps) {
   const counted = new DailyKeySet(MAX_COUNTED_SEARCHES_PER_DAY);
+  const words = new CatalogWords(() => loadWordList(db), WORD_LIST_LIFETIME_MS);
   const router = createRouter<SessionEnv>();
   router.use("/search", requireSession(auth));
   router.use("/search/*", requireSession(auth));
@@ -289,17 +293,27 @@ export function searchRoutes({ db, auth, limiter, suggestionsLimiter }: SearchRo
       const filters = toFilters(query);
       const offset = query.cursor ? Number(query.cursor) : 0;
 
-      const page = await searchProducts(db, userId, filters, query.sort, {
-        offset,
-        limit: query.limit,
-      });
+      const find = (q: string) =>
+        searchProducts(db, userId, { ...filters, q }, query.sort, { offset, limit: query.limit });
+      let q = filters.q;
+      let page = await find(q);
+      if (page.total === 0) {
+        q = (await correctQuery(db, words, q, "search")) ?? q;
+        if (q !== filters.q) page = await find(q);
+      }
       if (
         offset === 0 &&
         page.total > 0 &&
         isPlainSearch(query) &&
         counted.add(`${userId} ${normalizeQuery(filters.q)}`)
       ) {
-        await recordSearch(db, filters.q);
+        const spelled = (await correctQuery(db, words, q, "text")) ?? q;
+        if (
+          normalizeQuery(spelled) === normalizeQuery(filters.q) ||
+          counted.add(`${userId} ${normalizeQuery(spelled)}`)
+        ) {
+          await recordSearch(db, spelled);
+        }
       }
       return c.json(
         {
@@ -317,7 +331,12 @@ export function searchRoutes({ db, auth, limiter, suggestionsLimiter }: SearchRo
         return c.json({ error: "rate_limited" as const, retryAfter: limit.retryAfterSeconds }, 429);
       }
       const filters = toFilters(c.req.valid("query"));
-      return c.json({ count: await countProducts(db, filters) }, 200);
+      const count = await countProducts(db, filters);
+      const corrected = count === 0 ? await correctQuery(db, words, filters.q, "search") : null;
+      return c.json(
+        { count: corrected ? await countProducts(db, { ...filters, q: corrected }) : count },
+        200,
+      );
     })
     .openapi(searchSuggestionsRoute, async (c) => {
       const limit = suggestionsLimiter.take(c.get("user").id);

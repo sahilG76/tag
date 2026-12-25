@@ -232,8 +232,10 @@ def fetch_currency(http: httpx.Client, domain: str, throttle: Pacer) -> str:
     return currency.upper()
 
 
-def fetch_products(http: httpx.Client, domain: str, throttle: Pacer) -> Iterator[dict[str, object]]:
-    """Page through the store's `/products.json` until a page comes back short.
+def fetch_pages(http: httpx.Client, domain: str, throttle: Pacer) -> Iterator[list[dict[str, object]]]:
+    """Page through the store's `/products.json`, most recently published first, until a page comes back short.
+
+    Each page is requested only when asked for, so a caller that has enough products can stop early.
 
     Args:
         http: Client from `client`.
@@ -241,7 +243,7 @@ def fetch_products(http: httpx.Client, domain: str, throttle: Pacer) -> Iterator
         throttle: The domain's throttle, at most one request per `MIN_REQUEST_INTERVAL`.
 
     Yields:
-        Each raw product object, in feed order.
+        Each page's raw product objects, in feed order.
 
     Raises:
         httpx.HTTPError: A request failed.
@@ -255,7 +257,7 @@ def fetch_products(http: httpx.Client, domain: str, throttle: Pacer) -> Iterator
         products = _json_object(response).get("products") or []
         if not isinstance(products, list):
             raise MalformedResponseError(f"{domain}/products.json page {page} has no product list")
-        yield from products
+        yield products
         if len(products) < PAGE_SIZE:
             return
     raise TooManyPagesError(f"{domain} has more than {MAX_PAGES} pages of products")

@@ -5,7 +5,7 @@ SwiftUI, iOS 26+, with Observation. See [MVP Tech Spec §7](https://linear.app/s
 | Path | What |
 |---|---|
 | `Tag.xcodeproj` | The app (`Tag`) and its unit tests (`TagTests`), scheme `Tag`. Folders are synchronized: add files on disk, not in the project |
-| `Tag/` | App sources: `App/` (entry, floating tab bar), one folder per tab, `Shared/` (product card, masonry grid, Tag detail), `Networking/` (API environment and client), `Dev/` (debug-only screens) |
+| `Tag/` | App sources: `App/` (entry, floating tab bar), one folder per tab, `Shared/` (product card, masonry grid, Tag detail), `Networking/` (API environment and client), `Dev/` (the debug-only API environment sheet) |
 | `TagTests/` | Swift Testing unit tests |
 | [`Packages/APIClient`](Packages/APIClient) | Client generated from `packages/contract/openapi.yaml` |
 | `Packages/DesignTokens` | The generated `Theme` from `packages/tokens` (symlinked) |
@@ -27,8 +27,8 @@ xcodebuild test -project Tag.xcodeproj -scheme Tag \
 
 Release builds always use production. Debug builds use production unless told otherwise:
 
-- In the app: Explore → the server button → paste a PR environment's `api` URL (from the PR's Railway deployment) → Use this PR environment. It is remembered until you choose Use production.
-- At launch: pass `-apiBaseURL <url>`, e.g. `xcrun simctl launch booted com.sahbuilds.tag -apiBaseURL http://localhost:3000`. A local API serves the dev route only when started with `DEV_ROUTES=1`.
+- In the app: Profile → Settings → API environment (debug) → paste a PR environment's `api` URL (from the PR's Railway deployment) → Use this PR environment. It is remembered until you choose Use production.
+- At launch: pass `-apiBaseURL <url>`, e.g. `xcrun simctl launch booted com.sahbuilds.tag -apiBaseURL http://localhost:3000`.
 
 ## Sign-in
 
@@ -46,9 +46,11 @@ Signed out, the app shows Welcome; Continue with Google runs the [GoogleSignIn](
 
 `tag://friends`, `tag://explore` and `tag://profile` open a tab; one opened before the tabs appear (signed out, onboarding, or while the session loads) is kept and shown when they do, e.g. `xcrun simctl openurl booted tag://profile`. Debug builds launched with `-skipSignInGate YES` show the tabs while signed out (`scripts/verify-ios --signed-out-tabs`). [`scripts/verify-ios`](../../scripts/verify-ios) uses them to screenshot a screen.
 
-## Developer-only Explore
+## Explore
 
-Debug builds show seed products from `GET /v1/dev/products` on the Explore tab, without signing in. The screen and its sheet sit in `#if DEBUG`, so release builds leave them out, and the route answers `404` in production. Products show in a masonry grid with a Compact / Default / Wide switch, remembered on the device, and a tap opens Tag detail.
+`Tag/Explore/` holds the ranked feed ([Product Spec §4.5](https://linear.app/sahbuilds/document/mvp-product-spec-0932d2131439)) over `ExploreBackend` (`GET /v1/explore`, `POST /v1/impressions`). Pull to refresh ranks again and swaps the feed in once the new page arrives; a failed refresh keeps the feed and shows a toast. When a ranking expires mid-scroll (`410 feed_expired`), the feed continues from a new ranking and only adds products not already showing. Cards at least half on screen are logged once per ranking by `ViewedCards`, in batches of 20 or every 5 seconds, before a new ranking is asked for, and when the app or tab goes away; a failed batch is sent with the next one.
+
+Search opens from the header's button, over `SearchBackend` (`/v1/search`, `/count`, `/suggestions`). It runs on the keyboard's Search or a tapped recent or suggested search, not on every keystroke, and sends the text as typed. A newer search or filter change drops the older one's late answers. Recent searches stay on the device per account (`search.recent.<id>`) until the account is deleted. The Filters sheet edits a draft that applies when it closes; its button shows a count only for the exact filters on screen, else "Show results". Filters last until the viewer leaves search. Analytics get result counts and which filters are on, never the search text.
 
 ## Tagging
 

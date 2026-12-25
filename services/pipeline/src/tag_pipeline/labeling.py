@@ -276,19 +276,23 @@ def spent_this_month(conn: Connection) -> Decimal:
 
 
 def pending_products(conn: Connection, limit: int) -> list[PendingProduct]:
-    """Listed products that need labels and aren't in a batch being sent or processed, oldest first.
+    """Listed products that need labels and aren't in a batch being sent or processed, taking turns across stores.
 
     A product needs labels when it has none, its `label_version` is below `LABEL_VERSION`, or its
     `content_hash` differs from the one it was labeled with. Only products imported since the import began
     storing the text labeling reads (`text_imported_at` set) qualify. A product that failed `MAX_FAILURES`
-    times in a row waits `FAILURE_BACKOFF` after its last failure, and products with fewer failures go first.
+    times in a row waits `FAILURE_BACKOFF` after its last failure, and a store's products with fewer failures go first.
+
+    Tagged products come first. Within the tagged ones, then within the rest, each turn takes one product from
+    every store that has one left, so a batch cut anywhere is spread evenly across stores.
 
     Args:
         conn: Database connection.
         limit: The most products to return.
 
     Returns:
-        Up to `limit` products: fewest failures first, then never-labeled ones, then oldest.
+        Up to `limit` products. A store's own order is fewest failures first, then never-labeled ones, then
+        newest.
     """
     rows = conn.execute(
         """
@@ -296,6 +300,7 @@ def pending_products(conn: Connection, limit: int) -> list[PendingProduct]:
                p.source_images -> 0 ->> 'url', (p.source_images -> 0 ->> 'width')::int,
                (p.source_images -> 0 ->> 'height')::int, p.department = '{}'
         from products p
+        cross join lateral (select exists (select from tags where product_id = p.id) as tagged) t
         where p.listed
           and jsonb_array_length(p.source_images) > 0
           and p.text_imported_at is not null
@@ -306,7 +311,12 @@ def pending_products(conn: Connection, limit: int) -> list[PendingProduct]:
             select 1 from label_batches b, jsonb_array_elements(b.items) item
             where b.status in ('pending', 'submitted') and (item ->> 'product_id')::uuid = p.id
           )
-        order by p.label_failures, p.label_version nulls first, p.first_seen_at, p.id
+        order by t.tagged desc,
+                 row_number() over (
+                   partition by p.source_id, t.tagged
+                   order by p.label_failures, p.label_version nulls first, p.first_seen_at desc, p.id
+                 ),
+                 p.source_id
         limit %(limit)s
         """,
         {"version": LABEL_VERSION, "limit": limit, "max_failures": MAX_FAILURES, "backoff": FAILURE_BACKOFF},

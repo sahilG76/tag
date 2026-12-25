@@ -1,7 +1,7 @@
 import copy
 import json
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -129,6 +129,17 @@ def test_updates_price_and_availability_from_the_product_js(db: Connection, shop
     assert refreshed_at is not None
     assert [str(request.url) for request in shop.requests] == ["https://shop.example.com/products/wool-overshirt.js"]
     assert shop.requests[0].headers["User-Agent"] == shopify.USER_AGENT
+
+
+def test_a_hidden_tagged_product_is_still_refreshed(
+    db: Connection, shop: FakeShop, tag_product: Callable[[UUID], None]
+) -> None:
+    product_id = add_product(db)
+    tag_product(product_id)
+    db.execute("update products set listed = false")
+
+    assert refresh_product(db, product_id) == Refresh.UPDATED
+    assert stored(db, product_id)[:2] == (12850, "available")
 
 
 def test_a_price_change_at_the_shop_is_stored(db: Connection, shop: FakeShop) -> None:

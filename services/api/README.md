@@ -71,6 +71,7 @@ Every read of Tags, boards and other people's profiles goes through `src/authz.t
 - `ownTags(db, viewerId)`: the viewer's own Tags list. Owner only.
 - `visibleBoards(db, viewerId)`: every board the viewer may see: their own, and friends-visible boards of their friends. Add `.where("boards.owner_id", "=", userId)` for one person's boards.
 - `visibleBoardItems(db, viewerId, boardId)`: a board's `board_items` rows (no join, so `selectAll()` and `orderBy("position")` work), only Tags of the board's owner, and none when the viewer may not see the board.
+- `friendsBoards(db, viewerId)` and `friendIds(db, viewerId)`: every friends-visible board of every friend, and the friends' ids, for reads that start from all friends at once, such as the feed.
 - `findProfileCard(db, viewerId, username)`: the fields anyone signed in may see (`userId`, `username`, `name`, `photoKey`) and the `relation` (`self`, `friend`, `none`).
 - `relationTo(db, viewerId, userId)` and `isFriendOf(viewerId, userIdExpression)`: the friendship check, as a value or as a condition for other queries.
 
@@ -102,6 +103,14 @@ Per [Product Spec §3](https://linear.app/sahbuilds/document/mvp-product-spec-09
 - `GET /v1/users/search?q=` matches username prefixes (case and a leading `@` ignored), up to 20, exact match first, never you. Each result has `connection` (`none`, `requested`, `incoming`, `friend`) and the open `requestId`. 60 a minute per user, then `429`.
 
 Only the latest request of a pair decides `requested` or `incoming`, so an accepted request that was later unfriended, or a cancelled one, leaves both at `none`. Blocking isn't in MVP (Q7).
+
+### Friends feed routes
+
+Per [Tech Spec §5.5](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de) (Q4, Q5). Both need a session. `src/feed.ts` finds the cards from `friendsBoards` on every read; nothing is stored per viewer but `feed_seen_at`.
+
+- `GET /v1/feed?cursor=&limit=` returns `cards`, `hasFriends` (tells the two empty states apart), `asOf` and `nextCursor`. A card has `kind`, `friend`, `items` (1 to 3 of `tagId`, `product`, `board`), `activityAt` and `unread`; cards are ordered by `activityAt`. `friend` cards are one per friend with their most recently added Tags. `shared_board` cards add the `board` and its `caption`, and show its first Tags.
+- **What counts as added:** a Tag counts from when it was added to the friends-visible board where friends could first see it. Filing it on a second one changes nothing. Tags that became visible because their whole board was shared keep the time they were added and never make the friend card unread: the shared-board card does.
+- `POST /v1/feed/seen` with the page's `asOf` sets `feed_seen_at`, never backwards or into the future. Cursors carry `asOf` and the earlier visit, so later pages keep their unread dots after the first is marked seen.
 
 ### Product routes
 

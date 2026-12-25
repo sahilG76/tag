@@ -166,6 +166,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Friends feed
+         * @description What friends added, newest first: one card per friend, plus a card for each board a friend shared (Q4, Q5). Computed on every read, so an unfriend, or a board made private, removes its cards at once. Tags that are only in private boards or on no board never appear.
+         */
+        get: operations["getFeed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/feed/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark the Friends feed as seen
+         * @description Cards with nothing newer than `asOf` come back read. Never moves backwards, and pages already being scrolled keep their unread dots.
+         */
+        post: operations["postFeedSeen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/friend-requests": {
         parameters: {
             query?: never;
@@ -778,9 +818,72 @@ export interface components {
              */
             requestId: string;
         };
+        /** @description A friends-visible board the Tag is on, for "From Maya's 'Weekend market'" on Tag detail. */
+        FeedBoard: {
+            /** Format: uuid */
+            id: string;
+            /** @example Weekend market */
+            name: string;
+        };
+        FeedCard: {
+            /**
+             * Format: date-time
+             * @description When the newest Tag was added, or the board was shared. Cards are in this order.
+             */
+            activityAt: string;
+            board: components["schemas"]["SharedBoard"];
+            /**
+             * @description The line on a `shared_board` card, with a pronoun only when the friend set one. Null on `friend` cards.
+             * @example Mark just shared his 'streaming setup' board
+             */
+            caption: string | null;
+            friend: components["schemas"]["Friend"];
+            /**
+             * @description Unique among the feed's cards and the same on every read.
+             * @example friend:01900000-0000-7000-8000-00000000a001
+             */
+            id: string;
+            /** @description 1 to 3 Tags: most recently added first on `friend` cards, in board order on `shared_board` cards. */
+            items: components["schemas"]["FeedItem"][];
+            /**
+             * @description `friend`: a friend's most recently added Tags across their friends-visible boards, one card per friend. `shared_board`: a board a friend made friends-visible.
+             * @enum {string}
+             */
+            kind: "friend" | "shared_board";
+            /** @description Whether the card has something new since the viewer last saw the feed. */
+            unread: boolean;
+        };
         FeedExpired: {
             /** @enum {string} */
             error: "feed_expired";
+        };
+        FeedItem: {
+            board: components["schemas"]["FeedBoard"];
+            product: components["schemas"]["ProductCard"];
+            /**
+             * Format: uuid
+             * @description The friend's Tag.
+             */
+            tagId: string;
+        };
+        FeedPage: {
+            /**
+             * Format: date-time
+             * @description When the first page was read. Send it with `POST /v1/feed/seen` once the viewer has seen the feed.
+             */
+            asOf: string;
+            cards: components["schemas"]["FeedCard"][];
+            /** @description Tells the two empty states apart: no friends yet, or friends with no activity. */
+            hasFriends: boolean;
+            /** @description Pass as `cursor` for the next page. Null on the last page. */
+            nextCursor: string | null;
+        };
+        FeedSeen: {
+            /**
+             * Format: date-time
+             * @description `asOf` of the page the viewer saw.
+             */
+            asOf: string;
         };
         Friend: components["schemas"]["UserCard"] & {
             /**
@@ -1130,6 +1233,13 @@ export interface components {
                 name: string;
             }[];
         };
+        /** @description The shared board. Null on `friend` cards, whose Tags can be on several. */
+        SharedBoard: {
+            /** Format: uuid */
+            id: string;
+            /** @example Weekend market */
+            name: string;
+        } | null;
         /** @description The product's highest-weight visible style label. Null unless the viewer has tagged it. */
         StyleLabel: {
             /** Format: uuid */
@@ -1853,6 +1963,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+        };
+    };
+    getFeed: {
+        parameters: {
+            query?: {
+                /** @description `nextCursor` from the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the feed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedPage"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    postFeedSeen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedSeen"];
+            };
+        };
+        responses: {
+            /** @description The visit is recorded. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
                 };
             };
         };

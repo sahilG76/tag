@@ -222,6 +222,70 @@ components:
         - products
         - nextCursor
       type: object
+    FeedBoard:
+      description: A friends-visible board the Tag is on, for "From Maya's 'Weekend
+        market'" on Tag detail.
+      properties:
+        id:
+          format: uuid
+          type: string
+        name:
+          example: Weekend market
+          type: string
+      required:
+        - id
+        - name
+      type: object
+    FeedCard:
+      properties:
+        activityAt:
+          description: When the newest Tag was added, or the board was shared. Cards are
+            in this order.
+          format: date-time
+          type: string
+        board:
+          $ref: "#/components/schemas/SharedBoard"
+        caption:
+          description: The line on a `shared_board` card, with a pronoun only when the
+            friend set one. Null on `friend` cards.
+          example: Mark just shared his 'streaming setup' board
+          type:
+            - string
+            - "null"
+        friend:
+          $ref: "#/components/schemas/Friend"
+        id:
+          description: Unique among the feed's cards and the same on every read.
+          example: friend:01900000-0000-7000-8000-00000000a001
+          type: string
+        items:
+          description: "1 to 3 Tags: most recently added first on `friend` cards, in board
+            order on `shared_board` cards."
+          items:
+            $ref: "#/components/schemas/FeedItem"
+          type: array
+        kind:
+          description: "`friend`: a friend's most recently added Tags across their
+            friends-visible boards, one card per friend. `shared_board`: a board
+            a friend made friends-visible."
+          enum:
+            - friend
+            - shared_board
+          type: string
+        unread:
+          description: Whether the card has something new since the viewer last saw the
+            feed.
+          type: boolean
+      required:
+        - id
+        - kind
+        - friend
+        - board
+        - caption
+        - items
+        - activityAt
+        - unread
+      type: object
     FeedExpired:
       properties:
         error:
@@ -230,6 +294,56 @@ components:
           type: string
       required:
         - error
+      type: object
+    FeedItem:
+      properties:
+        board:
+          $ref: "#/components/schemas/FeedBoard"
+        product:
+          $ref: "#/components/schemas/ProductCard"
+        tagId:
+          description: The friend's Tag.
+          format: uuid
+          type: string
+      required:
+        - tagId
+        - product
+        - board
+      type: object
+    FeedPage:
+      properties:
+        asOf:
+          description: When the first page was read. Send it with `POST /v1/feed/seen`
+            once the viewer has seen the feed.
+          format: date-time
+          type: string
+        cards:
+          items:
+            $ref: "#/components/schemas/FeedCard"
+          type: array
+        hasFriends:
+          description: "Tells the two empty states apart: no friends yet, or friends with
+            no activity."
+          type: boolean
+        nextCursor:
+          description: Pass as `cursor` for the next page. Null on the last page.
+          type:
+            - string
+            - "null"
+      required:
+        - cards
+        - hasFriends
+        - asOf
+        - nextCursor
+      type: object
+    FeedSeen:
+      properties:
+        asOf:
+          description: "`asOf` of the page the viewer saw."
+          format: date-time
+          type: string
+      required:
+        - asOf
       type: object
     Friend:
       allOf:
@@ -893,6 +1007,21 @@ components:
         - styles
         - popular
       type: object
+    SharedBoard:
+      description: The shared board. Null on `friend` cards, whose Tags can be on several.
+      properties:
+        id:
+          format: uuid
+          type: string
+        name:
+          example: Weekend market
+          type: string
+      required:
+        - id
+        - name
+      type:
+        - object
+        - "null"
     StyleLabel:
       description: The product's highest-weight visible style label. Null unless the
         viewer has tagged it.
@@ -1700,6 +1829,98 @@ paths:
       summary: The Explore feed
       tags:
         - explore
+  /v1/feed:
+    get:
+      description: "What friends added, newest first: one card per friend, plus a card
+        for each board a friend shared (Q4, Q5). Computed on every read, so an
+        unfriend, or a board made private, removes its cards at once. Tags that
+        are only in private boards or on no board never appear."
+      operationId: getFeed
+      parameters:
+        - description: "`nextCursor` from the previous page."
+          in: query
+          name: cursor
+          required: false
+          schema:
+            description: "`nextCursor` from the previous page."
+            type: string
+        - in: query
+          name: limit
+          required: false
+          schema:
+            default: 20
+            maximum: 50
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeedPage"
+          description: One page of the feed.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: The Friends feed
+      tags:
+        - feed
+  /v1/feed/seen:
+    post:
+      description: Cards with nothing newer than `asOf` come back read. Never moves
+        backwards, and pages already being scrolled keep their unread dots.
+      operationId: postFeedSeen
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FeedSeen"
+        required: true
+      responses:
+        "204":
+          description: The visit is recorded.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Mark the Friends feed as seen
+      tags:
+        - feed
   /v1/friend-requests:
     get:
       operationId: getFriendRequests

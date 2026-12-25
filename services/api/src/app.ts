@@ -10,6 +10,7 @@ import { boardRoutes } from "./routes/boards.js";
 import { BEARER_AUTH } from "./routes/define-route.js";
 import { devProductRoutes } from "./routes/dev-products.js";
 import { exploreRoutes } from "./routes/explore.js";
+import { feedRoutes } from "./routes/feed.js";
 import { friendRequestRoutes } from "./routes/friend-requests.js";
 import { friendRoutes } from "./routes/friends.js";
 import { healthRoutes } from "./routes/health.js";
@@ -113,6 +114,7 @@ export function createApp({
   v1.route("/", searchRoutes({ db, auth, words, limiter: searchLimiter, suggestionsLimiter }));
   v1.route("/", profileSearchRoutes({ db, auth, words, limiter: profileSearchLimiter }));
   v1.route("/", exploreRoutes({ db, auth, limiter: exploreLimiter, impressionsLimiter }));
+  v1.route("/", feedRoutes({ db, auth }));
   v1.route("/", friendRoutes({ db, auth }));
   v1.route("/", friendRequestRoutes({ db, auth, limiter: friendRequestLimiter }));
   v1.route("/", userSearchRoutes({ db, auth, limiter: userSearchLimiter }));

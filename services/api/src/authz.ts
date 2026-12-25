@@ -96,6 +96,42 @@ export function visibleBoards(db: Db, viewerId: string) {
 }
 
 /**
+ * The ids of the viewer's friends, as a query to select from or test membership in. Reads the
+ * viewer's friendships by index, so it suits queries that start from every friend at once.
+ *
+ * @param db - The database.
+ * @param viewerId - The signed-in user.
+ * @returns A select query with one `id` per friend.
+ */
+export function friendIds(db: Db, viewerId: string) {
+  return db
+    .selectFrom("friendships")
+    .select("friendships.user_b as id")
+    .where("friendships.user_a", "=", viewerId)
+    .unionAll(
+      db
+        .selectFrom("friendships")
+        .select("friendships.user_a as id")
+        .where("friendships.user_b", "=", viewerId),
+    );
+}
+
+/**
+ * Every friends-visible board of every friend of the viewer, for the Friends feed. The same rule
+ * as {@link boardVisibleTo} without the viewer's own boards.
+ *
+ * @param db - The database.
+ * @param viewerId - The signed-in user.
+ * @returns A select query over `boards`.
+ */
+export function friendsBoards(db: Db, viewerId: string) {
+  return db
+    .selectFrom("boards")
+    .where("boards.visibility", "=", "friends")
+    .where("boards.owner_id", "in", friendIds(db, viewerId));
+}
+
+/**
  * The items of one board, only when the viewer may see the board and only Tags of the board's
  * owner, as a query over `board_items` alone to select from and page. The board check and the items
  * read are one query, so a page fetched after an unfriend comes back empty.

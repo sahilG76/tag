@@ -122,3 +122,20 @@ def test_errors_from_before_the_latest_run_are_hidden(db: Connection) -> None:
     db.execute("update jobs set created_at = %s where id = %s", (NOW, new))
 
     assert [e.job_id for e in import_health.recent_errors(db, per_source=5)[source_id]] == [new]
+
+
+def test_product_counts_are_per_source(db: Connection) -> None:
+    source_id, empty = _source(db, "Brand"), _source(db, "Empty")
+    for number, (listed, label_version) in enumerate([(True, 1), (True, None), (False, 1), (False, None), (True, 1)]):
+        db.execute(
+            """
+            insert into products (source_id, external_id, title, store_name, url, currency, listed, label_version)
+            values (%s, %s, 'Shirt', 'Brand', 'https://brand.example.com/', 'USD', %s, %s)
+            """,
+            (source_id, str(number), listed, label_version),
+        )
+
+    counts = import_health.product_counts(db)
+
+    assert counts[source_id] == import_health.ProductCounts(shown=3, hidden=2, labeled=2)
+    assert empty not in counts

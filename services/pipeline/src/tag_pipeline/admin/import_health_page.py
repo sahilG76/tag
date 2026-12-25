@@ -9,7 +9,8 @@ import streamlit as st
 from tag_pipeline import import_health
 from tag_pipeline.admin import sources
 from tag_pipeline.admin.settings import AdminSettings
-from tag_pipeline.import_health import JobError
+from tag_pipeline.config import STORE_PRODUCT_CAP
+from tag_pipeline.import_health import JobError, ProductCounts
 from tag_pipeline.jobs import MAX_ATTEMPTS
 from tag_pipeline.schema import ImportRuns, Sources
 
@@ -65,7 +66,16 @@ def _error(job: JobError) -> None:
         st.code(job.error, language=None)
 
 
-def _source(source: Sources, runs: Sequence[ImportRuns], errors: Sequence[JobError]) -> None:
+def _product_counts(counts: ProductCounts) -> None:
+    shown, hidden, labeled = st.columns(3)
+    shown.metric("Shown", f"{counts.shown:,}", help=f"At most {STORE_PRODUCT_CAP:,} per store, plus tagged products")
+    hidden.metric("Hidden", f"{counts.hidden:,}", help="Over the store cap, or failing validation")
+    labeled.metric("Labeled", f"{counts.labeled:,}", help="Shown products that have labels")
+
+
+def _source(
+    source: Sources, runs: Sequence[ImportRuns], errors: Sequence[JobError], counts: ProductCounts | None
+) -> None:
     with st.container(border=True):
         status = ":orange-badge[Paused]" if source.status == "paused" else ":green-badge[Active]"
         st.markdown(f"**{source.name}** {status}")
@@ -83,6 +93,8 @@ def _source(source: Sources, runs: Sequence[ImportRuns], errors: Sequence[JobErr
             unavailable.metric("Now unavailable", last.unavailable)
             with st.expander(f"Last {len(runs)} runs" if len(runs) > 1 else "Last run"):
                 _runs_table(runs)
+        if counts is not None:
+            _product_counts(counts)
         if errors:
             st.markdown("**Recent job errors**")
             for job in errors:
@@ -96,9 +108,10 @@ def render() -> None:
         rows = sources.list_sources(conn)
         runs = import_health.recent_runs(conn, RUNS_SHOWN)
         errors = import_health.recent_errors(conn, ERRORS_SHOWN)
+        counts = import_health.product_counts(conn)
     if not rows:
         st.info("No sources yet. Add one on the Sources page.")
         return
     _overall([source_runs[0] for source_runs in runs.values()])
     for source in rows:
-        _source(source, runs.get(source.id, []), errors.get(source.id, []))
+        _source(source, runs.get(source.id, []), errors.get(source.id, []), counts.get(source.id))

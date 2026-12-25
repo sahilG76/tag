@@ -7,6 +7,7 @@ import {
   findFeedCards,
   loadFeedViewer,
   markFeedSeen,
+  settledBefore,
   sharedBoardCaption,
   sharedBoardItems,
 } from "../feed.js";
@@ -83,12 +84,15 @@ const FeedPageSchema = z
     }),
     asOf: z.iso.datetime().openapi({
       description:
-        "When the first page was read. Send it with `POST /v1/feed/seen` once the viewer has seen the feed.",
+        "About 10 seconds before the first page was read, so a Tag still being saved then is newer. Send it with `POST /v1/feed/seen` once the viewer has seen the feed. Cards from those last seconds come back unread once more.",
     }),
     nextCursor: z
       .string()
       .nullable()
-      .openapi({ description: "Pass as `cursor` for the next page. Null on the last page." }),
+      .openapi({
+        description:
+          "Pass as `cursor` for the next page. Null on the last page. A card can repeat on a later page: drop cards whose `id` is already shown.",
+      }),
   })
   .openapi("FeedPage");
 
@@ -101,8 +105,8 @@ const FeedSeenSchema = z
 const timestamp = z.number().int().min(0).max(8.64e15);
 const cursorSchema = z.object({
   activityAt: timestamp,
-  id: z.string().max(60),
-  asOf: timestamp,
+  id: z.templateLiteral([z.enum(["friend:", "board:"]), z.uuid()]),
+  readAt: timestamp,
   seenAt: timestamp.nullable(),
 });
 
@@ -191,12 +195,13 @@ export function feedRoutes({ db, auth }: FeedRoutesDeps) {
       const query = c.req.valid("query");
       const cursor = query.cursor === undefined ? null : decodeCursor(query.cursor);
       const viewer = await loadFeedViewer(db, viewerId);
-      const asOf = cursor ? new Date(cursor.asOf) : viewer.asOf;
+      const readAt = cursor ? new Date(cursor.readAt) : viewer.readAt;
       const seenAt = cursor ? cursor.seenAt : (viewer.seenAt?.getTime() ?? null);
 
       const { cards, more } = await findFeedCards(
         db,
         viewerId,
+        readAt,
         cursor && { activityAt: new Date(cursor.activityAt), id: cursor.id },
         query.limit,
       );
@@ -270,13 +275,13 @@ export function feedRoutes({ db, auth }: FeedRoutesDeps) {
             ];
           }),
           hasFriends: viewer.hasFriends,
-          asOf: asOf.toISOString(),
+          asOf: settledBefore(readAt).toISOString(),
           nextCursor:
             more && last
               ? encodeCursor({
                   activityAt: last.activityAt.getTime(),
                   id: last.id,
-                  asOf: asOf.getTime(),
+                  readAt: readAt.getTime(),
                   seenAt,
                 })
               : null,

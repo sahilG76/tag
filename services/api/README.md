@@ -110,7 +110,9 @@ Per [Tech Spec §5.5](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968
 
 - `GET /v1/feed?cursor=&limit=` returns `cards`, `hasFriends` (tells the two empty states apart), `asOf` and `nextCursor`. A card has `kind`, `friend`, `items` (1 to 3 of `tagId`, `product`, `board`), `activityAt` and `unread`; cards are ordered by `activityAt`. `friend` cards are one per friend with their most recently added Tags. `shared_board` cards add the `board` and its `caption`, and show its first Tags.
 - **What counts as added:** a Tag counts from when it was added to the friends-visible board where friends could first see it. Filing it on a second one changes nothing. Tags that became visible because their whole board was shared keep the time they were added and never make the friend card unread: the shared-board card does.
-- `POST /v1/feed/seen` with the page's `asOf` sets `feed_seen_at`, never backwards or into the future. Cursors carry `asOf` and the earlier visit, so later pages keep their unread dots after the first is marked seen.
+- **Sharing a board again:** `shared_at` stays the first share. A board made private and friends-visible again returns at its old place in the feed, read if the viewer had seen it.
+- `POST /v1/feed/seen` with the page's `asOf` sets `feed_seen_at`, never backwards or into the future. `asOf` is 10 seconds before the first page was read, so a Tag still being saved during the read isn't marked seen without being shown; cards from those seconds come back unread once more.
+- **Pages:** the cursor carries when the first page was read and the earlier visit. Later pages count only what was visible by then, so new activity doesn't move a card out of the scroll, and they keep their unread dots after the first page is marked seen. Who may see what is still checked on every page. A friend's card can repeat on a later page, such as when its newest Tag is removed mid-scroll: clients drop cards whose `id` they already show.
 
 ### Product routes
 

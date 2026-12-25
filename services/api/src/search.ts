@@ -8,6 +8,7 @@ import {
   taggedProductIds,
   toProductCard,
 } from "./routes/product-card.js";
+import { type CatalogWords, foldedName, foldName } from "./spelling.js";
 import { brandKey, decayedScore } from "./taste.js";
 
 /** Departments a search can be narrowed to (Product Spec §4.5). */
@@ -80,8 +81,12 @@ function queryWords(q: string) {
   return normalizeQuery(q).split(" ").filter(Boolean).slice(0, MAX_QUERY_WORDS);
 }
 
+function matchesText(word: Expression<string> | RawBuilder<string>) {
+  return sql<boolean>`products.search @@ plainto_tsquery('english', ${word})`;
+}
+
 function matchesWord(word: Expression<string> | RawBuilder<string>) {
-  return sql<boolean>`(products.search @@ plainto_tsquery('english', ${word}) or ${word} <% products.search_text or numnode(plainto_tsquery('english', ${word})) = 0)`;
+  return sql<boolean>`(${matchesText(word)} or ${word} <% products.search_text or numnode(plainto_tsquery('english', ${word})) = 0)`;
 }
 
 function hasSearchableWord(words: string[]) {
@@ -155,20 +160,11 @@ export async function searchProducts(
 }
 
 function foldedPhrases(q: string) {
-  const words = queryWords(q).map((word) =>
-    word
-      .normalize("NFKD")
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, ""),
-  );
+  const words = queryWords(q).map((word) => foldName(word));
   const phrases = words.flatMap((_, start) =>
     words.slice(start).map((_, length) => words.slice(start, start + length + 1).join("")),
   );
   return [...new Set(phrases)].filter(Boolean);
-}
-
-function folded(name: Expression<string>) {
-  return sql<string>`regexp_replace(lower(normalize(${name}, NFKD)), '[^[:alnum:]]+', '', 'g')`;
 }
 
 async function relevantPage(
@@ -201,7 +197,7 @@ async function relevantPage(
         .selectFrom("names")
         .select("name")
         .where(
-          sql<boolean>`${folded(sql.ref("name"))} = any(${sql.val(foldedPhrases(filters.q))}::text[])`,
+          sql<boolean>`${foldedName(sql.ref("name"))} = any(${sql.val(foldedPhrases(filters.q))}::text[])`,
         ),
     )
     .with("ranked", (cte) =>
@@ -284,6 +280,50 @@ export async function countProducts(db: Db, filters: SearchFilters) {
     .select((eb) => eb.fn.countAll<string>().as("count"))
     .executeTakeFirstOrThrow();
   return Number(row.count);
+}
+
+/**
+ * Corrects the misspelled words of a query to the closest catalog words. A word that matches a
+ * listed product is never changed, and neither is a brand name.
+ *
+ * @param db - The database.
+ * @param words - The catalog's words.
+ * @param q - The query as typed.
+ * @param match - What counts as a match: `search` for what search itself finds, typos included, or
+ * `text` for full-text matches only, to find the correct spelling of a typo search tolerates.
+ * @returns The corrected query, normalized, or null when no word changes.
+ */
+export async function correctQuery(
+  db: Db,
+  words: CatalogWords,
+  q: string,
+  match: "search" | "text",
+): Promise<string | null> {
+  const typed = queryWords(q);
+  if (typed.length === 0) return null;
+  const matches = match === "search" ? matchesWord : matchesText;
+  const { rows } = await sql<{ word: string }>`${sql.join(
+    [...new Set(typed)].map((item) => {
+      const word = sql.val(item);
+      return sql`
+        select ${word}::text as word
+        where numnode(plainto_tsquery('english', ${word})) > 0
+          and not exists (select 1 from products where products.listed and ${matches(word)})
+      `;
+    }),
+    sql` union all `,
+  )}`.execute(db);
+  if (rows.length === 0) return null;
+  const unknown = new Set(rows.map((row) => row.word));
+  const list = await words.get();
+  const corrected = typed
+    .map((item) =>
+      unknown.has(item)
+        ? item.replace(/\p{L}+/gu, (letters) => list.closest(letters) ?? letters)
+        : item,
+    )
+    .join(" ");
+  return corrected === typed.join(" ") ? null : corrected;
 }
 
 /**

@@ -1,5 +1,5 @@
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from uuid import UUID
 
@@ -378,16 +378,15 @@ def test_a_new_product_replaces_only_the_oldest_shown_one(db: Connection, paged:
     assert shown(db) == {10, 9, 8}
 
 
-def test_tagged_products_stay_and_take_places_first(db: Connection, paged: FakeStore) -> None:
+def test_tagged_products_stay_and_take_places_first(
+    db: Connection, paged: FakeStore, tag_product: Callable[[UUID], None]
+) -> None:
     source_id = add(db)
     paged.products = [raw_product(n) for n in range(9, 0, -1)]
     importer.import_source(db, source_id)
-    db.execute(
-        """
-        insert into tags (user_id, product_id, source)
-        select gen_random_uuid(), id, 'detail' from products where external_id = '7'
-        """
-    )
+    row = db.execute("select id from products where external_id = '7'").fetchone()
+    assert row is not None
+    tag_product(row[0])
     paged.products = [raw_product(12), raw_product(11), raw_product(10), *paged.products]
 
     importer.import_source(db, source_id)

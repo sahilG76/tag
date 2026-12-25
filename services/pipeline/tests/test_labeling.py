@@ -929,18 +929,16 @@ def add_store(db: Connection, name: str) -> UUID:
     return store
 
 
-def tag(db: Connection, product_id: UUID) -> None:
-    db.execute("insert into tags (user_id, product_id, source) values (gen_random_uuid(), %s, 'detail')", (product_id,))
-
-
-def test_pending_products_take_turns_across_stores_with_tagged_ones_first(db: Connection) -> None:
+def test_pending_products_take_turns_across_stores_with_tagged_ones_first(
+    db: Connection, tag_product: Callable[[UUID], None]
+) -> None:
     big, middle, small = (add_store(db, name) for name in ("big", "middle", "small"))
     of_store = {add_product(db, big, f"big-{n}"): "big" for n in range(20)}
     of_store |= {add_product(db, middle, f"middle-{n}"): "middle" for n in range(6)}
     of_store |= {add_product(db, small, f"small-{n}"): "small" for n in range(2)}
     tagged = [product_id for product_id, store in of_store.items() if store == "big"][-2:]
     for product_id in tagged:
-        tag(db, product_id)
+        tag_product(product_id)
 
     found = [product.id for product in labeling.pending_products(db, 13)]
 

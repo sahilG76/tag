@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from uuid import UUID
 
 import pytest
@@ -47,14 +47,14 @@ def add_products(
         )
 
 
-def tag(db: Connection, name: str) -> None:
-    db.execute(
-        """
-        insert into tags (user_id, product_id, source)
-        select gen_random_uuid(), id, 'detail' from products where external_id = %s
-        """,
-        (name,),
-    )
+@pytest.fixture
+def tag(db: Connection, tag_product: Callable[[UUID], None]) -> Callable[[str], None]:
+    def by_name(name: str) -> None:
+        row = db.execute("select id from products where external_id = %s", (name,)).fetchone()
+        assert row is not None
+        tag_product(row[0])
+
+    return by_name
 
 
 def shown(db: Connection, source_id: UUID) -> set[str]:
@@ -76,35 +76,35 @@ def test_keeps_the_newest_in_stock_products(db: Connection) -> None:
     assert db.execute("select count(*) from products").fetchone() == (6,)
 
 
-def test_tagged_products_are_never_hidden_even_over_the_cap(db: Connection) -> None:
+def test_tagged_products_are_never_hidden_even_over_the_cap(db: Connection, tag: Callable[[str], None]) -> None:
     source_id = add_source(db, "big")
     add_products(db, source_id, "a", "b", "c", "d", days_ago=9)
     add_products(db, source_id, "new")
     for name in ("a", "b", "c", "d"):
-        tag(db, name)
+        tag(name)
 
     store_cap.enforce(db, source_id)
 
     assert shown(db, source_id) == {"a", "b", "c", "d"}
 
 
-def test_a_hidden_product_tagged_since_is_shown_again(db: Connection) -> None:
+def test_a_hidden_product_tagged_since_is_shown_again(db: Connection, tag: Callable[[str], None]) -> None:
     source_id = add_source(db, "big")
     add_products(db, source_id, "a", "b", "c", "d")
     store_cap.enforce(db, source_id)
     assert shown(db, source_id) == {"a", "b", "c"}
-    tag(db, "d")
+    tag("d")
 
     store_cap.enforce(db, source_id)
 
     assert shown(db, source_id) == {"a", "b", "d"}
 
 
-def test_a_tagged_product_that_cannot_be_listed_stays_unlisted(db: Connection) -> None:
+def test_a_tagged_product_that_cannot_be_listed_stays_unlisted(db: Connection, tag: Callable[[str], None]) -> None:
     source_id = add_source(db, "small")
     add_products(db, source_id, "broken")
     db.execute("update products set price_cents = null, listed = false")
-    tag(db, "broken")
+    tag("broken")
 
     store_cap.enforce(db, source_id)
 

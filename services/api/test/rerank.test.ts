@@ -16,7 +16,7 @@ const many = (prefix: string, count: number, brands: number, styles = {}) =>
 
 describe("rerank", () => {
   it("orders by score, then id, when styles and brands don't matter", () => {
-    const feed = rerank([product("c", 1), product("b", 1), product("a", 0.5)], [], 10);
+    const feed = rerank([product("c", 1), product("b", 1), product("a", 0.5)], [], [], 10);
     expect(feed).toEqual(["b", "c", "a"]);
   });
 
@@ -29,6 +29,7 @@ describe("rerank", () => {
         product("last", 0, "d", { minimal: 1 }),
       ],
       [],
+      [],
       10,
     );
     expect(feed.slice(0, 3)).toEqual(["minimal-1", "western", "minimal-2"]);
@@ -40,7 +41,7 @@ describe("rerank", () => {
       ...many("m", 100, 20),
     ];
     const brands = new Map(ranked.map((item) => [item.id, item.brandKey]));
-    const feed = rerank(ranked, [], 60).map((id) => brands.get(id));
+    const feed = rerank(ranked, [], [], 60).map((id) => brands.get(id));
     for (let i = 0; i + 10 <= feed.length; i++) {
       const window = feed.slice(i, i + 10);
       for (const brand of window) {
@@ -50,18 +51,30 @@ describe("rerank", () => {
   });
 
   it("still fills the feed when one brand is all there is", () => {
-    expect(rerank(many("m", 30, 1), [], 20)).toHaveLength(20);
+    expect(rerank(many("m", 30, 1), [], [], 20)).toHaveLength(20);
   });
 
   it("puts exploration products in every eighth position, in their given order", () => {
-    const feed = rerank(many("m", 60, 60), [product("z", 0), product("y", 0)], 24);
+    const feed = rerank(many("m", 60, 60), [], [product("z", 0), product("y", 0)], 24);
     expect(feed[7]).toBe("z");
     expect(feed[15]).toBe("y");
     expect(feed.filter((id) => !id.startsWith("m"))).toHaveLength(2);
   });
 
   it("falls back to exploration products when nothing matches taste", () => {
-    expect(rerank([], [product("z", 0), product("y", 0)], 10)).toEqual(["z", "y"]);
+    expect(rerank([], [], [product("z", 0), product("y", 0)], 10)).toEqual(["z", "y"]);
+  });
+});
+
+describe("rerank fillers", () => {
+  it("uses fillers in their given order, after taste matches and before exploration", () => {
+    const feed = rerank(
+      many("m", 3, 3),
+      Array.from({ length: 6 }, (_, i) => product(`f${i}`, 0)),
+      [product("z", 0), product("y", 0)],
+      11,
+    );
+    expect(feed).toEqual(["m000", "m001", "m002", "f0", "f1", "f2", "f3", "z", "f4", "f5", "y"]);
   });
 });
 

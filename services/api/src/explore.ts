@@ -260,7 +260,8 @@ export async function scoreProducts(
 }
 
 /**
- * Ranks a viewer's feed. The same data gives the same order.
+ * Ranks a viewer's feed. The same data gives the same order. Random products past the exploration
+ * share fill what taste matches leave open, by score, then browse lean, then their random order.
  *
  * @param db - The database.
  * @param viewer - The viewer.
@@ -274,7 +275,15 @@ export async function rankFeed(db: Db, viewer: Viewer): Promise<string[]> {
       const product = scored.get(id);
       return product ? [product] : [];
     });
-  return rerank(pick(matched), pick(random), snapshotConfig.size);
+  const fillers = pick(random.slice(candidates.random)).sort(
+    (a, b) => b.score - a.score || b.features.lean - a.features.lean,
+  );
+  return rerank(
+    pick(matched),
+    fillers,
+    pick(random.slice(0, candidates.random)),
+    snapshotConfig.size,
+  );
 }
 
 /** A stored ranking a viewer pages through. */

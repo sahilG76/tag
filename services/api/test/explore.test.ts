@@ -331,6 +331,29 @@ describe("Explore", () => {
     expect(features?.brand).toBeCloseTo(2, 4);
   });
 
+  it("fills the feed by lean and moves seen products down when nothing matches taste", async () => {
+    const leaned = products.slice(0, 200).map((product) => product.id);
+    const setLeaned = (department: string[]) =>
+      db.updateTable("products").set({ department }).where("id", "in", leaned).execute();
+    await setLeaned(["women"]);
+    await db
+      .updateTable("profiles")
+      .set({ browse_lean: ["women"] })
+      .where("user_id", "=", me.id)
+      .execute();
+    const fillers = async () =>
+      (await ranking()).filter((id, index) => index % 8 !== 7 && styleOf.has(id));
+
+    const first = (await fillers()).slice(0, 60);
+    expect(first.filter((id) => !leaned.includes(id))).toEqual([]);
+
+    const page = await explore("?limit=24");
+    const seen = page.products.map((product) => product.id);
+    const next = (await fillers()).slice(0, 60);
+    expect(next.filter((id) => seen.includes(id))).toEqual([]);
+    await setLeaned([]);
+  });
+
   it("caps the batch, limits the rate and needs a session", async () => {
     const productIds = Array.from({ length: IMPRESSION_BATCH_LIMIT + 1 }, () => randomUUID());
     const batch = { requestId: randomUUID(), productIds };

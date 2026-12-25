@@ -5,6 +5,9 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(SessionModel.self) private var session
     @State private var confirmingDelete = false
+    #if DEBUG
+    @State private var switchingEnvironment = false
+    #endif
 
     var body: some View {
         ZStack {
@@ -17,6 +20,13 @@ struct SettingsView: View {
                 SettingsRow(title: "Delete account", color: Theme.colors.redText) {
                     confirmingDelete = true
                 }
+                #if DEBUG
+                Divider().overlay(Theme.colors.line)
+                SettingsRow(title: "API environment (debug)", color: Theme.colors.muted) {
+                    switchingEnvironment = true
+                }
+                .sheet(isPresented: $switchingEnvironment) { DevEnvironmentView() }
+                #endif
             }
             .background(Theme.colors.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
             .padding(Theme.Spacing.space4)
@@ -103,6 +113,7 @@ private struct DeleteAccountSheet: View {
     NavigationStack {
         SettingsView()
     }
+    .environment(APIStore())
     .environment(SessionModel(backend: APISessionBackend(api: APIStore())))
     .preferredColorScheme(.dark)
 }

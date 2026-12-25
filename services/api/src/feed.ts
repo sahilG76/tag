@@ -6,6 +6,19 @@ import type { Db } from "./db.js";
 /** Most products one card in the Friends feed shows (Q4, Q5). */
 export const FEED_CARD_PRODUCTS = 3;
 
+const SETTLED_AFTER_MS = 10_000;
+
+/**
+ * The latest time by which every write a read could have missed has finished. A Tag's times are
+ * from when its transaction began, so one still being saved during the read is newer than this.
+ *
+ * @param readAt - When the feed was read.
+ * @returns About 10 seconds earlier.
+ */
+export function settledBefore(readAt: Date): Date {
+  return new Date(Math.max(0, readAt.getTime() - SETTLED_AFTER_MS));
+}
+
 /** One friend's Tag on a card, with a friends-visible board it is on. */
 export interface FeedItem {
   tagId: string;
@@ -13,9 +26,12 @@ export interface FeedItem {
   board: { id: string; name: string };
 }
 
+/** Identifies a card: its kind, then the friend's or the board's id. */
+export type FeedCardId = `friend:${string}` | `board:${string}`;
+
 interface FeedCardBase {
   /** Unique among the feed's cards and the same on every read. */
-  id: string;
+  id: FeedCardId;
   friendId: string;
   activityAt: Date;
   /** When the card last had something new for the unread dot, or null when nothing on it is news. */
@@ -40,13 +56,13 @@ export type FeedCard = FriendCard | SharedBoardCard;
 /** Where a page of the feed ended: the last card's place in the order. */
 export interface FeedPosition {
   activityAt: Date;
-  id: string;
+  id: FeedCardId;
 }
 
 /** What the feed needs to know about the viewer before finding cards. */
 export interface FeedViewer {
   /** The database's time, read before any card. */
-  asOf: Date;
+  readAt: Date;
   seenAt: Date | null;
   hasFriends: boolean;
 }
@@ -65,7 +81,7 @@ function milliseconds(column: string): RawBuilder<Date> {
 export async function loadFeedViewer(db: Db, viewerId: string): Promise<FeedViewer> {
   const row = await db
     .selectNoFrom((eb) => [
-      sql<Date>`date_trunc('milliseconds', now())`.as("as_of"),
+      sql<Date>`date_trunc('milliseconds', now())`.as("read_at"),
       eb
         .selectFrom("profiles")
         .select(milliseconds("profiles.feed_seen_at").as("seen_at"))
@@ -74,10 +90,12 @@ export async function loadFeedViewer(db: Db, viewerId: string): Promise<FeedView
       eb.exists(friendIds(db, viewerId)).as("has_friends"),
     ])
     .executeTakeFirstOrThrow();
-  return { asOf: row.as_of, seenAt: row.seen_at, hasFriends: Boolean(row.has_friends) };
+  return { readAt: row.read_at, seenAt: row.seen_at, hasFriends: Boolean(row.has_friends) };
 }
 
-async function friendCards(db: Db, viewerId: string): Promise<FriendCard[]> {
+const visibleSince = sql<Date>`date_trunc('milliseconds', greatest(board_items.added_at, boards.shared_at))`;
+
+async function friendCards(db: Db, viewerId: string, until: Date): Promise<FriendCard[]> {
   const rows = await db
     .with("placed", () =>
       friendsBoards(db, viewerId)
@@ -87,6 +105,7 @@ async function friendCards(db: Db, viewerId: string): Promise<FriendCard[]> {
             .onRef("tags.id", "=", "board_items.tag_id")
             .onRef("tags.user_id", "=", "boards.owner_id"),
         )
+        .where(sql<SqlBool>`${visibleSince} <= ${until}`)
         .distinctOn("tags.id")
         .select([
           "tags.id as tag_id",
@@ -147,6 +166,7 @@ async function friendCards(db: Db, viewerId: string): Promise<FriendCard[]> {
 async function sharedBoardCards(
   db: Db,
   viewerId: string,
+  readAt: Date,
   after: FeedPosition | null,
   limit: number,
 ): Promise<SharedBoardCard[]> {
@@ -154,7 +174,7 @@ async function sharedBoardCards(
   const cardId = sql<string>`('board:' || boards.id::text) collate "C"`;
   const rows = await friendsBoards(db, viewerId)
     .select(["boards.id", "boards.name", "boards.owner_id", sharedAt.as("shared_at")])
-    .where("boards.shared_at", "is not", null)
+    .where(sharedAt, "<=", readAt)
     .where((eb) =>
       eb.exists(
         eb
@@ -189,16 +209,39 @@ function newestFirst(a: FeedPosition, b: FeedPosition): number {
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
 }
 
+async function friendCardsAfter(
+  db: Db,
+  viewerId: string,
+  readAt: Date,
+  after: FeedPosition,
+): Promise<FriendCard[]> {
+  const follows = (card: FriendCard) => newestFirst(after, card) < 0;
+  const settledAt = settledBefore(readAt);
+  const cards = await friendCards(db, viewerId, readAt);
+  const passed = new Set(
+    cards.filter((card) => !follows(card) && card.activityAt > settledAt).map((card) => card.id),
+  );
+  if (passed.size === 0) return cards.filter(follows);
+  const settled = await friendCards(db, viewerId, settledAt);
+  return [...cards, ...settled.filter((card) => passed.has(card.id))].filter(follows);
+}
+
 /**
  * Finds one page of the viewer's Friends feed (Tech Spec §5.5), newest activity first, computed
- * from what friends' boards hold right now.
+ * from what friends may see right now.
  *
  * A Tag counts from when it was added to the friends-visible board where friends could first see
- * it, so filing it on a second one changes nothing. Tags that became visible because their whole
+ * it, so filing it on a second one, or moving it to another, changes nothing. Tags that became visible because their whole
  * board was shared keep the time they were added and are not news: the shared-board card is.
+ *
+ * Every page counts only what was visible when the first one was read, so new activity doesn't
+ * move a card out of the scroll. A Tag that was still being saved then may already have moved its
+ * card above `after`; that card comes in the place it had without it. So a friend's card can
+ * repeat on a later page, also when its newest Tag is removed, but none is skipped.
  *
  * @param db - The database.
  * @param viewerId - The signed-in user.
+ * @param readAt - When the first page was read.
  * @param after - Where the previous page ended, or null for the first page.
  * @param limit - Most cards to return.
  * @returns The cards, and whether more follow.
@@ -206,17 +249,15 @@ function newestFirst(a: FeedPosition, b: FeedPosition): number {
 export async function findFeedCards(
   db: Db,
   viewerId: string,
+  readAt: Date,
   after: FeedPosition | null,
   limit: number,
 ): Promise<{ cards: FeedCard[]; more: boolean }> {
   const [friends, boards] = await Promise.all([
-    friendCards(db, viewerId),
-    sharedBoardCards(db, viewerId, after, limit + 1),
+    after ? friendCardsAfter(db, viewerId, readAt, after) : friendCards(db, viewerId, readAt),
+    sharedBoardCards(db, viewerId, readAt, after, limit + 1),
   ]);
-  const cards: FeedCard[] = [
-    ...friends.filter((card) => after === null || newestFirst(after, card) < 0),
-    ...boards,
-  ].sort(newestFirst);
+  const cards: FeedCard[] = [...friends, ...boards].sort(newestFirst);
   return { cards: cards.slice(0, limit), more: cards.length > limit };
 }
 

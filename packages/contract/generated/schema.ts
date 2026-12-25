@@ -789,7 +789,10 @@ export interface components {
             error: "unknown_tag" | "board_full" | "unknown_sibling";
         };
         BoardItem: {
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the Tag was added. On a friends-visible board, a Tag that was already on another one keeps the time it was added there.
+             */
             addedAt: string;
             product: components["schemas"]["ProductCard"];
             /** Format: uuid */
@@ -889,13 +892,13 @@ export interface components {
         FeedPage: {
             /**
              * Format: date-time
-             * @description When the first page was read. Send it with `POST /v1/feed/seen` once the viewer has seen the feed.
+             * @description About 10 seconds before the first page was read, so a Tag still being saved then is newer. Send it with `POST /v1/feed/seen` once the viewer has seen the feed. Cards from those last seconds come back unread once more.
              */
             asOf: string;
             cards: components["schemas"]["FeedCard"][];
             /** @description Tells the two empty states apart: no friends yet, or friends with no activity. */
             hasFriends: boolean;
-            /** @description Pass as `cursor` for the next page. Null on the last page. */
+            /** @description Pass as `cursor` for the next page. Null on the last page. A card can repeat on a later page: drop cards whose `id` is already shown. */
             nextCursor: string | null;
         };
         FeedSeen: {
@@ -1268,7 +1271,7 @@ export interface components {
             name: string;
         } | null;
         Tag: {
-            /** @description The viewer's boards this Tag is on, first added first. Empty means "Not on a board". */
+            /** @description The viewer's boards this Tag is on, by when it was added. A friends-visible board picked while the Tag is already on another one counts from when it was added to that one. Empty means "Not on a board". */
             boards: components["schemas"]["TagBoard"][];
             /** Format: date-time */
             createdAt: string;

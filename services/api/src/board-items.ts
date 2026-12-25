@@ -116,10 +116,33 @@ export async function lockTagAndBoards(
   return { current, locked };
 }
 
+async function friendsVisibleSince(
+  trx: Kysely<Database>,
+  tagIds: string[],
+): Promise<Map<string, string>> {
+  if (tagIds.length === 0) return new Map();
+  const rows = await trx
+    .selectFrom("board_items")
+    .innerJoin("boards", "boards.id", "board_items.board_id")
+    .distinctOn("board_items.tag_id")
+    .select(["board_items.tag_id", sql<string>`board_items.added_at::text`.as("added_at")])
+    .where("board_items.tag_id", "in", tagIds)
+    .where("boards.visibility", "=", "friends")
+    .orderBy("board_items.tag_id")
+    .orderBy(sql`greatest(board_items.added_at, boards.shared_at)`)
+    .orderBy("boards.id")
+    .execute();
+  return new Map(rows.map((row) => [row.tag_id, row.added_at]));
+}
+
 /**
  * Appends Tags to the end of locked boards in the given order, skipping Tags a board already
  * holds, and moves each changed board's `updated_at`. A friends-visible board that gets its first
  * Tag is marked shared (Q5).
+ *
+ * A Tag that is already on a friends-visible board keeps that `added_at` on another one, so the
+ * Friends feed doesn't show it as new. When moving a Tag, append it before removing it from the
+ * boards it leaves.
  *
  * @param trx - The open transaction, with the boards locked by {@link lockOwnBoards}.
  * @param boardIds - Boards owned by the Tags' owner.
@@ -132,6 +155,15 @@ export async function appendToBoards(
   boardIds: string[],
   tagIds: string[],
 ): Promise<number> {
+  if (boardIds.length === 0) return 0;
+  const visibleSince = await friendsVisibleSince(trx, tagIds);
+  const friendsVisible = await trx
+    .selectFrom("boards")
+    .select("id")
+    .where("id", "in", boardIds)
+    .where("visibility", "=", "friends")
+    .execute();
+  const friendsVisibleIds = new Set(friendsVisible.map((board) => board.id));
   let added = 0;
   for (const boardId of boardIds) {
     const present = await trx
@@ -152,7 +184,15 @@ export async function appendToBoards(
     await trx
       .insertInto("board_items")
       .values(
-        fresh.map((tag_id, i) => ({ board_id: boardId, tag_id, position: keys[i] as string })),
+        fresh.map((tag_id, i) => {
+          const since = friendsVisibleIds.has(boardId) ? visibleSince.get(tag_id) : undefined;
+          return {
+            board_id: boardId,
+            tag_id,
+            position: keys[i] as string,
+            added_at: since ? sql`${since}::timestamptz` : sql`now()`,
+          };
+        }),
       )
       .execute();
     await trx

@@ -129,6 +129,34 @@ describe("Friends feed", () => {
   const lastSeen = (at: string | null) =>
     db.updateTable("profiles").set({ feed_seen_at: at }).where("user_id", "=", me.id).execute();
 
+  async function settle() {
+    const ids = [mark.id, maya.id];
+    await db
+      .updateTable("boards")
+      .set({ shared_at: sql`shared_at - interval '1 minute'` })
+      .where("owner_id", "in", ids)
+      .execute();
+    await db
+      .updateTable("board_items")
+      .set({ added_at: sql`added_at - interval '1 minute'` })
+      .where("board_id", "in", db.selectFrom("boards").select("id").where("owner_id", "in", ids))
+      .execute();
+  }
+
+  async function slowTag(owner: Account, productId: string, boardId: string) {
+    const trx = await db.startTransaction().execute();
+    const { id } = await trx
+      .insertInto("tags")
+      .values({ user_id: owner.id, product_id: productId, source: "explore" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await trx
+      .insertInto("board_items")
+      .values({ board_id: boardId, tag_id: id, position: "z0" })
+      .execute();
+    return { commit: () => trx.commit().execute() };
+  }
+
   async function befriend(a: Account, b: Account) {
     const [user_a, user_b] = [a.id, b.id].sort() as [string, string];
     await db.insertInto("friendships").values({ user_a, user_b }).execute();
@@ -296,6 +324,7 @@ describe("Friends feed", () => {
       const shared = await board(mark, "Shared", "friends");
       await tag(mark, mug, [shared]);
       const hidden = await tag(mark, coat, []);
+      await settle();
       await seen((await feed()).asOf);
 
       await addToBoard(mark, shared, hidden);
@@ -308,6 +337,7 @@ describe("Friends feed", () => {
       const first = await board(mark, "First", "friends");
       const second = await board(mark, "Second", "friends");
       const tagId = await tag(mark, coat, [first]);
+      await settle();
       const before = await feed();
       await seen(before.asOf);
 
@@ -315,6 +345,67 @@ describe("Friends feed", () => {
       const card = friendCard(await feed(), mark);
       expect(card).toEqual({ ...friendCard(before, mark), unread: false });
       expect(card?.items).toHaveLength(1);
+    });
+
+    it.each(["move", "add"])(
+      "don't count refiling a Tag between friends-visible boards as new (%s)",
+      async (how) => {
+        const first = await board(mark, "First", "friends");
+        const second = await board(mark, "Second", "friends");
+        await tag(mark, mug, [first]);
+        const tagId = await tag(mark, coat, [first]);
+        await settle();
+        const before = await feed();
+        await seen(before.asOf);
+
+        if (how === "move") {
+          const res = await call(mark, "PUT", `/tags/${tagId}/boards`, { boardIds: [second] });
+          expect(res.status).toBe(200);
+        } else {
+          await addToBoard(mark, second, tagId);
+          await call(mark, "DELETE", `/boards/${first}/items/${tagId}`);
+        }
+
+        const card = friendCard(await feed(), mark);
+        expect(card).toMatchObject({
+          unread: false,
+          activityAt: friendCard(before, mark)?.activityAt,
+        });
+        expect(card?.items.map((item) => [item.product.id, item.board.name])).toEqual([
+          [coat, "Second"],
+          [mug, "First"],
+        ]);
+      },
+    );
+
+    it("count a Tag moved from a private board as new, whatever its time there", async () => {
+      const secret = await board(mark, "Secret", "private");
+      const shared = await board(mark, "Shared", "friends");
+      await tag(mark, mug, [shared]);
+      const tagId = await tag(mark, coat, [secret]);
+      await settle();
+      await seen((await feed()).asOf);
+
+      const res = await call(mark, "PUT", `/tags/${tagId}/boards`, { boardIds: [shared] });
+      expect(res.status).toBe(200);
+      const card = friendCard(await feed(), mark);
+      expect(card?.unread).toBe(true);
+      expect(productsOn(card)).toEqual([coat, mug]);
+    });
+
+    it("don't carry a friends-visible time onto a private board", async () => {
+      const shared = await board(mark, "Shared", "friends");
+      const secret = await board(mark, "Secret", "private");
+      const tagId = await tag(mark, coat, [shared]);
+      await settle();
+      await addToBoard(mark, secret, tagId);
+      const rows = await db
+        .selectFrom("board_items")
+        .select(sql<boolean>`added_at > now() - interval '30 seconds'`.as("recent"))
+        .where("tag_id", "=", tagId)
+        .where("board_id", "=", secret)
+        .execute();
+      expect(rows).toEqual([{ recent: true }]);
     });
 
     it("don't treat the Tags of a board that turns friends-visible as new", async () => {
@@ -414,6 +505,7 @@ describe("Friends feed", () => {
       const mayaBoard = await board(maya, "Maya's", "friends");
       await tag(mark, coat, [markBoard]);
       await tag(maya, mug, [mayaBoard]);
+      await settle();
       const first = await feed();
       expect(first.cards.map((card) => card.unread)).toEqual([true, true, true, true]);
 
@@ -446,6 +538,38 @@ describe("Friends feed", () => {
 
     it("rejects a body without a time", async () => {
       expect((await call(me, "POST", "/feed/seen", {})).status).toBe(400);
+    });
+  });
+
+  describe("a Tag still being saved while the feed is read", () => {
+    it("comes back unread after that read is marked seen", async () => {
+      const markBoard = await board(mark, "Mark's", "friends");
+      await tag(mark, coat, [markBoard]);
+      await settle();
+      const saving = await slowTag(mark, mug, markBoard);
+      const during = await feed();
+      expect(productsOn(friendCard(during, mark))).toEqual([coat]);
+      await saving.commit();
+
+      await seen(during.asOf);
+      const card = friendCard(await feed(), mark);
+      expect(card?.unread).toBe(true);
+      expect(productsOn(card)).toEqual([mug, coat]);
+    });
+
+    it("doesn't take its card out of the scroll", async () => {
+      const markBoard = await board(mark, "Mark's", "friends");
+      const mayaBoard = await board(maya, "Maya's", "friends");
+      await tag(mark, coat, [markBoard]);
+      await settle();
+      await tag(maya, scarf, [mayaBoard]);
+      const saving = await slowTag(mark, mug, markBoard);
+      const first = await feed(me, "?limit=2");
+      expect(first.cards.map((card) => card.friend.id)).toEqual([maya.id, maya.id]);
+      await saving.commit();
+
+      const second = await feed(me, `?cursor=${first.nextCursor}`);
+      expect(productsOn(friendCard(second, mark))).toEqual([coat]);
     });
   });
 
@@ -565,8 +689,55 @@ describe("Friends feed", () => {
       expect(second.asOf).toBe(first.asOf);
     });
 
+    it("keep a friend's card in place when they add a Tag or share a board mid-scroll", async () => {
+      const markBoard = await board(mark, "Mark's", "friends");
+      const secret = await board(mark, "Secret", "private");
+      const mayaBoard = await board(maya, "Maya's", "friends");
+      await tag(mark, coat, [markBoard]);
+      await settle();
+      await tag(maya, scarf, [mayaBoard]);
+      await tag(mark, boots, [secret]);
+      const first = await feed(me, "?limit=2");
+      expect(first.cards.map((card) => card.friend.id)).toEqual([maya.id, maya.id]);
+
+      await tag(mark, mug, [markBoard]);
+      await setVisibility(mark, secret, "friends");
+
+      const second = await feed(me, `?cursor=${first.nextCursor}`);
+      expect(second.cards.map((card) => card.id)).toEqual([
+        `friend:${mark.id}`,
+        `board:${markBoard}`,
+      ]);
+      expect(productsOn(friendCard(second, mark))).toEqual([coat]);
+    });
+
+    it("include a card whose only Tag was added seconds before the first page", async () => {
+      const markBoard = await board(mark, "Mark's", "friends");
+      const mayaBoard = await board(maya, "Maya's", "friends");
+      await tag(mark, coat, [markBoard]);
+      await tag(maya, scarf, [mayaBoard]);
+      const first = await feed(me, "?limit=2");
+      expect(first.cards.map((card) => card.friend.id)).toEqual([maya.id, maya.id]);
+
+      const second = await feed(me, `?cursor=${first.nextCursor}`);
+      expect(friendCard(second, mark)).toBeDefined();
+    });
+
     it("reject a cursor that isn't one", async () => {
-      expect((await call(me, "GET", "/feed?cursor=nope")).status).toBe(400);
+      const cursor = (id: string) =>
+        Buffer.from(JSON.stringify({ activityAt: 1, id, readAt: 1, seenAt: null })).toString(
+          "base64url",
+        );
+      const status = async (value: string) =>
+        (await call(me, "GET", `/feed?cursor=${value}`)).status;
+
+      expect(await status("nope")).toBe(400);
+      expect(await status(cursor("friend:"))).toBe(400);
+      expect(await status(cursor(mark.id))).toBe(400);
+      expect(await status(cursor(`user:${mark.id}`))).toBe(400);
+      expect(await status(cursor(`friend:${mark.id}x`))).toBe(400);
+      expect(await status(cursor(`friend:${mark.id}`))).toBe(200);
+      expect(await status(cursor(`board:${mark.id}`))).toBe(200);
     });
   });
 

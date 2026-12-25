@@ -1,6 +1,6 @@
 import { z } from "@hono/zod-openapi";
 import type { Auth } from "../auth/auth.js";
-import { findProfileCard, visibleBoards } from "../authz.js";
+import { findProfileCard, isFriendOf, visibleBoards } from "../authz.js";
 import type { Db } from "../db.js";
 import { connectionsTo, findableProfile } from "../friends.js";
 import { requireSession, type SessionEnv } from "../middleware/session.js";
@@ -59,7 +59,8 @@ const getUserProfileRoute = defineRoute({
     },
     ...sessionResponses,
     404: {
-      description: "Nobody with that username has finished making a profile.",
+      description:
+        "Nobody has that username, or its owner is still on Make your profile. Your own profile opens either way.",
       content: { "application/json": { schema: NotFoundSchema } },
     },
     429: {
@@ -68,6 +69,27 @@ const getUserProfileRoute = defineRoute({
     },
   },
 });
+
+async function loadFriendView(db: Db, viewerId: string, userId: string) {
+  const [profile, boards] = await Promise.all([
+    db
+      .selectFrom("profiles")
+      .select("pronouns")
+      .where("user_id", "=", userId)
+      .where((eb) =>
+        eb.or([eb("user_id", "=", viewerId), isFriendOf(viewerId, eb.ref("profiles.user_id"))]),
+      )
+      .executeTakeFirst(),
+    visibleBoards(db, viewerId)
+      .select(boardColumns)
+      .where("boards.owner_id", "=", userId)
+      .where("boards.visibility", "=", "friends")
+      .orderBy("boards.updated_at", "desc")
+      .orderBy("boards.id", "desc")
+      .execute(),
+  ]);
+  return profile && { pronouns: profile.pronouns, boards: boards.map(toBoard) };
+}
 
 /** What the user profile route is built from. */
 export interface UserProfileRoutesDeps {
@@ -103,51 +125,37 @@ export function userProfileRoutes({ db, auth, limiter }: UserProfileRoutesDeps) 
     if (!found) return c.json({ error: "not_found" as const }, 404);
     const { card, relation } = found;
 
-    if (relation === "none") {
-      const [findable, connections] = await Promise.all([
-        db
-          .selectFrom("profiles")
-          .select("user_id")
-          .where("user_id", "=", card.userId)
-          .where(findableProfile())
-          .executeTakeFirst(),
-        connectionsTo(db, viewerId, [card.userId]),
-      ]);
-      if (!findable) return c.json({ error: "not_found" as const }, 404);
-      const connection = connections.get(card.userId) ?? { status: "none" as const };
+    const connection =
+      relation === "none"
+        ? ((await connectionsTo(db, viewerId, [card.userId])).get(card.userId) ?? {
+            status: "none" as const,
+          })
+        : { status: relation };
+    const shared =
+      connection.status === "self" || connection.status === "friend"
+        ? await loadFriendView(db, viewerId, card.userId)
+        : undefined;
+    if (shared) {
       return c.json(
-        {
-          ...toUserCard(card),
-          connection: connection.status,
-          requestId: "requestId" in connection ? connection.requestId : null,
-          pronouns: null,
-          boards: [],
-        },
+        { ...toUserCard(card), connection: connection.status, requestId: null, ...shared },
         200,
       );
     }
 
-    const [profile, boards] = await Promise.all([
-      db
-        .selectFrom("profiles")
-        .select("pronouns")
-        .where("user_id", "=", card.userId)
-        .executeTakeFirst(),
-      visibleBoards(db, viewerId)
-        .select(boardColumns)
-        .where("boards.owner_id", "=", card.userId)
-        .where("boards.visibility", "=", "friends")
-        .orderBy("boards.updated_at", "desc")
-        .orderBy("boards.id", "desc")
-        .execute(),
-    ]);
+    const findable = await db
+      .selectFrom("profiles")
+      .select("user_id")
+      .where("user_id", "=", card.userId)
+      .where(findableProfile())
+      .executeTakeFirst();
+    if (!findable) return c.json({ error: "not_found" as const }, 404);
     return c.json(
       {
         ...toUserCard(card),
-        connection: relation,
-        requestId: null,
-        pronouns: profile?.pronouns ?? null,
-        boards: boards.map(toBoard),
+        connection: connection.status === "friend" ? ("none" as const) : connection.status,
+        requestId: "requestId" in connection ? connection.requestId : null,
+        pronouns: null,
+        boards: [],
       },
       200,
     );

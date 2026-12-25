@@ -3662,7 +3662,7 @@ export interface operations {
                     "application/json": components["schemas"]["Unauthorized"];
                 };
             };
-            /** @description Nobody with that username has finished making a profile. */
+            /** @description Nobody has that username, or its owner is still on Make your profile. Your own profile opens either way. */
             404: {
                 headers: {
                     [name: string]: unknown;

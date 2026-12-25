@@ -100,6 +100,7 @@ Per [Product Spec §3](https://linear.app/sahbuilds/document/mvp-product-spec-09
 - `POST /v1/friend-requests/{id}/accept` (returns the new `friend`) and `…/decline` (silent) work for the recipient while pending; `DELETE /v1/friend-requests/{id}` cancels yours while it shows as Requested. Otherwise `404 request_not_found`.
 - `GET /v1/friends` lists friends by name. `DELETE /v1/friends/{userId}` unfriends silently and always answers `204`.
 - `GET /v1/users/search?q=` matches username prefixes (case and a leading `@` ignored), up to 20, exact match first, never you. Each result has `connection` (`none`, `requested`, `incoming`, `friend`) and the open `requestId`. 60 a minute per user, then `429`.
+- `GET /v1/users/{username}` opens a profile (case and a leading `@` ignored): `connection`, `requestId`, `pronouns` and `boards`. A friend gets pronouns and friends-visible boards, most recently changed first; anyone else gets null and none. Your own username (`self`) returns what a friend would see. `404` for unknown usernames and people still on Make your profile. 60 a minute per user, then `429`. `search` is taken by the route above, so a person with that username can't be opened.
 
 Only the latest request of a pair decides `requested` or `incoming`, so an accepted request that was later unfriended, or a cancelled one, leaves both at `none`. Blocking isn't in MVP (Q7).
 

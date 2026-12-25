@@ -278,7 +278,7 @@ describe("GET /v1/users/{username}", () => {
 
     it("hides pronouns and boards from someone just unfriended", async () => {
       await befriend(alex, maya);
-      const profile = await openWith(() => call(maya, "DELETE", `/friends/${alex.id}`));
+      const profile = await openWith(async () => call(maya, "DELETE", `/friends/${alex.id}`));
       expect(profile).toEqual(asStranger(maya, "maya test"));
     });
   });

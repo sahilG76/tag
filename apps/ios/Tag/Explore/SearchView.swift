@@ -11,7 +11,7 @@ struct SearchView: View {
     @State private var filtering = false
     @FocusState private var typing: Bool
 
-    private static let layout = GridLayout.default
+    @AppStorage(GridLayout.exploreKey) private var layout: GridLayout = .default
 
     /// - Parameters:
     ///   - backend: The search API.
@@ -201,7 +201,7 @@ struct SearchView: View {
     @ViewBuilder private var results: some View {
         switch model.phase {
         case .start, .loading:
-            ProductGridPlaceholder(layout: Self.layout)
+            ProductGridPlaceholder(layout: layout)
                 .padding(.top, Theme.Spacing.space8)
                 .accessibilityLabel("Searching")
         case .failed:
@@ -217,23 +217,24 @@ struct SearchView: View {
                 action: filtered ? { clear { $0 = SearchFilters() } } : nil
             )
         case .loaded:
-            ScrollView {
-                Text(summary)
-                    .font(Theme.Typography.caption.font)
-                    .foregroundStyle(Theme.colors.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 10)
-                ProductResultsGrid(
-                    products: model.products,
-                    layout: Self.layout,
-                    source: .search,
-                    hasMore: model.hasMore,
-                    loadMoreFailed: model.loadMoreFailed,
-                    loadMore: { await model.loadMore() }
-                )
+            ProductResultsGrid(
+                products: model.products,
+                layout: layout,
+                source: .search,
+                hasMore: model.hasMore,
+                loadMoreFailed: model.loadMoreFailed,
+                loadMore: { await model.loadMore() }
+            ) {
+                HStack(spacing: Theme.Spacing.space2) {
+                    Text(summary)
+                        .font(Theme.Typography.caption.font)
+                        .foregroundStyle(Theme.colors.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    LayoutPicker(selection: $layout)
+                }
+                .padding(.leading, 4)
+                .padding(.vertical, Theme.Spacing.space2)
             }
-            .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
             .scrollDismissesKeyboard(.immediately)
         }
     }

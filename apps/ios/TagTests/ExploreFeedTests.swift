@@ -4,6 +4,7 @@ import Testing
 import UIKit
 
 @testable import Tag
+import enum Tag.GridLayout
 
 private struct Failed: Error {}
 
@@ -300,6 +301,7 @@ private final class FakeExplore: ExploreBackend {
     @Observable
     final class Feed {
         var ranking = "r1"
+        var layout = GridLayout.default
         var products = [card("a"), card("b")]
         @ObservationIgnored var views: [String] = []
     }
@@ -308,23 +310,20 @@ private final class FakeExplore: ExploreBackend {
         let feed: Feed
 
         var body: some View {
-            ScrollView {
-                ProductResultsGrid(
-                    products: feed.products,
-                    layout: .default,
-                    source: .explore,
-                    hasMore: false,
-                    loadMoreFailed: false,
-                    loadMore: {},
-                    ranking: { _ in feed.ranking },
-                    viewed: { feed.views.append("\($1)-\($0.id)") }
-                )
-            }
+            ProductResultsGrid(
+                products: feed.products,
+                layout: feed.layout,
+                source: .explore,
+                hasMore: false,
+                loadMoreFailed: false,
+                loadMore: {},
+                ranking: { _ in feed.ranking },
+                viewed: { feed.views.append("\($1)-\($0)") }
+            )
         }
     }
 
-    @Test func cardsStillOnScreenCountAgainInANewRanking() async throws {
-        let feed = Feed()
+    private func show(_ feed: Feed) throws -> UIWindow {
         let api = APIStore()
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -332,14 +331,68 @@ private final class FakeExplore: ExploreBackend {
             rootView: Screen(feed: feed).environment(api).environment(TagStore.live(api: api, accountID: nil))
         )
         window.isHidden = false
-        defer { window.isHidden = true }
+        return window
+    }
 
+    @Test func cardsStillOnScreenCountAgainInANewRanking() async throws {
+        let feed = Feed()
+        let window = try show(feed)
+        defer { window.isHidden = true }
         await eventually { feed.views.sorted() == ["r1-a", "r1-b"] }
 
         feed.ranking = "r2"
-        feed.products = [card("c")] + (0..<40).map { card("new\($0)") } + [card("b")]
-        feed.products.insert(card("a"), at: 1)
+        feed.products = [card("c"), card("a")] + (0..<40).map { card("new\($0)") } + [card("b")]
         await eventually { feed.views.contains("r2-a") }
         #expect(!feed.views.contains("r2-b"))
+    }
+
+    @Test func aNewLayoutCountsOnlyCardsItLeavesOnScreen() async throws {
+        let feed = Feed()
+        feed.products = (0..<60).map { card("\($0)") }
+        let window = try show(feed)
+        defer { window.isHidden = true }
+        await eventually { feed.views.contains("r1-0") }
+
+        feed.layout = .compact
+        await eventually { feed.views.contains("r1-8") }
+        #expect(!feed.views.contains("r1-59"))
+    }
+}
+
+@MainActor
+@Suite struct GridPlaceTests {
+    private let place = GridPlace()
+
+    private func cards(_ layout: GridLayout) -> [GridPlace.Card] {
+        ["a", "b", "c", "d"].map { GridPlace.Card(productID: $0, layout: layout, ranking: "r1") }
+    }
+
+    @Test func holdsTheFirstCardOnScreenUntilTheViewerScrolls() {
+        _ = place.set(cards(.default)[2], visible: true)
+        _ = place.set(cards(.default)[1], visible: true)
+        #expect(place.hold(in: cards(.default)) == "b")
+
+        _ = place.set(cards(.compact)[0], visible: true)
+        #expect(place.hold(in: cards(.compact)) == "b")
+
+        place.release()
+        _ = place.set(cards(.wide)[3], visible: true)
+        #expect(place.hold(in: cards(.wide)) == "d")
+    }
+
+    @Test func staysAtTheTopWhenTheFirstCardIsOnScreen() {
+        _ = place.set(cards(.default)[0], visible: true)
+        #expect(place.hold(in: cards(.default)) == nil)
+    }
+
+    @Test func cardsPassingByWhileALayoutSettlesDontCount() {
+        #expect(place.settle(.default, cards: cards(.default)).isEmpty)
+        #expect(place.set(cards(.default)[0], visible: true))
+
+        #expect(!place.set(cards(.compact)[1], visible: true))
+        #expect(!place.set(cards(.compact)[2], visible: true))
+        #expect(!place.set(cards(.compact)[1], visible: false))
+        #expect(place.settle(.compact, cards: cards(.compact)).map(\.productID) == ["c"])
+        #expect(place.set(cards(.compact)[3], visible: true))
     }
 }

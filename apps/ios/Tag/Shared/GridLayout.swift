@@ -7,6 +7,9 @@ enum GridLayout: String, CaseIterable, Identifiable, Sendable {
     case `default`
     case wide
 
+    /// The `UserDefaults` key of the layout chosen for Explore and its search results.
+    static let exploreKey = "layout.explore"
+
     var id: Self { self }
 
     /// The name shown to people and to VoiceOver.

@@ -5,11 +5,12 @@ import SwiftUI
 ///
 /// It is read again whenever the screen or the app comes back, so a board made private meanwhile leaves the screen.
 struct FriendBoardView: View {
-    @Environment(\.scenePhase) private var scenePhase
     @State private var model: FriendBoardModel
     @AppStorage("layout.friendBoard") private var layout: GridLayout = .default
 
+    private let boardID: String
     private let owner: Friend
+    private let backend: any FriendsBackend
     private let becameUnavailable: () -> Void
 
     /// - Parameters:
@@ -19,7 +20,9 @@ struct FriendBoardView: View {
     ///   - becameUnavailable: Told when the board can no longer be seen.
     init(board: FriendBoardName, owner: Friend, backend: any FriendsBackend, becameUnavailable: @escaping () -> Void) {
         _model = State(initialValue: FriendBoardModel(board: board, backend: backend))
+        boardID = board.id
         self.owner = owner
+        self.backend = backend
         self.becameUnavailable = becameUnavailable
     }
 
@@ -35,12 +38,14 @@ struct FriendBoardView: View {
             }
         }
         .navigationDestination(for: ProductCard.self) { product in
-            TagDetailView(product: product, context: FriendContext(friend: owner, boardName: model.name))
+            FriendTagDetailView(
+                product: product,
+                context: FriendContext(friend: owner, board: FriendBoardName(id: boardID, name: model.name)),
+                backend: backend, becameUnavailable: becameUnavailable
+            )
         }
         .task { await model.load() }
-        .onChange(of: scenePhase) { old, new in
-            if new == .active, old != .active { Task { await model.load() } }
-        }
+        .onReturnFromBackground { Task { await model.load() } }
         .onChange(of: model.phase) { _, phase in
             if phase == .notAvailable { becameUnavailable() }
         }

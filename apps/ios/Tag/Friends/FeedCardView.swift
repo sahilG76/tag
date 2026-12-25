@@ -43,7 +43,7 @@ struct FeedCardView: View {
             .buttonStyle(.plain)
             HStack(alignment: .top, spacing: 10) {
                 ForEach(card.items) { item in
-                    NavigationLink(value: FriendsRoute.product(item.product, from: FriendContext(friend: card.friend, boardName: item.board.name))) {
+                    NavigationLink(value: FriendsRoute.product(item.product, from: FriendContext(friend: card.friend, board: item.board))) {
                         FeedProductView(product: item.product)
                     }
                     .buttonStyle(.plain)

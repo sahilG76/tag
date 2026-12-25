@@ -5,7 +5,6 @@ import SwiftUI
 struct FriendProfileView: View {
     @Environment(TagStore.self) private var tags
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var scenePhase
     @State private var model: FriendProfileModel
     @State private var confirmingUnfriend = false
     @AppStorage("layout.friendBoards") private var layout: GridLayout = .default
@@ -45,9 +44,7 @@ struct FriendProfileView: View {
             }
         }
         .task { await model.load() }
-        .onChange(of: scenePhase) { old, new in
-            if new == .active, old != .active { Task { await model.load() } }
-        }
+        .onReturnFromBackground { Task { await model.load() } }
         .onChange(of: model.phase) { _, phase in
             if phase == .notAvailable {
                 confirmingUnfriend = false
@@ -55,7 +52,7 @@ struct FriendProfileView: View {
             }
         }
         .sheet(isPresented: $confirmingUnfriend) {
-            UnfriendSheet(model: model) {
+            UnfriendSheet(model: model, firstName: model.friend.firstName) {
                 confirmingUnfriend = false
                 dismiss()
             }
@@ -133,6 +130,8 @@ struct FriendProfileView: View {
 /// The confirm for Unfriend (Q7). It stays up while the call runs, and shows a failure in the app's toast.
 private struct UnfriendSheet: View {
     let model: FriendProfileModel
+    /// Kept from when the sheet opened, since the profile forgets who it was of once they're unfriended.
+    @State var firstName: String
     /// Told once they're no longer friends.
     let unfriended: () -> Void
 
@@ -141,11 +140,11 @@ private struct UnfriendSheet: View {
 
     var body: some View {
         VStack(spacing: Theme.Spacing.space3) {
-            Text("Unfriend \(model.friend.firstName)?")
+            Text("Unfriend \(firstName)?")
                 .font(Theme.Typography.heading.font)
                 .foregroundStyle(Theme.colors.text)
                 .accessibilityAddTraits(.isHeader)
-            Text("You and \(model.friend.firstName) won't be able to see each other's boards or new Tags anymore.")
+            Text("You and \(firstName) won't be able to see each other's boards or new Tags anymore.")
                 .font(Theme.Typography.body.font)
                 .foregroundStyle(Theme.colors.muted)
                 .multilineTextAlignment(.center)

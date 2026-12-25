@@ -4,8 +4,9 @@ import Observation
 
 /// The Friends feed: a card per friend and per shared board, newest first, loaded a page at a time.
 ///
-/// A refresh swaps the feed in whole, only once it succeeds, and drops any page still on its way. Cards of someone or
-/// something the viewer can no longer see leave at once.
+/// A pull to refresh swaps the feed in whole, only once it succeeds. A quiet refresh reads as far down as the viewer had
+/// loaded: cards on screen are updated or dropped where they are, and newer ones wait until the viewer is at the top.
+/// Cards of someone or something the viewer can no longer see leave at once.
 @MainActor
 @Observable
 final class FriendsFeedModel {
@@ -23,12 +24,14 @@ final class FriendsFeedModel {
     private(set) var cards: [FeedCard] = []
     /// Tells the two empty feeds apart.
     private(set) var hasFriends = false
-    /// The first page's time, to mark the feed seen with; `nil` until it loads.
+    /// The time of the feed on screen, to mark it seen with; `nil` until it loads. Newer cards still waiting don't count.
     private(set) var asOf: Date?
     /// Whether more pages are left to load.
     private(set) var hasMore = false
     /// Whether the last attempt to load another page failed.
     private(set) var loadMoreFailed = false
+    /// Changes with each page and refresh, so a spinner still on screen asks for the next page again.
+    private(set) var pageID = 0
     /// The latest failed refresh's toast.
     private(set) var toast: TagStore.Toast?
 
@@ -38,30 +41,49 @@ final class FriendsFeedModel {
     @ObservationIgnored private var refreshes = 0
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var seen: Date?
+    @ObservationIgnored private var isAtTop = true
+    /// A newer feed than the one on screen, until the viewer is at the top.
+    @ObservationIgnored private var waiting: Feed?
+
+    private struct Feed {
+        let cards: [FeedCard]
+        let asOf: Date
+    }
 
     /// - Parameter backend: The friends API.
     init(backend: any FriendsBackend) {
         self.backend = backend
     }
 
-    /// Reads the feed again and replaces it.
+    /// Reads the feed again.
     ///
     /// A failed refresh keeps the loaded feed. When refreshes overlap, only the latest one counts.
     ///
-    /// - Parameter quietly: Whether a failure that keeps the loaded feed shows no toast.
+    /// - Parameter quietly: Whether to keep the viewer's place and loaded pages, and show no toast on failure.
     func refresh(quietly: Bool = false) async {
         if phase == .failed { phase = .loading }
         refreshes += 1
         let current = refreshes
         do {
-            let page = try await backend.feed(after: nil)
+            let first = try await backend.feed(after: nil)
+            var fresh = Self.unique(first.cards)
+            var cursor = first.nextCursor
+            if quietly {
+                while let next = cursor, let oldest = cards.map(\.activityAt).min(), (fresh.last?.activityAt ?? .distantFuture) >= oldest {
+                    guard current == refreshes else { return }
+                    let page = try await backend.feed(after: next)
+                    fresh = Self.unique(fresh + page.cards)
+                    cursor = page.nextCursor
+                }
+            }
             guard current == refreshes else { return }
             abandonNextPage()
-            cards = []
-            append(page)
-            hasFriends = page.hasFriends
-            asOf = page.asOf
+            show(Feed(cards: fresh, asOf: first.asOf), keepingPlace: quietly && !isAtTop && !cards.isEmpty)
+            hasFriends = first.hasFriends
+            nextCursor = cursor
+            hasMore = cursor != nil
             loadMoreFailed = false
+            pageID += 1
             phase = .loaded
         } catch {
             guard current == refreshes, !TagAPI.isCancellation(error) else { return }
@@ -73,6 +95,12 @@ final class FriendsFeedModel {
         }
     }
 
+    /// Notes whether the feed is scrolled to its top, where newer cards that were waiting come in.
+    func setAtTop(_ atTop: Bool) {
+        isAtTop = atTop
+        if atTop, let waiting { show(waiting, keepingPlace: false) }
+    }
+
     /// Loads the next page, if there is one, and adds its cards below. While a page is loading, waits for it.
     func loadMore() async {
         if let moreTask { return await moreTask.value }
@@ -82,9 +110,11 @@ final class FriendsFeedModel {
         await task.value
     }
 
-    /// Records that the viewer saw the feed on screen, once per refresh. The dots stay until the next refresh, and a
+    /// Records that the viewer saw the feed on screen, once per feed. The dots stay until the next refresh, and a
     /// failure is left to the next visit.
-    func markSeen() async {
+    ///
+    /// - Parameter asOf: ``asOf`` of the feed that was on screen, or `nil` when none was.
+    func markSeen(asOf: Date?) async {
         guard let asOf, asOf != seen else { return }
         do {
             try await backend.markFeedSeen(asOf: asOf)
@@ -97,7 +127,7 @@ final class FriendsFeedModel {
     ///
     /// - Parameter friendID: The person.
     func forget(friendID: String) async {
-        cards.removeAll { $0.friend.id == friendID }
+        drop { $0.friend.id == friendID ? nil : $0 }
         abandonNextPage()
         await refresh(quietly: true)
     }
@@ -106,7 +136,7 @@ final class FriendsFeedModel {
     ///
     /// - Parameter boardID: The board.
     func forget(boardID: String) async {
-        cards = cards.compactMap { card in
+        drop { card in
             guard card.sharedBoard?.id != boardID else { return nil }
             var kept = card
             kept.items.removeAll { $0.board.id == boardID }
@@ -114,6 +144,31 @@ final class FriendsFeedModel {
         }
         abandonNextPage()
         await refresh(quietly: true)
+    }
+
+    private func show(_ feed: Feed, keepingPlace: Bool) {
+        guard keepingPlace else {
+            cards = feed.cards
+            asOf = feed.asOf
+            waiting = nil
+            return
+        }
+        let fresh = Dictionary(uniqueKeysWithValues: feed.cards.map { ($0.id, $0) })
+        let oldest = cards.map(\.activityAt).min() ?? .distantPast
+        let kept = cards.compactMap { fresh[$0.id] }
+        guard !kept.isEmpty else { return show(feed, keepingPlace: false) }
+        cards = Self.unique(kept + feed.cards.filter { $0.activityAt < oldest })
+        waiting = feed
+    }
+
+    private func drop(_ keep: (FeedCard) -> FeedCard?) {
+        cards = cards.compactMap(keep)
+        if let feed = waiting { waiting = Feed(cards: feed.cards.compactMap(keep), asOf: feed.asOf) }
+    }
+
+    private static func unique(_ cards: [FeedCard]) -> [FeedCard] {
+        var known = Set<String>()
+        return cards.filter { known.insert($0.id).inserted }
     }
 
     private func abandonNextPage() {
@@ -138,8 +193,10 @@ final class FriendsFeedModel {
     }
 
     private func append(_ page: FeedPage) {
-        var known = Set(cards.map(\.id))
-        cards += page.cards.filter { known.insert($0.id).inserted }
+        let waitingIDs = Set(waiting?.cards.map(\.id) ?? [])
+        cards = Self.unique(cards + page.cards.filter { !waitingIDs.contains($0.id) })
+        if let feed = waiting { waiting = Feed(cards: Self.unique(feed.cards + page.cards), asOf: feed.asOf) }
+        pageID += 1
         nextCursor = page.nextCursor
         hasMore = page.nextCursor != nil
     }

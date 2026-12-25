@@ -40,9 +40,9 @@ Signed out, the app shows Welcome; Continue with Google runs the [GoogleSignIn](
 
 ## Friends
 
-`Tag/Friends/` holds the Friends feed, Friend profile and Friend board over `FriendsBackend` (`/v1/feed`, `/v1/feed/seen`, `/v1/friends`, `/v1/users/{username}`, `/v1/boards/{id}`). Each screen reads again when it, its tab or the app comes back, and on pull to refresh; nothing polls in between. A late answer never replaces a newer one, and a card already showing is dropped from later pages. The feed counts as seen, up to its `asOf`, once its cards are in front of the viewer.
+`Tag/Friends/` holds the Friends feed, Friend profile and Friend board over `FriendsBackend` (`/v1/feed`, `/v1/feed/seen`, `/v1/friends`, `/v1/users/{username}`, `/v1/boards/{id}`). The feed reads again when the app comes back from the background and on pull to refresh, profiles and boards also each time they appear; nothing polls in between. A quiet refresh keeps the loaded pages and the reader's place: cards on screen are updated or dropped where they are, and newer ones come in once the reader is at the top. A late answer never replaces a newer one, and a card already showing is dropped from later pages. The feed counts as seen, up to its `asOf`, once its cards are in front of the viewer.
 
-A profile or board the viewer can no longer see turns into one calm state that never says why, and its cards leave the feed at once. A friend who changed username is found again by id. Tagging sends the `feed` source from a card and `friend_board` from a board. Layouts are remembered under `layout.friendBoards` and `layout.friendBoard`.
+A profile or board the viewer can no longer see turns into one calm state that never says why, and its cards leave the feed at once, as does the "From …" label on Tag detail. A friend who changed username is found again by id. Tagging sends the `feed` source from a card and `friend_board` from a board. Layouts are remembered under `layout.friendBoards` and `layout.friendBoard`.
 
 To try it alone, [`scripts/friend-demo`](../../scripts/friend-demo) runs a local API with seeded people and plays them for you: they befriend you, tag, share or hide a board, and unfriend you. See `--help`.
 

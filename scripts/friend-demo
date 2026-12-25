@@ -12,7 +12,8 @@ It only ever uses its own Postgres in .build/friend-demo, on localhost.
 
 Set up
   start             Start the database and the API, add the seeded people with
-                    their boards, and print what to run next. Safe to repeat
+                    their boards, and print what to run next. Safe to repeat:
+                    a first start that failed partway begins again
   stop              Stop the API and the database
   reset             Stop both and delete the demo database
   --fetch-products  Download 40 public products with photos from the
@@ -45,6 +46,7 @@ api="http://localhost:$port"
 db=tag_friend_demo
 db_port=5461
 data="$state/postgres"
+seeded="$state/seeded"
 
 command="" person=ava me=""
 while [[ $# -gt 0 ]]; do
@@ -86,6 +88,10 @@ stop_database() {
 start_database() {
   command -v pg_ctl >/dev/null && [[ $(pg_ctl --version) == *" 18."* ]] \
     || die "Postgres 18 is missing: see Local setup in services/api/README.md"
+  if [[ ! -f "$seeded" ]]; then
+    stop_database
+    rm -rf "$data"
+  fi
   [[ -d "$data" ]] || initdb -D "$data" -U postgres --auth=trust --encoding=UTF8 >"$state/setup.log"
   if ! pg_ctl -D "$data" status >/dev/null; then
     pg_ctl -D "$data" -l "$state/postgres.log" -w -o "-p $db_port -c listen_addresses=localhost -c unix_socket_directories=''" start >/dev/null \
@@ -100,7 +106,7 @@ start_database() {
 }
 
 add_people() {
-  [[ $(sql -c "select count(*) from profiles") == 0 ]] || return 0
+  [[ ! -f "$seeded" ]] || return 0
   if [[ -f "$products" ]]; then
     sql -v items="$(cat "$products")" <<'SQL'
 with item as (
@@ -133,6 +139,7 @@ from boards where boards.id = board_items.board_id;
 SQL
   share_board cleo_m "Studio desk" 5
   share_board ava "Weekend market" 7
+  touch "$seeded"
 }
 
 share_board() {
@@ -240,7 +247,7 @@ case "$command" in
   reset)
     stop_api
     stop_database
-    rm -rf "$data"
+    rm -rf "$data" "$seeded"
     echo "Deleted the demo database. Your sign-in on the simulator ends the next time the app opens."
     ;;
   start)

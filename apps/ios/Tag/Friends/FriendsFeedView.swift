@@ -20,7 +20,8 @@ enum FriendsRoute: Hashable {
 
 /// The Friends feed over a given API: a card per friend and per shared board, with its loading, empty and error states.
 ///
-/// The feed is read again each time the tab or the app comes back, and counts as seen once its cards are on screen.
+/// The feed is read again when the app comes back from the background and on pull to refresh, and counts as seen once
+/// its cards are on screen.
 struct FriendsScreen: View {
     private let backend: any FriendsBackend
 
@@ -31,6 +32,8 @@ struct FriendsScreen: View {
     @State private var path = NavigationPath()
     @State private var isTabShowing = false
     @State private var username: String?
+    @State private var position = ScrollPosition(idType: String.self)
+    @State private var isAtTop = true
 
     /// - Parameter backend: The friends API.
     init(backend: any FriendsBackend) {
@@ -50,23 +53,21 @@ struct FriendsScreen: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: FriendsRoute.self, destination: destination)
         }
-        .task { await feed.refresh(quietly: true) }
-        .task(id: seenKey) { await feed.markSeen() }
-        .task { username = try? await APIAccountBackend(api: api).profile().username }
+        .task { if feed.phase != .loaded { await feed.refresh(quietly: true) } }
+        .task(id: seenKey) { await feed.markSeen(asOf: seenKey) }
+        .task { if let profile = try? await APIAccountBackend(api: api).profile() { username = profile.username } }
         .onAppear {
             isTabShowing = true
             Analytics.capture(.feedOpened)
         }
         .onDisappear { isTabShowing = false }
-        .onChange(of: scenePhase) { old, new in
-            if new == .active, old != .active, isTabShowing { Task { await feed.refresh(quietly: true) } }
-        }
+        .onReturnFromBackground { Task { await feed.refresh(quietly: true) } }
         .postingToasts(feed.toast, to: tags)
     }
 
     /// The feed's time while the feed is in front of the viewer, else `nil`.
     private var seenKey: Date? {
-        isTabShowing && path.isEmpty && scenePhase == .active ? feed.asOf : nil
+        isTabShowing && path.isEmpty && scenePhase == .active && feed.phase == .loaded ? feed.asOf : nil
     }
 
     @ViewBuilder private func destination(_ route: FriendsRoute) -> some View {
@@ -80,7 +81,9 @@ struct FriendsScreen: View {
                 Task { await feed.forget(boardID: board.id) }
             }
         case .product(let product, let context):
-            TagDetailView(product: product, context: context)
+            FriendTagDetailView(product: product, context: context, backend: backend) {
+                Task { await feed.forget(boardID: context.board.id) }
+            }
         }
     }
 
@@ -119,6 +122,14 @@ struct FriendsScreen: View {
                 }
             }
             .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
+            .scrollPosition($position, anchor: .top)
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top <= 1 } action: { _, atTop in
+                isAtTop = atTop
+                feed.setAtTop(atTop)
+            }
+            .onChange(of: feed.cards.first?.id) {
+                if isAtTop { position.scrollTo(edge: .top) }
+            }
             .refreshable { await Task { await feed.refresh() }.value }
         }
     }
@@ -145,10 +156,14 @@ struct FriendsScreen: View {
                 ProgressView()
                     .tint(Theme.colors.muted)
                     .frame(minHeight: 44)
+                    .onScrollVisibilityChange(threshold: 0.1) { visible in
+                        if visible { Task { await feed.loadMore() } }
+                    }
+                    .id(feed.pageID)
             }
         }
+        .scrollTargetLayout()
         .padding(.bottom, 96)
-        .animation(.snappy, value: feed.cards.map(\.id))
     }
 }
 

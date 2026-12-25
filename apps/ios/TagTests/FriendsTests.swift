@@ -15,8 +15,11 @@ private func item(_ id: String, board: String = "b1") -> FeedItem {
     return FeedItem(id: id, product: product, board: FriendBoardName(id: board, name: "Board \(board)"))
 }
 
-private func friendCard(_ id: String, items: [FeedItem] = [item("t1")]) -> FeedCard {
-    FeedCard(id: "friend:\(id)", friend: friend(id), sharedBoard: nil, caption: nil, items: items, activityAt: .now, unread: true)
+private func friendCard(_ id: String, items: [FeedItem] = [item("t1")], at seconds: Double = 0) -> FeedCard {
+    FeedCard(
+        id: "friend:\(id)", friend: friend(id), sharedBoard: nil, caption: nil, items: items,
+        activityAt: Date(timeIntervalSince1970: seconds), unread: true
+    )
 }
 
 private func boardCard(_ board: String, by id: String) -> FeedCard {
@@ -120,7 +123,7 @@ private final class FakeFriends: FriendsBackend {
     }
 
     @Test func tagDetailSaysWhereAProductIsFrom() {
-        #expect(FriendContext(friend: friend("maya"), boardName: "Weekend market").label == "From Maya's “Weekend market”")
+        #expect(FriendContext(friend: friend("maya"), board: FriendBoardName(id: "b", name: "Weekend market")).label == "From Maya's “Weekend market”")
     }
 
     @Test func decodesACardWithoutABoard() throws {
@@ -218,6 +221,69 @@ private final class FakeFriends: FriendsBackend {
         #expect(!model.hasFriends)
     }
 
+    /// Loads a and b, then c, with the reader scrolled down.
+    private func scrolledModel() async -> FriendsFeedModel {
+        backend.feeds = [
+            { page([friendCard("a", at: 90), friendCard("b", at: 80)], next: "c1", asOf: 100) },
+            { page([friendCard("c", at: 70)], next: "c2") },
+        ]
+        let model = FriendsFeedModel(backend: backend)
+        await model.refresh()
+        await model.loadMore()
+        model.setAtTop(false)
+        return model
+    }
+
+    @Test func aQuietRefreshKeepsLoadedPagesAndHoldsNewerCardsUntilTheTop() async {
+        let model = await scrolledModel()
+        backend.feeds = [
+            { page([friendCard("new", at: 99), friendCard("b", items: [item("t9")], at: 98)], next: "d1", asOf: 200) },
+            { page([friendCard("a", at: 90), friendCard("c", at: 70)], next: "d2") },
+            { page([friendCard("d", at: 60)], next: "d3") },
+            { page([friendCard("e", at: 50)]) },
+        ]
+        let before = model.pageID
+
+        await model.refresh(quietly: true)
+        #expect(ids(model) == ["friend:a", "friend:b", "friend:c", "friend:d"])
+        #expect(model.cards[1].items.map(\.id) == ["t9"])
+        #expect(model.asOf == Date(timeIntervalSince1970: 100))
+        #expect(model.pageID != before)
+
+        await model.loadMore()
+        #expect(ids(model) == ["friend:a", "friend:b", "friend:c", "friend:d", "friend:e"])
+
+        model.setAtTop(true)
+        #expect(ids(model) == ["friend:new", "friend:b", "friend:a", "friend:c", "friend:d", "friend:e"])
+        #expect(model.asOf == Date(timeIntervalSince1970: 200))
+    }
+
+    @Test func aQuietRefreshDropsWhatIsGoneWhileTheReaderIsDown() async {
+        let model = await scrolledModel()
+        backend.feeds = [{ page([friendCard("a", at: 90), friendCard("c", at: 70)]) }]
+        await model.refresh(quietly: true)
+        #expect(ids(model) == ["friend:a", "friend:c"])
+        #expect(!model.hasMore)
+    }
+
+    @Test func aQuietRefreshThatFailsPartwayChangesNothing() async {
+        let model = await scrolledModel()
+        backend.feeds = [{ page([friendCard("new", at: 99)], next: "d1") }]
+        await model.refresh(quietly: true)
+        model.setAtTop(true)
+        #expect(ids(model) == ["friend:a", "friend:b", "friend:c"])
+        #expect(model.toast == nil)
+    }
+
+    @Test func aForgottenFriendIsNotWaitingAtTheTopEither() async {
+        let model = await scrolledModel()
+        backend.feeds = [{ page([friendCard("new", at: 99), friendCard("a", at: 90)]) }]
+        await model.refresh(quietly: true)
+        await model.forget(friendID: "new")
+        model.setAtTop(true)
+        #expect(ids(model) == ["friend:a"])
+    }
+
     @Test func forgettingAFriendTakesEveryCardOfTheirsOutEvenOffline() async {
         backend.feeds = [{ page([friendCard("a"), boardCard("x", by: "a"), friendCard("b")]) }]
         let model = FriendsFeedModel(backend: backend)
@@ -264,15 +330,16 @@ private final class FakeFriends: FriendsBackend {
     @Test func marksEachRefreshSeenOnceWithItsOwnTime() async {
         backend.feeds = [{ page([], asOf: 100) }, { page([], asOf: 200) }]
         let model = FriendsFeedModel(backend: backend)
-        await model.markSeen()
+        await model.markSeen(asOf: nil)
         await model.refresh()
-        await model.markSeen()
-        await model.markSeen()
+        await model.markSeen(asOf: nil)
+        await model.markSeen(asOf: model.asOf)
+        await model.markSeen(asOf: model.asOf)
         await model.refresh()
         backend.seenFails = true
-        await model.markSeen()
+        await model.markSeen(asOf: model.asOf)
         backend.seenFails = false
-        await model.markSeen()
+        await model.markSeen(asOf: model.asOf)
 
         #expect(backend.seen.map(\.timeIntervalSince1970) == [100, 200, 200])
     }
@@ -303,6 +370,16 @@ private final class FakeFriends: FriendsBackend {
 
         #expect(model.phase == .notAvailable)
         #expect(model.boards.isEmpty)
+
+        await model.load()
+        #expect(model.phase == .notAvailable)
+        #expect(model.friend == Friend(id: "1", username: "", name: "", photoKey: nil, pronouns: nil))
+
+        backend.friendList = [maya]
+        backend.profiles = [{ FriendProfile(friend: maya, boards: []) }]
+        await model.load()
+        #expect(model.phase == .loaded)
+        #expect(model.friend == maya)
     }
 
     @Test func aFriendWhoChangedUsernameStillOpens() async {
@@ -375,6 +452,14 @@ private final class FakeFriends: FriendsBackend {
         await model.load()
         #expect(model.phase == .notAvailable)
         #expect(model.products.isEmpty)
+
+        await model.load()
+        #expect(model.phase == .notAvailable)
+        #expect(model.name.isEmpty)
+
+        backend.boards = [{ contents(["a"]) }]
+        await model.load()
+        #expect(model.phase == .loaded)
     }
 
     @Test func aFailedRefreshKeepsTheBoardAndAFailedFirstLoadCanBeRetried() async {

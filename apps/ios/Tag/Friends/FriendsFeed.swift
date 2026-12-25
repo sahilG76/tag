@@ -81,9 +81,9 @@ struct FeedPage: Equatable, Sendable {
 /// Where a product on Tag detail was seen: `From Maya's “Weekend market”`.
 struct FriendContext: Hashable, Sendable {
     let friend: Friend
-    let boardName: String
+    let board: FriendBoardName
 
-    var label: String { "From \(friend.firstName)'s “\(boardName)”" }
+    var label: String { "From \(friend.firstName)'s “\(board.name)”" }
 }
 
 // MARK: - From the API

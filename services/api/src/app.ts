@@ -20,6 +20,7 @@ import { profileSearchRoutes } from "./routes/profile-search.js";
 import { searchRoutes } from "./routes/search.js";
 import { tagRoutes } from "./routes/tags.js";
 import { tasteRoutes } from "./routes/taste.js";
+import { userProfileRoutes } from "./routes/user-profile.js";
 import { userSearchRoutes } from "./routes/user-search.js";
 import { usernameRoutes } from "./routes/usernames.js";
 import { CatalogWords, loadWordList } from "./spelling.js";
@@ -29,6 +30,7 @@ const SEARCHES_PER_MINUTE = 120;
 const SUGGESTIONS_PER_MINUTE = 60;
 const PROFILE_SEARCHES_PER_MINUTE = 120;
 const USER_SEARCHES_PER_MINUTE = 60;
+const USER_PROFILES_PER_MINUTE = 60;
 const FRIEND_REQUESTS_PER_HOUR = 30;
 const EXPLORE_PAGES_PER_MINUTE = 60;
 const IMPRESSION_BATCHES_PER_MINUTE = 60;
@@ -59,6 +61,8 @@ export interface AppDeps {
   profileSearchLimiter?: FixedWindowLimiter;
   /** Limits user searches per user. Defaults to 60 a minute. */
   userSearchLimiter?: FixedWindowLimiter;
+  /** Limits profiles opened per user. Defaults to 60 a minute. */
+  userProfileLimiter?: FixedWindowLimiter;
   /** Limits friend requests sent per user. Defaults to 30 an hour. */
   friendRequestLimiter?: FixedWindowLimiter;
   /** Limits Explore pages per user. Defaults to 60 a minute. */
@@ -87,6 +91,7 @@ export function createApp({
   suggestionsLimiter = new FixedWindowLimiter(SUGGESTIONS_PER_MINUTE, 60_000),
   profileSearchLimiter = new FixedWindowLimiter(PROFILE_SEARCHES_PER_MINUTE, 60_000),
   userSearchLimiter = new FixedWindowLimiter(USER_SEARCHES_PER_MINUTE, 60_000),
+  userProfileLimiter = new FixedWindowLimiter(USER_PROFILES_PER_MINUTE, 60_000),
   friendRequestLimiter = new FixedWindowLimiter(FRIEND_REQUESTS_PER_HOUR, 3_600_000),
   exploreLimiter = new FixedWindowLimiter(EXPLORE_PAGES_PER_MINUTE, 60_000),
   impressionsLimiter = new FixedWindowLimiter(IMPRESSION_BATCHES_PER_MINUTE, 60_000),
@@ -111,6 +116,7 @@ export function createApp({
   v1.route("/", friendRoutes({ db, auth }));
   v1.route("/", friendRequestRoutes({ db, auth, limiter: friendRequestLimiter }));
   v1.route("/", userSearchRoutes({ db, auth, limiter: userSearchLimiter }));
+  v1.route("/", userProfileRoutes({ db, auth, limiter: userProfileLimiter }));
   v1.route("/", tagRoutes({ db, auth }));
   v1.route("/", boardRoutes({ db, auth }));
   if (devRoutes) {

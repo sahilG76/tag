@@ -2,15 +2,18 @@ import DesignTokens
 import SwiftUI
 
 /// Board: one of your boards. View mode shows its Tags in Compact, Default or Wide with Add Tags floating below;
-/// the header switches who can see it, shares its link and enters edit mode, where Tags are dragged to reorder and
-/// ✕ takes one off the board.
+/// the header switches who can see it, shares its link and enters edit mode, where Tags are dragged to reorder, ✕ takes
+/// one off the board and the header can delete the board.
 struct BoardView: View {
     @State private var model: BoardModel
     @Environment(TagStore.self) private var tags
+    @Environment(\.dismiss) private var dismiss
     @State private var addingTags = false
+    @State private var confirmingDelete = false
     @AppStorage("layout.board") private var layout: GridLayout = .default
 
     private let backend: any BoardsBackend
+    private let boards: BoardsModel
     /// Told the board each time it changes, so Profile's board card stays current.
     private let changed: (BoardSummary) -> Void
     /// Opens the Explore tab, from the Add Tags picker.
@@ -37,6 +40,7 @@ struct BoardView: View {
             board: board, boards: boards, backend: backend, sharePrompt: sharePrompt, changes: changes
         ))
         self.backend = backend
+        self.boards = boards
         self.changed = changed
         self.browseExplore = browseExplore
     }
@@ -62,12 +66,19 @@ struct BoardView: View {
                 Task { await model.add(picked) }
             }
         }
+        .sheet(isPresented: $confirmingDelete, onDismiss: leaveIfDeleted) {
+            DeleteBoardSheet(board: model.board, boards: boards)
+        }
         .alert("Share with friends?", isPresented: $model.offersShare) {
             Button("Share with friends") { Task { await model.shareWithFriends() } }
             Button("Not now", role: .cancel) {}
         } message: {
             Text("Friends will see \(model.board.name) on your profile. You can make it private again anytime.")
         }
+    }
+
+    private func leaveIfDeleted() {
+        if boards.wasDeleted(model.board.id) { dismiss() }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -84,10 +95,15 @@ struct BoardView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
         }
-        if !model.isEditing && model.phase != .gone {
+        if model.isEditing {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Delete board", systemImage: "trash") { confirmingDelete = true }
+                    .tint(Theme.colors.redText)
+            }
+        } else if model.phase != .gone {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button("Edit board", systemImage: "pencil") { model.isEditing = true }
-                    .disabled(model.items.isEmpty)
+                    .disabled(model.phase != .loaded)
                 Button(model.board.visibility.toggleAccessibilityLabel, systemImage: model.board.visibility.symbolName) {
                     Task { await model.toggleVisibility() }
                 }
@@ -172,6 +188,40 @@ struct BoardView: View {
         } else if model.phase == .loaded, !model.items.isEmpty {
             FloatingCapsuleButton(title: "Add Tags", systemImage: "plus", fill: Theme.colors.lavender) {
                 addingTags = true
+            }
+        }
+    }
+}
+
+/// The confirm for deleting a board. It closes once the board is gone; a failed delete keeps the board and says so.
+private struct DeleteBoardSheet: View {
+    let board: BoardSummary
+    let boards: BoardsModel
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var deleting = false
+    @State private var failed = false
+
+    var body: some View {
+        DestructiveConfirmSheet(
+            title: "Delete \(board.name)?",
+            message: board.tagCount == 0 ? "This can't be undone." : "Its Tags stay in your Tags. This can't be undone.",
+            actionTitle: "Delete board",
+            isWorking: deleting,
+            error: failed ? "Couldn't delete the board — try again" : nil,
+            confirm: delete
+        )
+    }
+
+    private func delete() {
+        deleting = true
+        failed = false
+        Task {
+            if await boards.delete(board) {
+                dismiss()
+            } else {
+                deleting = false
+                failed = true
             }
         }
     }

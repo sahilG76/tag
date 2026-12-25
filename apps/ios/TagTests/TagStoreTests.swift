@@ -52,6 +52,15 @@ private final class FakeTaggingBackend: TaggingBackend, BoardsBackend {
         return boardList[index]
     }
 
+    func deleteBoard(_ boardID: String) async throws {
+        calls.append("deleteBoard \(boardID)")
+        try await step("deleteBoard")
+        boardList.removeAll { $0.id == boardID }
+        for (productID, tag) in saved {
+            saved[productID] = makeTag(id: tag.id, productID: productID, boardIDs: tag.boardIDs.filter { $0 != boardID })
+        }
+    }
+
     func moveBoard(_ boardID: String, after afterID: String?) async throws {}
 
     func board(_ boardID: String) async throws -> BoardContents {
@@ -182,6 +191,79 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         store.save(to: boards)
         await settleToast()
         dismissAll()
+    }
+
+    // MARK: - Deleting a board
+
+    @Test func aDeletedBoardIsNeverOfferedAgainAndItsTagsStay() async {
+        await store.loadBoards()
+        await tag(to: [summer, desk])
+        backend.hold("boards")
+        let stale = Task { await store.loadBoards() }
+        await settle { backend.isWaiting("boards") }
+
+        #expect(await store.boards.delete(summer))
+        #expect(store.boardsPhase == .loaded(store.boards.boards))
+        #expect(store.boards.boards.map(\.id) == [desk.id])
+        backend.boardList = [summer, desk]
+        backend.release("boards")
+        await stale.value
+
+        #expect(store.boards.boards.map(\.id) == [desk.id])
+        #expect(store.isTagged(product()))
+        #expect(backend.saved["p1"]?.boardIDs == [desk.id])
+    }
+
+    @Test func aRetriedSaveLeavesOutABoardDeletedSince() async {
+        await store.loadBoards()
+        backend.failOnce = ["tag"]
+        store.tapTagButton(product(), source: .explore)
+        store.save(to: [summer, desk])
+        await settleToast()
+        let failure = store.toast
+        #expect(await store.boards.delete(summer))
+
+        failure?.retry?()
+        failure.map(store.dismissToast)
+        await settleToast()
+
+        #expect(backend.saved["p1"]?.boardIDs == [desk.id])
+        #expect(store.toast?.message == "Tagged to Desk setup")
+    }
+
+    @Test func aRetriedSaveToANewBoardNamesOnlyTheBoardsLeft() async {
+        await store.loadBoards()
+        backend.failOnce = ["createBoard"]
+        store.tapTagButton(product(), source: .explore)
+        store.saveToNewBoard(named: "Spring trip", with: [summer])
+        await settleToast()
+        let failure = store.toast
+        #expect(await store.boards.delete(summer))
+
+        failure?.retry?()
+        failure.map(store.dismissToast)
+        await settleToast()
+
+        #expect(backend.saved["p1"]?.boardIDs == ["new-Spring trip"])
+        #expect(store.toast?.message == "Tagged to Spring trip (new, private)")
+    }
+
+    @Test func aRetriedSaveLeavesOutItsNewBoardDeletedSince() async {
+        await store.loadBoards()
+        backend.failOnce = ["tag"]
+        store.tapTagButton(product(), source: .explore)
+        store.saveToNewBoard(named: "Spring trip", with: [desk])
+        await settleToast()
+        let failure = store.toast
+        let created = store.boards.boards.first { $0.name == "Spring trip" }
+        #expect(await store.boards.delete(created!))
+
+        failure?.retry?()
+        failure.map(store.dismissToast)
+        await settleToast()
+
+        #expect(backend.saved["p1"]?.boardIDs == [desk.id])
+        #expect(store.toast?.message == "Tagged to Desk setup")
     }
 
     // MARK: - Tag button

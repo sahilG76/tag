@@ -41,6 +41,8 @@ protocol BoardsBackend: Sendable {
     func createBoard(name: String) async throws -> BoardSummary
     /// Changes who can see a board and returns it after the change.
     func setVisibility(_ visibility: BoardVisibility, of boardID: String) async throws -> BoardSummary
+    /// Deletes a board; its Tags stay in Tags.
+    func deleteBoard(_ boardID: String) async throws
     /// Moves a board in the Custom order, right after `afterID`, or first when it is `nil`.
     func moveBoard(_ boardID: String, after afterID: String?) async throws
     /// Opens a board with every one of its Tags.
@@ -80,6 +82,14 @@ struct APIBoardsBackend: BoardsBackend {
         let value: Components.Schemas.PatchBoard.VisibilityPayload = visibility == .friends ? .friends : ._private
         switch try await client.patchBoard(path: .init(id: boardID), body: .json(.init(visibility: value))) {
         case .ok(let ok): return try BoardSummary(ok.body.json)
+        case .notFound: throw BoardsError.notFound
+        default: throw BoardsError.unexpectedResponse
+        }
+    }
+
+    func deleteBoard(_ boardID: String) async throws {
+        switch try await client.deleteBoard(path: .init(id: boardID)) {
+        case .noContent: return
         case .notFound: throw BoardsError.notFound
         default: throw BoardsError.unexpectedResponse
         }

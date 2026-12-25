@@ -2,13 +2,14 @@ import APIClient
 import Foundation
 import Observation
 
-/// Profile's Boards tab: the viewer's boards in Recent or Custom order, creating boards, switching who can see one,
-/// and reordering them in Custom order.
+/// Profile's Boards tab: the viewer's boards in Recent or Custom order, creating and deleting boards, switching who can
+/// see one, and reordering them in Custom order.
 ///
 /// It owns one ``LatestWrite`` per board for visibility, shared by the board card, the board's own screen and the
 /// "Share with friends?" prompt, so a board's visibility has one writer. Writes go one change at a time, sending the
 /// latest wanted value. Board moves are queued, and each is placed after the nearest board above it that isn't itself
-/// waiting to move, so the server ends in the order on screen. A failed write undoes only its own change.
+/// waiting to move, so the server ends in the order on screen. A failed write undoes only its own change. A deleted
+/// board never comes back, even from a fetch that started before the delete.
 @MainActor
 @Observable
 final class BoardsModel {
@@ -21,6 +22,8 @@ final class BoardsModel {
 
     /// The `UserDefaults` key for the chosen sort.
     static let sortKey = "profile.boardSort"
+    /// The longest board name the deleted toast shows whole, so the rest of it fits at every standard text size.
+    static let deletedNameLimit = 12
 
     private(set) var phase: Phase = .loading
     /// The order asked for.
@@ -31,6 +34,7 @@ final class BoardsModel {
 
     private var confirmedBoards: [BoardSummary] = []
     private var visibilities: [String: LatestWrite<BoardVisibility>] = [:]
+    private var idsAboveDeleted: [String: [String]] = [:]
 
     @ObservationIgnored private let backend: any BoardsBackend
     @ObservationIgnored private let defaults: UserDefaults
@@ -38,6 +42,7 @@ final class BoardsModel {
     @ObservationIgnored private var created: [BoardSummary] = []
     @ObservationIgnored private var moveQueue: [(boardID: String, previousNeighbor: String?)] = []
     @ObservationIgnored private var sendingMoves = false
+    @ObservationIgnored private var deletions: [String: Task<Bool, Never>] = [:]
 
     /// - Parameters:
     ///   - backend: The boards API.
@@ -120,7 +125,8 @@ final class BoardsModel {
         defaults.set(newSort.rawValue, forKey: Self.sortKey)
     }
 
-    private func apply(_ fetched: [BoardSummary], keepOrder: Bool, startVisibility: [String: Int]) {
+    private func apply(_ answer: [BoardSummary], keepOrder: Bool, startVisibility: [String: Int]) {
+        let fetched = answer.filter { !wasDeleted($0.id) }
         for board in fetched {
             if let writer = visibilities[board.id] {
                 writer.applyRead(board.visibility, startedAt: startVisibility[board.id] ?? -1)
@@ -155,11 +161,63 @@ final class BoardsModel {
     ///
     /// - Parameter board: The new board.
     func insert(created board: BoardSummary) {
-        guard !confirmedBoards.contains(where: { $0.id == board.id }) else { return }
+        guard !wasDeleted(board.id), !confirmedBoards.contains(where: { $0.id == board.id }) else { return }
         created.append(board)
         _ = visibilityWriter(for: board)
         confirmedBoards.insert(board, at: 0)
         phase = .loaded
+    }
+
+    // MARK: - Deleting
+
+    /// Deletes a board, then takes it out of the list. Its Tags stay in Tags.
+    ///
+    /// A board the server no longer has counts as deleted. On any other failure the board stays as it was.
+    ///
+    /// - Parameter board: The board to delete.
+    /// - Returns: Whether the board is gone.
+    func delete(_ board: BoardSummary) async -> Bool {
+        let deletion = Task { await sendDelete(of: board) }
+        deletions[board.id] = deletion
+        defer { deletions[board.id] = nil }
+        return await deletion.value
+    }
+
+    private func sendDelete(of board: BoardSummary) async -> Bool {
+        do {
+            try await backend.deleteBoard(board.id)
+        } catch BoardsError.notFound {
+        } catch {
+            return false
+        }
+        idsAboveDeleted[board.id] = confirmedBoards.prefix { $0.id != board.id }.map(\.id)
+        moveQueue.removeAll { $0.boardID == board.id }
+        confirmedBoards.removeAll { $0.id == board.id }
+        toast = .success(Self.deletedMessage(board))
+        return true
+    }
+
+    /// The toast after a board is deleted, with a long name cut short so it fits two lines at every standard text size.
+    ///
+    /// - Parameter board: The deleted board.
+    /// - Returns: e.g. `Deleted Living room… Its Tags are still in your Tags.`, or only the first part for an empty board.
+    static func deletedMessage(_ board: BoardSummary) -> String {
+        guard board.tagCount > 0 else { return "Deleted \(board.name)" }
+        guard board.name.count > deletedNameLimit else { return "Deleted \(board.name). Its Tags are still in your Tags." }
+        let start = board.name.prefix(deletedNameLimit - 1).trimmingCharacters(in: .whitespaces)
+        return "Deleted \(start)… Its Tags are still in your Tags."
+    }
+
+    private func isGone(_ boardID: String) async -> Bool {
+        if let deletion = deletions[boardID] { return await deletion.value }
+        return wasDeleted(boardID)
+    }
+
+    /// Whether a board was deleted in this session, so nothing loaded or picked earlier brings it back.
+    ///
+    /// - Parameter boardID: The board.
+    func wasDeleted(_ boardID: String) -> Bool {
+        idsAboveDeleted[boardID] != nil
     }
 
     // MARK: - Visibility
@@ -194,7 +252,7 @@ final class BoardsModel {
             Analytics.capture(.boardVisibilityChanged, properties: ["visibility": answer.visibility.rawValue])
             return answer.visibility
         } failed: { [weak self] _, _ in
-            guard let self else { return }
+            guard let self, !wasDeleted(boardID) else { return }
             toast = .failure("Couldn't change who can see \(board.name) — try again")
             Task { await self.load() }
         }
@@ -219,7 +277,8 @@ final class BoardsModel {
     ///
     /// Moves are sent one at a time, each placed after the nearest board above it that isn't itself waiting to move,
     /// so the server ends in the order on screen. A failed move puts back only that board, after the neighbor it had,
-    /// and shows a failure toast; later moves stay.
+    /// and shows a failure toast; later moves stay. A move of a board deleted meanwhile is dropped, and one placed after
+    /// a deleted board is sent again after the next one above it.
     ///
     /// - Parameters:
     ///   - source: The offsets of the boards being moved, as `onMove` gives them. Only one board moves at a time.
@@ -248,7 +307,13 @@ final class BoardsModel {
             do {
                 try await backend.moveBoard(move.boardID, after: after)
             } catch {
+                if await isGone(move.boardID) { continue }
+                let neighborGone = if let after { await isGone(after) } else { false }
                 guard !moveQueue.contains(where: { $0.boardID == move.boardID }) else { continue }
+                if neighborGone {
+                    moveQueue.insert(move, at: 0)
+                    continue
+                }
                 putBack(move.boardID, after: move.previousNeighbor)
                 toast = .failure("Couldn't save the new order — try again")
             }
@@ -270,7 +335,10 @@ final class BoardsModel {
     private func putBack(_ boardID: String, after neighbor: String?) {
         guard let index = confirmedBoards.firstIndex(where: { $0.id == boardID }) else { return }
         let board = confirmedBoards.remove(at: index)
-        let target = neighbor.flatMap { id in confirmedBoards.firstIndex(where: { $0.id == id }).map { $0 + 1 } } ?? 0
+        let candidates = neighbor.map { (idsAboveDeleted[$0] ?? []) + [$0] } ?? []
+        let target = candidates.reversed().lazy
+            .compactMap { id in self.confirmedBoards.firstIndex { $0.id == id } }
+            .first.map { $0 + 1 } ?? 0
         confirmedBoards.insert(board, at: target)
         orderVersion += 1
     }

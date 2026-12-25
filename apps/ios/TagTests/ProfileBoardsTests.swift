@@ -675,6 +675,86 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
         #expect(model.toast == nil)
     }
 
+    @Test func movingABoardThatIsDeletedMeanwhileShowsNoError() async {
+        let backend = FakeBackend()
+        backend.onBoards = { _ in ["a", "b", "c"].map { summary($0) } }
+        let moveGate = Gate()
+        backend.onMoveBoard = { _, _ in
+            await moveGate.wait()
+            throw BoardsError.notFound
+        }
+        let deleteGate = Gate()
+        backend.onDelete = { _ in await deleteGate.wait() }
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await model.load()
+
+        let move = Task { await model.move(fromOffsets: IndexSet(integer: 0), toOffset: 3) }
+        await eventually { backend.calls("moveBoard").count == 1 }
+        let deletion = Task { await model.delete(summary("a")) }
+        await eventually { backend.calls("delete").count == 1 }
+        moveGate.open()
+        deleteGate.open()
+        await move.value
+
+        #expect(await deletion.value)
+        #expect(model.boards.map(\.id) == ["b", "c"])
+        #expect(model.toast?.kind == .success)
+        #expect(backend.calls("moveBoard").count == 1)
+    }
+
+    @Test func aMoveAfterADeletedBoardGoesAfterTheNextOneLeft() async {
+        let backend = FakeBackend()
+        backend.onBoards = { _ in ["a", "b", "c", "d"].map { summary($0) } }
+        let gate = Gate()
+        backend.onMoveBoard = { _, after in
+            guard after == "c" else { return }
+            await gate.wait()
+            throw BoardsError.notFound
+        }
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await model.load()
+
+        let move = Task { await model.move(fromOffsets: IndexSet(integer: 0), toOffset: 3) }
+        await eventually { backend.calls("moveBoard").count == 1 }
+        #expect(await model.delete(summary("c")))
+        gate.open()
+        await move.value
+
+        #expect(model.boards.map(\.id) == ["b", "a", "d"])
+        #expect(backend.calls("moveBoard") == ["moveBoard a after c", "moveBoard a after b"])
+        #expect(model.toast?.kind == .success)
+    }
+
+    @Test func aFailedMoveGoesBackBelowTheNextBoardLeft() async {
+        let backend = FakeBackend()
+        backend.onBoards = { _ in ["a", "b", "c", "d"].map { summary($0) } }
+        let gate = Gate()
+        backend.onMoveBoard = { _, _ in
+            await gate.wait()
+            throw Failed()
+        }
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await model.load()
+
+        let move = Task { await model.move(fromOffsets: IndexSet(integer: 2), toOffset: 4) }
+        await eventually { backend.calls("moveBoard").count == 1 }
+        #expect(await model.delete(summary("b")))
+        gate.open()
+        await move.value
+
+        #expect(model.boards.map(\.id) == ["a", "c", "d"])
+        #expect(model.toast?.kind == .failure)
+    }
+
+    @Test(arguments: [
+        ("Summer linen", "Deleted Summer linen. Its Tags are still in your Tags."),
+        ("Living room ideas", "Deleted Living room… Its Tags are still in your Tags."),
+        (String(repeating: "W", count: 60), "Deleted WWWWWWWWWWW… Its Tags are still in your Tags."),
+    ])
+    func theDeletedToastShortensOnlyTheName(name: String, message: String) {
+        #expect(BoardsModel.deletedMessage(summary("a", name: name, count: 2)) == message)
+    }
+
     @Test func aBoardAlreadyGoneCountsAsDeleted() async {
         let backend = FakeBackend()
         backend.onBoards = { _ in [summary("a"), summary("b")] }

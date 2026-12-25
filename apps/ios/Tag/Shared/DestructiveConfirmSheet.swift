@@ -2,7 +2,7 @@ import DesignTokens
 import SwiftUI
 
 /// The confirm sheet for deleting something: what it deletes, a red button that waits while the delete runs, its error,
-/// and Cancel.
+/// and Cancel. The sheet is as tall as its content, and scrolls when that is taller than the screen.
 struct DestructiveConfirmSheet: View {
     let title: String
     let message: String
@@ -15,14 +15,26 @@ struct DestructiveConfirmSheet: View {
     let confirm: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var contentHeight: CGFloat = 280
 
     var body: some View {
+        ScrollView {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .presentationDetents([.height(contentHeight)])
+        .presentationBackground(Theme.colors.surface)
+        .interactiveDismissDisabled(isWorking)
+        .preferredColorScheme(.dark)
+    }
+
+    private var content: some View {
         VStack(spacing: Theme.Spacing.space3) {
             Text(title)
                 .font(Theme.Typography.heading.font)
                 .foregroundStyle(Theme.colors.text)
                 .multilineTextAlignment(.center)
-                .lineLimit(2)
                 .accessibilityAddTraits(.isHeader)
             Text(message)
                 .font(Theme.Typography.body.font)
@@ -53,10 +65,8 @@ struct DestructiveConfirmSheet: View {
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .disabled(isWorking)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(Theme.Spacing.space6)
-        .presentationDetents([.height(320)])
-        .presentationBackground(Theme.colors.surface)
-        .interactiveDismissDisabled(isWorking)
-        .preferredColorScheme(.dark)
+        .frame(maxWidth: .infinity)
     }
 }

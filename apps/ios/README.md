@@ -44,7 +44,7 @@ Signed out, the app shows Welcome; Continue with Google runs the [GoogleSignIn](
 
 Board edit's trash button deletes the board after `DestructiveConfirmSheet`, which Delete account uses too. The board leaves the list only once the API confirms; a failure shows in the sheet and keeps the board. `BoardsModel` remembers what was deleted, so a late fetch, search results or a retried save never bring it back.
 
-Profile search opens from the bar on either tab, over `GET /v1/me/search`: Your Tags, Your boards, then Recently viewed, which is all that shows before typing. It searches 250 ms after typing pauses, or at once on the keyboard's Search. A newer search drops the older one's late answer, and the results refresh in place after a Tag changes or a screen opened from them closes. Recently viewed is the last 12 products whose Tag detail was opened anywhere in the app, kept on the device per account (`viewed.recent.<id>`) until the account is deleted.
+Profile search opens from the bar on either tab, over `GET /v1/me/search`: Your Tags, Your boards, then Recently viewed, which is all that shows before typing. It searches 250 ms after typing pauses, or at once on the keyboard's Search. A newer search drops the older one's late answer, and the results refresh in place after a Tag changes or a screen opened from them closes. Recently viewed is the last 12 products whose Tag detail was opened anywhere in the app, kept on the device per account (`viewed.recent.<id>`) until the account is deleted. The bar shows from the first frame on both tabs, and goes only when there are no boards and no Tags.
 
 ## Deep links
 
@@ -68,7 +68,7 @@ Photos load from `<TAG_IMAGE_BASE_URL>/<key>/<width>.webp`: 360, 540 and 1080 px
 
 ## Crash and error reporting
 
-[Sentry](https://sahbuilds.sentry.io/projects/tag-ios/) (project `tag-ios`) reports crashes, errors, app hangs and traces, started in `Tag/App/Monitoring.swift`. The DSN comes from the `SENTRY_DSN` build setting through `Info.plist`. Release builds have it and report to `production`, keeping 10% of traces. No personal details are sent.
+[Sentry](https://sahbuilds.sentry.io/projects/tag-ios/) (project `tag-ios`) reports crashes, errors, app hangs and traces, started in `Tag/App/Monitoring.swift`. The DSN comes from the `SENTRY_DSN` build setting through `Info.plist`. Release builds have it and report to `production`, keeping 10% of traces. No personal details are sent. `TelemetryScrubber` strips every recorded request's query string and fragment, and replaces usernames and invite codes in paths, before anything is sent; an endpoint that puts something personal in its path needs a rule there.
 
 ## Product analytics
 

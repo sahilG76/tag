@@ -2,6 +2,7 @@ import Foundation
 import Observation
 
 /// The products whose Tag detail the account opened, newest first, kept only on this device.
+/// They never say whether they are tagged: ``TagStore`` does.
 @MainActor
 @Observable
 final class RecentlyViewed {
@@ -34,10 +35,12 @@ final class RecentlyViewed {
         defaults.removeObject(forKey: key(accountID))
     }
 
-    /// Puts a product first, replacing what was kept of it before.
+    /// Puts a product first, replacing what was kept of it before and leaving out whether it is tagged.
     ///
     /// - Parameter product: The product as it shows now.
     func add(_ product: ProductCard) {
+        var product = product
+        product.tagged = false
         products = Array(([product] + products.filter { $0.id != product.id }).prefix(Self.limit))
         if let key, let data = try? JSONEncoder().encode(products) { defaults.set(data, forKey: key) }
     }

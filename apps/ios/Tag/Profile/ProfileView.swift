@@ -2,7 +2,7 @@ import DesignTokens
 import SwiftUI
 
 /// The Profile tab's root: who you are, then your Boards and Tags behind centered Boards | Tags tabs.
-/// With no boards yet, Boards is the empty profile.
+/// With no boards yet, Boards is the empty profile. The search row shows on both, unless nothing is saved at all.
 struct ProfileView: View {
     @Environment(APIStore.self) private var api
     @Environment(BoardsModel.self) private var boards
@@ -212,25 +212,39 @@ struct ProfileScreen: View {
         .padding(.top, Theme.Spacing.space3)
     }
 
+    private var nothingSaved: Bool {
+        boards.phase == .loaded && boards.boards.isEmpty && tags.phase == .loaded && tags.tags.isEmpty
+    }
+
     // MARK: - Boards
+
+    private var boardsSearchRow: some View {
+        searchRow {
+            Button("New board", systemImage: "plus") { naming = true }
+        }
+    }
 
     @ViewBuilder private var boardsSection: some View {
         switch boards.phase {
         case .loading:
-            BoardsPlaceholderGrid(layout: boardsLayout)
+            BoardsPlaceholderGrid(layout: boardsLayout) { boardsSearchRow }
         case .failed:
+            boardsSearchRow
+                .padding(.horizontal, Theme.Spacing.space4)
             ProfileMessage(title: "Couldn't load your boards", message: "Check your connection and try again.", actionTitle: "Retry") {
                 Task { await boards.load() }
             }
         case .loaded where boards.boards.isEmpty:
+            if !nothingSaved {
+                boardsSearchRow
+                    .padding(.horizontal, Theme.Spacing.space4)
+            }
             EmptyProfileCard(startBoard: { naming = true }, browseExplore: browseExplore)
                 .padding(.top, Theme.Spacing.space6)
                 .padding(.bottom, 96)
         case .loaded:
             ScrollView {
-                searchRow {
-                    Button("New board", systemImage: "plus") { naming = true }
-                }
+                boardsSearchRow
                 boardsControls
                 LazyVGrid(
                     columns: Array(repeating: GridItem(.flexible(), spacing: boardsLayout.columnSpacing, alignment: .top), count: boardsLayout.columns),
@@ -280,30 +294,42 @@ struct ProfileScreen: View {
 
     // MARK: - Tags
 
+    private var tagsSearchRow: some View {
+        searchRow {
+            Button("Find new Tags in Explore", systemImage: "plus", action: browseExplore)
+        }
+    }
+
     @ViewBuilder private var tagsSection: some View {
         switch tags.phase {
         case .loading:
             ScrollView {
+                tagsSearchRow
                 MasonryGrid(items: PlaceholderCard.all, layout: tagsLayout, aspectRatio: \.aspectRatio) { _ in
                     ProductPhoto(image: nil, cdnWidth: tagsLayout.cdnWidth)
                         .clipShape(.rect(cornerRadius: Theme.Radius.md))
                 }
                 .padding(.top, 62)
+                .accessibilityElement()
+                .accessibilityLabel("Loading your Tags")
             }
             .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
             .scrollDisabled(true)
-            .accessibilityLabel("Loading your Tags")
         case .failed:
+            tagsSearchRow
+                .padding(.horizontal, Theme.Spacing.space4)
             ProfileMessage(title: "Couldn't load your Tags", message: "Check your connection and try again.", actionTitle: "Retry") {
                 Task { await tags.load() }
             }
         case .loaded where tags.tags.isEmpty:
+            if !nothingSaved {
+                tagsSearchRow
+                    .padding(.horizontal, Theme.Spacing.space4)
+            }
             ProfileMessage(title: "Nothing saved yet", message: "Tag products in Explore and they show up here.", actionTitle: "Browse Explore", action: browseExplore)
         case .loaded:
             ScrollView {
-                searchRow {
-                    Button("Find new Tags in Explore", systemImage: "plus", action: browseExplore)
-                }
+                tagsSearchRow
                 HStack(spacing: Theme.Spacing.space2) {
                     Text(tagsHint)
                         .font(Theme.Typography.caption.font)
@@ -336,11 +362,13 @@ struct ProfileScreen: View {
 }
 
 /// Board cards' shapes on `surface-raised` while the boards load.
-private struct BoardsPlaceholderGrid: View {
+private struct BoardsPlaceholderGrid<Header: View>: View {
     let layout: GridLayout
+    @ViewBuilder let header: Header
 
     var body: some View {
         ScrollView {
+            header
             LazyVGrid(
                 columns: Array(repeating: GridItem(.flexible(), spacing: layout.columnSpacing, alignment: .top), count: layout.columns),
                 spacing: layout.rowSpacing
@@ -358,10 +386,11 @@ private struct BoardsPlaceholderGrid: View {
                 }
             }
             .padding(.top, 62)
+            .accessibilityElement()
+            .accessibilityLabel("Loading your boards")
         }
         .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
         .scrollDisabled(true)
-        .accessibilityLabel("Loading your boards")
     }
 }
 

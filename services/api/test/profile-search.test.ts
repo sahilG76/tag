@@ -173,6 +173,36 @@ describe("GET /v1/me/search", () => {
     expect((await search("CAFÉ 🌴")).boards).toEqual(["Café looks 🌴"]);
   });
 
+  it("finds hyphenated words written apart, and the other way round", async () => {
+    for (const name of ["Off White", "Off-White", "V Neck", "V-Neck", "Luv necklaces"]) {
+      await createBoard(me, name);
+    }
+    for (const q of ["off-white", "off white", "OFF–WHITE"]) {
+      expect((await search(q)).boards.sort()).toEqual(["Off White", "Off-White"]);
+    }
+    expect((await search("v-neck")).boards.sort()).toEqual(["V Neck", "V-Neck"]);
+    expect((await search("v neck")).boards).toEqual(expect.arrayContaining(["V Neck", "V-Neck"]));
+  });
+
+  it("skips words of only punctuation next to a real one", async () => {
+    await createBoard(me, "Linen Shirt");
+    for (const q of ["linen - shirt", "linen & shirt", "+ linen | shirt"]) {
+      expect((await search(q)).boards).toEqual(["Linen Shirt"]);
+    }
+    expect((await search("linen 🌴")).boards).toEqual([]);
+  });
+
+  it.each(["हिन्दी किताब", "เสื้อผ้า", "น้ำ", "தமிழ்", "ガーデン", "עִבְרִית", "Ångström Türkçe"])(
+    "finds %s as typed, and by its first word",
+    async (name) => {
+      await createBoard(me, name);
+      await createBoard(me, "Desk setup");
+      expect((await search(name)).boards).toEqual([name]);
+      expect((await search(name.normalize("NFD"))).boards).toEqual([name]);
+      expect((await search(name.split(" ")[0] as string)).boards).toEqual([name]);
+    },
+  );
+
   it("takes wildcards literally", async () => {
     await tag(me, jacket);
     await tag(me, lamp);

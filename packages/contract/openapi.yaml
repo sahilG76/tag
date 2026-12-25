@@ -101,6 +101,8 @@ components:
     BoardItem:
       properties:
         addedAt:
+          description: When the Tag was added. On a friends-visible board, a Tag that was
+            already on another one keeps the time it was added there.
           format: date-time
           type: string
         product:
@@ -313,8 +315,10 @@ components:
     FeedPage:
       properties:
         asOf:
-          description: When the first page was read. Send it with `POST /v1/feed/seen`
-            once the viewer has seen the feed.
+          description: About 10 seconds before the first page was read, so a Tag still
+            being saved then is newer. Send it with `POST /v1/feed/seen` once
+            the viewer has seen the feed. Cards from those last seconds come
+            back unread once more.
           format: date-time
           type: string
         cards:
@@ -326,7 +330,8 @@ components:
             no activity."
           type: boolean
         nextCursor:
-          description: Pass as `cursor` for the next page. Null on the last page.
+          description: "Pass as `cursor` for the next page. Null on the last page. A card
+            can repeat on a later page: drop cards whose `id` is already shown."
           type:
             - string
             - "null"
@@ -1041,8 +1046,10 @@ components:
     Tag:
       properties:
         boards:
-          description: The viewer's boards this Tag is on, first added first. Empty means
-            "Not on a board".
+          description: The viewer's boards this Tag is on, by when it was added. A
+            friends-visible board picked while the Tag is already on another one
+            counts from when it was added to that one. Empty means "Not on a
+            board".
           items:
             $ref: "#/components/schemas/TagBoard"
           type: array

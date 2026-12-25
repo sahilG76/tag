@@ -86,13 +86,10 @@ const FeedPageSchema = z
       description:
         "About 10 seconds before the first page was read, so a Tag still being saved then is newer. Send it with `POST /v1/feed/seen` once the viewer has seen the feed. Cards from those last seconds come back unread once more.",
     }),
-    nextCursor: z
-      .string()
-      .nullable()
-      .openapi({
-        description:
-          "Pass as `cursor` for the next page. Null on the last page. A card can repeat on a later page: drop cards whose `id` is already shown.",
-      }),
+    nextCursor: z.string().nullable().openapi({
+      description:
+        "Pass as `cursor` for the next page. Null on the last page. A card can repeat on a later page: drop cards whose `id` is already shown.",
+    }),
   })
   .openapi("FeedPage");
 

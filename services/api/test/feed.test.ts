@@ -347,6 +347,67 @@ describe("Friends feed", () => {
       expect(card?.items).toHaveLength(1);
     });
 
+    it.each(["move", "add"])(
+      "don't count refiling a Tag between friends-visible boards as new (%s)",
+      async (how) => {
+        const first = await board(mark, "First", "friends");
+        const second = await board(mark, "Second", "friends");
+        await tag(mark, mug, [first]);
+        const tagId = await tag(mark, coat, [first]);
+        await settle();
+        const before = await feed();
+        await seen(before.asOf);
+
+        if (how === "move") {
+          const res = await call(mark, "PUT", `/tags/${tagId}/boards`, { boardIds: [second] });
+          expect(res.status).toBe(200);
+        } else {
+          await addToBoard(mark, second, tagId);
+          await call(mark, "DELETE", `/boards/${first}/items/${tagId}`);
+        }
+
+        const card = friendCard(await feed(), mark);
+        expect(card).toMatchObject({
+          unread: false,
+          activityAt: friendCard(before, mark)?.activityAt,
+        });
+        expect(card?.items.map((item) => [item.product.id, item.board.name])).toEqual([
+          [coat, "Second"],
+          [mug, "First"],
+        ]);
+      },
+    );
+
+    it("count a Tag moved from a private board as new, whatever its time there", async () => {
+      const secret = await board(mark, "Secret", "private");
+      const shared = await board(mark, "Shared", "friends");
+      await tag(mark, mug, [shared]);
+      const tagId = await tag(mark, coat, [secret]);
+      await settle();
+      await seen((await feed()).asOf);
+
+      const res = await call(mark, "PUT", `/tags/${tagId}/boards`, { boardIds: [shared] });
+      expect(res.status).toBe(200);
+      const card = friendCard(await feed(), mark);
+      expect(card?.unread).toBe(true);
+      expect(productsOn(card)).toEqual([coat, mug]);
+    });
+
+    it("don't carry a friends-visible time onto a private board", async () => {
+      const shared = await board(mark, "Shared", "friends");
+      const secret = await board(mark, "Secret", "private");
+      const tagId = await tag(mark, coat, [shared]);
+      await settle();
+      await addToBoard(mark, secret, tagId);
+      const rows = await db
+        .selectFrom("board_items")
+        .select(sql<boolean>`added_at > now() - interval '30 seconds'`.as("recent"))
+        .where("tag_id", "=", tagId)
+        .where("board_id", "=", secret)
+        .execute();
+      expect(rows).toEqual([{ recent: true }]);
+    });
+
     it("don't treat the Tags of a board that turns friends-visible as new", async () => {
       const visible = await board(mark, "Visible", "friends");
       await sharedAt(visible, "2026-01-01T00:00:00Z");

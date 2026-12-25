@@ -231,7 +231,7 @@ async function friendCardsAfter(
  * from what friends may see right now.
  *
  * A Tag counts from when it was added to the friends-visible board where friends could first see
- * it, so filing it on a second one changes nothing. Tags that became visible because their whole
+ * it, so filing it on a second one, or moving it to another, changes nothing. Tags that became visible because their whole
  * board was shared keep the time they were added and are not news: the shared-board card is.
  *
  * Every page counts only what was visible when the first one was read, so new activity doesn't

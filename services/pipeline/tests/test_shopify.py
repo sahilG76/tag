@@ -81,6 +81,104 @@ def test_normalizes_comma_separated_tags_and_sold_out_products() -> None:
     assert not product.available
 
 
+def colored(
+    option_values: list[str], *, linked: int | None = None, in_stock: list[str] | None = None, title: str = "Tee"
+) -> dict[str, object]:
+    return {
+        "id": 1,
+        "title": title,
+        "handle": "tee",
+        "options": [
+            {"name": "Size", "position": 1, "values": ["S"]},
+            {"name": "Color", "position": 2, "values": ["Black", "Red", "Green"]},
+        ],
+        "variants": [
+            {
+                "id": number,
+                "price": "20.00",
+                "option1": "S",
+                "option2": value,
+                "available": in_stock is None or value in in_stock,
+            }
+            for number, value in enumerate(option_values)
+        ],
+        "images": [
+            {"id": 9, "position": 2, "src": "https://cdn.shopify.com/back.jpg", "variant_ids": []},
+            {
+                "id": 8,
+                "position": 1,
+                "src": "https://cdn.shopify.com/front.jpg",
+                "variant_ids": [] if linked is None else [linked],
+            },
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("raw", "colors"),
+    [
+        (colored(["Washed Black", "Washed Black"]), ["black"]),
+        (colored(["Black", "Red"], linked=1), ["red"]),
+        (colored(["Black", "Red"], linked=1, in_stock=["Black"]), ["red"]),
+        (colored(["Black", "Red"], title="Tee - Red"), ["red"]),
+        (colored(["Black", "Red", "Green"], in_stock=["Black", "Green"]), ["black", "green"]),
+        (colored(["Black", "Aurora"], linked=1), []),
+        (colored([]), []),
+    ],
+)
+def test_a_product_has_the_color_its_main_photo_shows(raw: dict[str, object], colors: list[str]) -> None:
+    product = shopify.normalize(raw, "shop.example.com", "USD")
+
+    assert product is not None
+    assert product.colors == colors
+
+
+def test_the_color_option_wins_over_another_color_option() -> None:
+    raw = colored(["Slate"]) | {"options": [{"name": "Parent Color"}, {"name": "Colour"}]}
+    raw["variants"] = [{"id": 1, "price": "20.00", "option1": "Washed Black", "option2": "Slate", "available": True}]
+
+    product = shopify.normalize(raw, "shop.example.com", "USD")
+
+    assert product is not None
+    assert product.colors == ["gray"]
+
+
+@pytest.mark.parametrize("options", [None, "Color", [None], [{"name": 7}], [{"name": "Color"}] * 5])
+def test_odd_color_fields_never_make_a_product_invalid(options: object) -> None:
+    raw = colored(["Red"]) | {"options": options}
+    raw["variants"] = [{"id": "x", "price": "20.00", "option1": 5, "option2": ["Red"], "available": True}]
+    raw["images"] = [{"src": "https://cdn.shopify.com/front.jpg", "variant_ids": "all"}]
+
+    product = shopify.normalize(raw, "shop.example.com", "USD")
+
+    assert product is not None
+    assert product.problems("Example Goods") == []
+    assert product.colors == []
+
+
+def test_colors_leave_the_content_hash_and_stored_photos_alone() -> None:
+    raw = colored(["Black", "Red"], linked=1)
+    plain = raw | {"options": None, "images": [{"position": 1, "src": "https://cdn.shopify.com/front.jpg"}]}
+    linked = raw | {"images": [{"position": 1, "src": "https://cdn.shopify.com/front.jpg", "variant_ids": [1]}]}
+
+    before = shopify.normalize(plain, "shop.example.com", "USD")
+    after = shopify.normalize(linked, "shop.example.com", "USD")
+
+    assert before is not None and after is not None
+    assert (before.colors, after.colors) == ([], ["red"])
+    assert after.content_hash() == before.content_hash()
+    assert [image.model_dump() for image in after.images] == [
+        {"url": "https://cdn.shopify.com/front.jpg", "width": None, "height": None}
+    ]
+
+
+def test_the_content_hash_is_the_one_stored_before_colors() -> None:
+    product = shopify.normalize(FIXTURE["products"][0], "shop.example.com", "USD")
+
+    assert product is not None
+    assert product.content_hash() == "b9851e487af5e3b66a7128a3bc1b93c83e1729a1b814f0e2840fdee0aeb6815f"
+
+
 def test_a_product_without_an_id_is_dropped() -> None:
     assert shopify.normalize(FIXTURE["products"][3], "shop.example.com", "USD") is None
 

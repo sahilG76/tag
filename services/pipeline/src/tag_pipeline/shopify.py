@@ -11,6 +11,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, field_validator
 
+from tag_pipeline import colors
 from tag_pipeline.catalog import FeedImage, FeedProduct
 
 USER_AGENT = "TagCatalogBot/1.0 (+https://github.com/sahilG76/tag)"
@@ -34,6 +35,8 @@ _DEPARTMENTS = {
     "ladies": "women",
     "unisex": "unisex",
 }
+_COLOR_OPTION = re.compile(r"\bcolou?r(?:way)?s?\b", re.IGNORECASE)
+_MAX_OPTIONS = 3
 _GENDER_PREFIX = re.compile(r"^(?:.*\bgender\s*(?:=>|:|=|_|-)\s*)?(?P<value>.+)$")
 
 
@@ -48,8 +51,12 @@ class MalformedResponseError(ValueError):
 class _Variant(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    id: Any = None
     price: str | None = None
     available: bool | None = None
+    option1: Any = None
+    option2: Any = None
+    option3: Any = None
 
     @field_validator("price", mode="before")
     @classmethod
@@ -60,6 +67,7 @@ class _Variant(BaseModel):
 class _Image(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    variant_ids: Any = None
     src: str | None = None
     width: int | None = None
     height: int | None = None
@@ -76,6 +84,7 @@ class _Product(BaseModel):
     vendor: str | None = None
     product_type: str | None = None
     tags: list[str] | str = []
+    options: Any = None
     variants: list[_Variant] = []
     images: list[_Image] = []
 
@@ -364,6 +373,31 @@ def _tags(raw: list[str] | str) -> list[str]:
     return [tag.strip() for tag in items if tag.strip()]
 
 
+def _color_options(options: object) -> list[int]:
+    if not isinstance(options, list):
+        return []
+    names = [option.get("name") if isinstance(option, dict) else None for option in options[:_MAX_OPTIONS]]
+    found = [index for index, name in enumerate(names) if isinstance(name, str) and _COLOR_OPTION.search(name)]
+    return sorted(found, key=lambda index: str(names[index]).strip().lower() not in ("color", "colour"))
+
+
+def _colors(product: _Product, images: list[_Image], tags: list[str]) -> list[colors.Color]:
+    options = _color_options(product.options)
+
+    def names(variant: _Variant) -> list[str]:
+        values = [(variant.option1, variant.option2, variant.option3)[index] for index in options]
+        return [value for value in values if isinstance(value, str) and value.strip()]
+
+    named = [(variant, found) for variant in product.variants if (found := names(variant))]
+    main = next((image for image in images if image.src), None)
+    linked = main.variant_ids if main is not None and isinstance(main.variant_ids, list) else []
+    every = [found for _, found in named]
+    in_photo = [found for variant, found in named if variant.id is not None and variant.id in linked]
+    shown = next((found[0] for found in (every, in_photo) if len({value[0] for value in found}) == 1), None)
+    in_stock = [found for variant, found in named if variant.available]
+    return colors.of_product(product.title or "", tags, shown, in_stock)
+
+
 def normalize(raw: object, domain: str, currency: str) -> FeedProduct | None:
     """Normalize one raw `products.json` product.
 
@@ -400,6 +434,7 @@ def normalize(raw: object, domain: str, currency: str) -> FeedProduct | None:
         description=product.body_html or "",
         product_type=(product.product_type or "").strip(),
         tags=tags,
+        colors=_colors(product, images, tags),
     )
 
 

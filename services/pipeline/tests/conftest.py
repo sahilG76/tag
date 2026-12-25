@@ -1,10 +1,11 @@
 import os
 import secrets
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -60,3 +61,19 @@ def conn(database_url: str) -> Iterator[Connection]:
 def lock_conn(database_url: str) -> Iterator[Connection]:
     with psycopg.connect(database_url, autocommit=True) as connection:
         yield connection
+
+
+@pytest.fixture
+def tag_product(conn: Connection) -> Callable[[UUID], None]:
+    def tag(product_id: UUID) -> None:
+        user_id = uuid4()
+        conn.execute(
+            """
+            insert into "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+            values (%s, 'Someone', %s, true, now(), now())
+            """,
+            (user_id, f"{user_id}@example.com"),
+        )
+        conn.execute("insert into tags (user_id, product_id, source) values (%s, %s, 'detail')", (user_id, product_id))
+
+    return tag

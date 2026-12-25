@@ -59,6 +59,40 @@ def failed_validation(run: ImportRuns) -> tuple[int, float]:
     return failed, failed / total if total else 0.0
 
 
+@dataclass(frozen=True)
+class ProductCounts:
+    """How many of a source's stored products are shown.
+
+    Attributes:
+        shown: Listed products.
+        hidden: Products over the store cap or failing validation.
+        labeled: Shown products that have labels.
+    """
+
+    shown: int
+    hidden: int
+    labeled: int
+
+
+def product_counts(conn: Connection) -> dict[UUID, ProductCounts]:
+    """Count each source's shown, hidden and labeled products.
+
+    Args:
+        conn: Database connection.
+
+    Returns:
+        Counts by source id. Sources without products are missing.
+    """
+    rows = conn.execute(
+        """
+        select source_id, count(*) filter (where listed), count(*) filter (where not listed),
+               count(*) filter (where listed and label_version is not null)
+        from products group by source_id
+        """
+    ).fetchall()
+    return {source_id: ProductCounts(shown, hidden, labeled) for source_id, shown, hidden, labeled in rows}
+
+
 def recent_runs(conn: Connection, per_source: int) -> dict[UUID, list[ImportRuns]]:
     """Find each source's latest runs.
 

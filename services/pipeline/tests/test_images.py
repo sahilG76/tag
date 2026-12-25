@@ -699,3 +699,16 @@ def test_too_many_redirects_fail_the_product(db: Connection, source_id: UUID, sh
 
     assert report.failed == 1
     assert len(shop.requests) == images.MAX_REDIRECTS + 1
+
+
+def test_prune_keeps_the_photos_of_hidden_products(
+    db: Connection, source_id: UUID, store: FakeStore, shop: Shop, copy: Copy
+) -> None:
+    shop.files = {"https://cdn.example.com/a.jpg": photo(800, 1000)}
+    write_feed(db, source_id, [product("1", ["https://cdn.example.com/a.jpg"])])
+    copy()
+    db.execute("update products set listed = false")
+    db.execute("update stored_images set last_used_at = now() - interval '91 days'")
+
+    assert images.prune(db, store) == 0
+    assert len(store.objects) == len(images.MAIN_WIDTHS)

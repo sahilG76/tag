@@ -103,6 +103,12 @@ describe("username rules", () => {
     expect(candidates).toContain("jose.nunez");
   });
 
+  it("never suggests a reserved username", () => {
+    const candidates = usernameCandidates("!!", "Search");
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates).not.toContain("search");
+  });
+
   it("falls back to a generic root with no usable request or name", () => {
     const candidates = usernameCandidates("", "");
     expect(candidates.length).toBeGreaterThan(0);
@@ -204,6 +210,27 @@ describe("PUT /v1/me/username", () => {
       ).toBe(true);
     }
   });
+
+  it.each(["search", " @Search "])(
+    "refuses the reserved username %j as taken, on a new profile and on a change",
+    async (reserved) => {
+      const { app } = testApp(db, mock);
+      const client = await signIn(app);
+
+      const first = await putUsername(client, reserved);
+      expect(first.status).toBe(409);
+      const body = (await first.json()) as { error: string; suggestions: string[] };
+      expect(body.error).toBe("username_taken");
+      expect(body.suggestions.length).toBeGreaterThan(0);
+      expect(body.suggestions).not.toContain("search");
+      expect(await (await client.request("/v1/me")).json()).toMatchObject({ username: null });
+
+      const username = uniqueUsername();
+      expect((await putUsername(client, username)).status).toBe(201);
+      expect((await putUsername(client, reserved)).status).toBe(409);
+      expect(await (await client.request("/v1/me")).json()).toMatchObject({ username });
+    },
+  );
 
   it("changes any time, and frees the old username", async () => {
     const { app } = testApp(db, mock);
@@ -383,6 +410,19 @@ describe("GET /v1/usernames/{username}/available", () => {
       .where("username", "in", body.suggestions)
       .execute();
     expect(taken).toEqual([]);
+  });
+
+  it("reports a reserved username as taken, with free suggestions", async () => {
+    const { app } = testApp(db, mock);
+    const client = await signIn(app);
+
+    const body = (await (await checkUsername(client, "Search")).json()) as {
+      suggestions: string[];
+    };
+
+    expect(body).toMatchObject({ username: "search", available: false, reason: "taken" });
+    expect(body.suggestions.length).toBeGreaterThan(0);
+    expect(body.suggestions).not.toContain("search");
   });
 
   it("reports your own username as available", async () => {

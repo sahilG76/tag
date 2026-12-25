@@ -1160,7 +1160,8 @@ components:
           type: boolean
         reason:
           description: "Why it isn't available: `invalid` breaks the 3–20 `a–z 0–9 . _`
-            rule, `taken` belongs to someone else. Null when available."
+            rule, `taken` belongs to someone else or is reserved. Null when
+            available."
           enum:
             - invalid
             - taken
@@ -2576,7 +2577,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UsernameError"
-          description: Someone else has the username.
+          description: Someone else has the username, or it is reserved.
         "422":
           content:
             application/json:

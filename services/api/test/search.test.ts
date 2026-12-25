@@ -141,7 +141,13 @@ describe("search routes", () => {
       title: string,
       price: number,
       department: string[],
-      extra: { listed?: boolean; label_ids?: string[]; brand?: string; product_type?: string } = {},
+      extra: {
+        listed?: boolean;
+        label_ids?: string[];
+        brand?: string;
+        product_type?: string;
+        colors?: string[];
+      } = {},
     ) => ({
       id: productId,
       source_id: sourceId,
@@ -156,6 +162,7 @@ describe("search routes", () => {
       listed: extra.listed ?? true,
       label_ids: extra.label_ids ?? [],
       product_type: extra.product_type ?? "",
+      colors: extra.colors ?? [],
     });
     await db
       .insertInto("products")
@@ -163,13 +170,18 @@ describe("search routes", () => {
         product(shirt, `${word} Linen Shirt`, 4500, ["men"], {
           label_ids: [styleLabel],
           product_type: "Shirts",
+          colors: ["black"],
         }),
-        product(dress, `${word} Linen Dress`, 12000, ["women"], { brand: "Ostra" }),
+        product(dress, `${word} Linen Dress`, 12000, ["women"], {
+          brand: "Ostra",
+          colors: ["black", "white"],
+        }),
         product(coat, `${word} Wool Coat`, 25000, ["unisex"], {
           label_ids: [renamedLabel],
+          colors: ["red"],
         }),
         product(tote, `${word} Canvas Tote`, 7500, ["men", "women"]),
-        product(scarf, `${word} Hidden Scarf`, 3000, ["men"], { listed: false }),
+        product(scarf, `${word} Hidden Scarf`, 3000, ["men"], { listed: false, colors: ["black"] }),
         product(loaferA, "Velvetine Tiebreak Loafer", 9000, ["men"], { label_ids: [tasteA] }),
         product(loaferB, "Velvetine Tiebreak Loafer", 9000, ["men"], { label_ids: [tasteB] }),
       ])
@@ -275,6 +287,32 @@ describe("search routes", () => {
     expect((await get(`/v1/search?q=${word}&dept=kids`)).status).toBe(400);
   });
 
+  it("filters by any of the picked colors, never matching products without one", async () => {
+    expect(ids(await search({ q: word, color: "black" })).sort()).toEqual([shirt, dress].sort());
+    expect(ids(await search({ q: word, color: "white,red" })).sort()).toEqual([dress, coat].sort());
+    expect(ids(await search({ q: word, color: "black,white", dept: "men" }))).toEqual([shirt]);
+    expect(ids(await search({ q: word, color: "green" }))).toEqual([]);
+    for (const color of ["teal", "black,", "Black", ""]) {
+      expect((await get(`/v1/search?q=${word}&color=${color}`)).status).toBe(400);
+      expect((await get(`/v1/search/count?q=${word}&color=${color}`)).status).toBe(400);
+    }
+  });
+
+  it("pages and corrects spelling the same with a color", async () => {
+    const all = ids(await search({ q: word, color: "black,red" }));
+    const first = await search({ q: word, color: "black,red", limit: "2" });
+    const second = await search({
+      q: word,
+      color: "black,red",
+      limit: "2",
+      cursor: first.nextCursor ?? "",
+    });
+    expect([...ids(first), ...ids(second)]).toEqual(all);
+    expect([first.total, second.total, second.nextCursor]).toEqual([3, 3, null]);
+    expect(ids(await search({ q: "qiullfaether", color: "red" }))).toEqual([coat]);
+    expect(await count({ q: "qiullfaether", color: "red" })).toBe(1);
+  });
+
   it("filters by a price range or a preset", async () => {
     expect(ids(await search({ q: word, price_min: "5000", price_max: "12000" })).sort()).toEqual(
       [dress, tote].sort(),
@@ -364,6 +402,7 @@ describe("search routes", () => {
             url: "https://search.example/spread",
             price_cents: brand === loud ? 100 : 200,
             currency: "USD",
+            colors: ["purple"],
           })),
         )
         .execute();
@@ -382,6 +421,7 @@ describe("search routes", () => {
       for (let i = 0; i + 10 <= 30; i++) {
         expect(loudIn(found.slice(i, i + 10))).toBeLessThanOrEqual(3);
       }
+      expect(await pages({ q: query, color: "purple,green" }, 24)).toEqual(found);
       expect(loudIn((await pages({ q: query, sort: "price_asc" }, 50)).slice(0, 40))).toBe(40);
     });
 
@@ -418,6 +458,8 @@ describe("search routes", () => {
     const combos: Record<string, string>[] = [
       { q: word },
       { q: word, dept: "men" },
+      { q: word, color: "black" },
+      { q: word, color: "white,red", dept: "women" },
       { q: word, price: "50_100" },
       { q: word, dept: "women", price_max: "20000" },
       { q: "quilfeather", dept: "men,unisex", price_min: "1000" },
@@ -479,6 +521,7 @@ describe("search routes", () => {
     expect(await storedSearches(q)).toBe(1);
 
     await search({ q, dept: "unisex" }, others[0]);
+    await search({ q, color: "red" }, others[0]);
     await search({ q, price: "200_plus" }, others[0]);
     await search({ q, price_min: "100" }, others[0]);
     await search({ q, sort: "newest" }, others[0]);

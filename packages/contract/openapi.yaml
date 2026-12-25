@@ -2765,6 +2765,21 @@ paths:
             example: men,unisex
             pattern: ^(men|women|unisex)(,(men|women|unisex))*$
             type: string
+        - description: "Colors to include, comma-separated: any of black, white, gray,
+            beige, brown, red, pink, orange, yellow, green, blue, purple,
+            multicolor. Matches the color in the product's main photo; products
+            whose color isn't known never match. Missing means all."
+          in: query
+          name: color
+          required: false
+          schema:
+            description: "Colors to include, comma-separated: any of black, white, gray,
+              beige, brown, red, pink, orange, yellow, green, blue, purple,
+              multicolor. Matches the color in the product's main photo;
+              products whose color isn't known never match. Missing means all."
+            example: black,gray
+            pattern: ^(black|white|gray|beige|brown|red|pink|orange|yellow|green|blue|purple|multicolor)(,(black|white|gray|beige|brown|red|pink|orange|yellow|green|blue|purple|multicolor))*$
+            type: string
         - description: "A Price preset: under $50, $50–$100, $100–$200 or $200 and up. Not
             with `price_min` or `price_max`."
           in: query
@@ -2897,6 +2912,21 @@ paths:
               unisex. Missing means all."
             example: men,unisex
             pattern: ^(men|women|unisex)(,(men|women|unisex))*$
+            type: string
+        - description: "Colors to include, comma-separated: any of black, white, gray,
+            beige, brown, red, pink, orange, yellow, green, blue, purple,
+            multicolor. Matches the color in the product's main photo; products
+            whose color isn't known never match. Missing means all."
+          in: query
+          name: color
+          required: false
+          schema:
+            description: "Colors to include, comma-separated: any of black, white, gray,
+              beige, brown, red, pink, orange, yellow, green, blue, purple,
+              multicolor. Matches the color in the product's main photo;
+              products whose color isn't known never match. Missing means all."
+            example: black,gray
+            pattern: ^(black|white|gray|beige|brown|red|pink|orange|yellow|green|blue|purple|multicolor)(,(black|white|gray|beige|brown|red|pink|orange|yellow|green|blue|purple|multicolor))*$
             type: string
         - description: "A Price preset: under $50, $50–$100, $100–$200 or $200 and up. Not
             with `price_min` or `price_max`."

@@ -3123,6 +3123,8 @@ export interface operations {
                 q: string;
                 /** @description Departments to include, comma-separated: any of men, women, unisex. Missing means all. */
                 dept?: string;
+                /** @description Colors to include, comma-separated: any of black, white, gray, beige, brown, red, pink, orange, yellow, green, blue, purple, multicolor. Matches the color in the product's main photo; products whose color isn't known never match. Missing means all. */
+                color?: string;
                 /** @description A Price preset: under $50, $50–$100, $100–$200 or $200 and up. Not with `price_min` or `price_max`. */
                 price?: "under_50" | "50_100" | "100_200" | "200_plus";
                 /** @description Lowest price in cents, inclusive. */
@@ -3196,6 +3198,8 @@ export interface operations {
                 q: string;
                 /** @description Departments to include, comma-separated: any of men, women, unisex. Missing means all. */
                 dept?: string;
+                /** @description Colors to include, comma-separated: any of black, white, gray, beige, brown, red, pink, orange, yellow, green, blue, purple, multicolor. Matches the color in the product's main photo; products whose color isn't known never match. Missing means all. */
+                color?: string;
                 /** @description A Price preset: under $50, $50–$100, $100–$200 or $200 and up. Not with `price_min` or `price_max`. */
                 price?: "under_50" | "50_100" | "100_200" | "200_plus";
                 /** @description Lowest price in cents, inclusive. */

@@ -16,19 +16,23 @@ import { healthRoutes } from "./routes/health.js";
 import { meRoutes } from "./routes/me.js";
 import { outRoutes } from "./routes/out.js";
 import { productRoutes } from "./routes/products.js";
+import { profileSearchRoutes } from "./routes/profile-search.js";
 import { searchRoutes } from "./routes/search.js";
 import { tagRoutes } from "./routes/tags.js";
 import { tasteRoutes } from "./routes/taste.js";
 import { userSearchRoutes } from "./routes/user-search.js";
 import { usernameRoutes } from "./routes/usernames.js";
+import { CatalogWords, loadWordList } from "./spelling.js";
 
 const USERNAME_CHECKS_PER_MINUTE = 60;
 const SEARCHES_PER_MINUTE = 120;
 const SUGGESTIONS_PER_MINUTE = 60;
+const PROFILE_SEARCHES_PER_MINUTE = 120;
 const USER_SEARCHES_PER_MINUTE = 60;
 const FRIEND_REQUESTS_PER_HOUR = 30;
 const EXPLORE_PAGES_PER_MINUTE = 60;
 const IMPRESSION_BATCHES_PER_MINUTE = 60;
+const WORD_LIST_LIFETIME_MS = 10 * 60_000;
 
 /** Dependencies the API is built from. */
 export interface AppDeps {
@@ -51,6 +55,8 @@ export interface AppDeps {
   searchLimiter?: FixedWindowLimiter;
   /** Limits search suggestions per user. Defaults to 60 a minute. */
   suggestionsLimiter?: FixedWindowLimiter;
+  /** Limits searches of the viewer's own boards and Tags per user. Defaults to 120 a minute. */
+  profileSearchLimiter?: FixedWindowLimiter;
   /** Limits user searches per user. Defaults to 60 a minute. */
   userSearchLimiter?: FixedWindowLimiter;
   /** Limits friend requests sent per user. Defaults to 30 an hour. */
@@ -79,11 +85,13 @@ export function createApp({
   usernameLimiter = new FixedWindowLimiter(USERNAME_CHECKS_PER_MINUTE, 60_000),
   searchLimiter = new FixedWindowLimiter(SEARCHES_PER_MINUTE, 60_000),
   suggestionsLimiter = new FixedWindowLimiter(SUGGESTIONS_PER_MINUTE, 60_000),
+  profileSearchLimiter = new FixedWindowLimiter(PROFILE_SEARCHES_PER_MINUTE, 60_000),
   userSearchLimiter = new FixedWindowLimiter(USER_SEARCHES_PER_MINUTE, 60_000),
   friendRequestLimiter = new FixedWindowLimiter(FRIEND_REQUESTS_PER_HOUR, 3_600_000),
   exploreLimiter = new FixedWindowLimiter(EXPLORE_PAGES_PER_MINUTE, 60_000),
   impressionsLimiter = new FixedWindowLimiter(IMPRESSION_BATCHES_PER_MINUTE, 60_000),
 }: AppDeps) {
+  const words = new CatalogWords(() => loadWordList(db), WORD_LIST_LIFETIME_MS);
   const v1 = new OpenAPIHono();
   v1.openAPIRegistry.registerComponent("securitySchemes", BEARER_AUTH, {
     type: "http",
@@ -97,7 +105,8 @@ export function createApp({
   v1.route("/", usernameRoutes({ db, auth, limiter: usernameLimiter }));
   v1.route("/", outRoutes({ db, auth }));
   v1.route("/", tasteRoutes({ db, auth }));
-  v1.route("/", searchRoutes({ db, auth, limiter: searchLimiter, suggestionsLimiter }));
+  v1.route("/", searchRoutes({ db, auth, words, limiter: searchLimiter, suggestionsLimiter }));
+  v1.route("/", profileSearchRoutes({ db, auth, words, limiter: profileSearchLimiter }));
   v1.route("/", exploreRoutes({ db, auth, limiter: exploreLimiter, impressionsLimiter }));
   v1.route("/", friendRoutes({ db, auth }));
   v1.route("/", friendRequestRoutes({ db, auth, limiter: friendRequestLimiter }));

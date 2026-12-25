@@ -791,6 +791,22 @@ components:
       required:
         - error
       type: object
+    ProfileSearchResults:
+      properties:
+        boards:
+          description: Matching boards, most recently changed first, at most 100.
+          items:
+            $ref: "#/components/schemas/Board"
+          type: array
+        tags:
+          description: Matching Tags, newest first, at most 100.
+          items:
+            $ref: "#/components/schemas/Tag"
+          type: array
+      required:
+        - tags
+        - boards
+      type: object
     PutTagBoards:
       properties:
         boardIds:
@@ -2387,6 +2403,61 @@ paths:
       summary: Start a profile photo upload
       tags:
         - me
+  /v1/me/search:
+    get:
+      description: The viewer's boards whose name, and Tags whose product title or
+        brand, contain every word of `q`, ignoring case, accents and
+        punctuation. When nothing does, misspelled words are corrected and
+        searched again. Owner only. Rate-limited per user.
+      operationId: searchMyProfile
+      parameters:
+        - description: The search text.
+          in: query
+          name: q
+          required: true
+          schema:
+            description: The search text.
+            example: linen
+            maxLength: 100
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileSearchResults"
+          description: The matching Tags and boards.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimited"
+          description: "Too many searches: wait `retryAfter` seconds."
+      security:
+        - bearerAuth: []
+      summary: Search the viewer's boards and Tags
+      tags:
+        - search
   /v1/me/tags:
     get:
       description: Every Tag the viewer saved, newest first, with the boards each is

@@ -187,6 +187,7 @@ export function testApp(
       | "usernameLimiter"
       | "searchLimiter"
       | "suggestionsLimiter"
+      | "profileSearchLimiter"
       | "userSearchLimiter"
       | "friendRequestLimiter"
       | "exploreLimiter"

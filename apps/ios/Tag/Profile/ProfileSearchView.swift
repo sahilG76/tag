@@ -15,13 +15,16 @@ struct ProfileSearchView: View {
     @State private var opened = false
     @FocusState private var typing: Bool
     @Binding private var layout: GridLayout
+    @Binding private var path: NavigationPath
 
     /// - Parameters:
     ///   - backend: The boards API.
     ///   - layout: The layout of Tags, shared with Profile's Tags tab.
-    init(backend: any BoardsBackend, layout: Binding<GridLayout>) {
+    ///   - path: Profile's navigation path, which results open on.
+    init(backend: any BoardsBackend, layout: Binding<GridLayout>, path: Binding<NavigationPath>) {
         _model = State(initialValue: ProfileSearchModel(backend: backend))
         _layout = layout
+        _path = path
     }
 
     var body: some View {
@@ -51,7 +54,6 @@ struct ProfileSearchView: View {
             }
             if model.phase != .start { Task { await model.refresh() } }
         }
-        .onDisappear { typing = false }
         .onChange(of: tags.revision) { Task { await model.refresh() } }
     }
 
@@ -93,6 +95,16 @@ struct ProfileSearchView: View {
         .scrollDismissesKeyboard(.immediately)
     }
 
+    private func result(opening value: some Hashable, @ViewBuilder label: () -> some View) -> some View {
+        Button {
+            typing = false
+            path.append(value)
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+    }
+
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
             .font(.custom(Theme.Typography.family, size: 20).weight(.bold))
@@ -117,10 +129,9 @@ struct ProfileSearchView: View {
             layout: layout,
             aspectRatio: { $0.product.image?.aspectRatio ?? ProductPhoto.fallbackAspectRatio }
         ) { tag in
-            NavigationLink(value: tag.product) {
+            result(opening: tag.product) {
                 SavedTagCardView(product: tag.product, layout: layout, caption: tag.whereLabel)
             }
-            .buttonStyle(.plain)
         }
     }
 
@@ -136,8 +147,7 @@ struct ProfileSearchView: View {
         sectionTitle("Your boards")
         LazyVStack(spacing: Theme.Spacing.space3) {
             ForEach(foundBoards) { board in
-                NavigationLink(value: board) { BoardRow(board: board) }
-                    .buttonStyle(.plain)
+                result(opening: board) { BoardRow(board: board) }
             }
         }
     }
@@ -150,7 +160,7 @@ struct ProfileSearchView: View {
             ScrollView(.horizontal) {
                 LazyHStack(spacing: Theme.Spacing.space2) {
                     ForEach(recentlyViewed.products) { product in
-                        NavigationLink(value: product) {
+                        result(opening: product) {
                             Color.clear
                                 .overlay { ProductPhoto(image: product.image, cdnWidth: .compact) }
                                 .containerRelativeFrame(.horizontal, count: 4, spacing: Theme.Spacing.space2)
@@ -159,7 +169,6 @@ struct ProfileSearchView: View {
                                 .clipShape(.rect(cornerRadius: Theme.Radius.md))
                                 .contentShape(.rect)
                         }
-                        .buttonStyle(.plain)
                         .accessibilityLabel(product.title)
                     }
                 }

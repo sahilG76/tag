@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DailyKeySet, FixedWindowLimiter } from "../src/rate-limit.js";
@@ -168,8 +169,8 @@ describe("search routes", () => {
         }),
         product(tote, `${word} Canvas Tote`, 7500, ["men", "women"]),
         product(scarf, `${word} Hidden Scarf`, 3000, ["men"], { listed: false }),
-        product(loaferA, "Velvetine Tiebreak Loafer", 9000, ["men"]),
-        product(loaferB, "Velvetine Tiebreak Loafer", 9000, ["men"]),
+        product(loaferA, "Velvetine Tiebreak Loafer", 9000, ["men"], { label_ids: [tasteA] }),
+        product(loaferB, "Velvetine Tiebreak Loafer", 9000, ["men"], { label_ids: [tasteB] }),
       ])
       .execute();
     await sql`
@@ -314,6 +315,59 @@ describe("search routes", () => {
     expect(ids(await search({ q: "velvetine loafer" }))).toEqual([loaferB, loaferA]);
     await setTaste({ [tasteA]: 2, [tasteB]: 1 });
     expect(ids(await search({ q: "velvetine loafer" }))).toEqual([loaferA, loaferB]);
+  });
+
+  it("spreads brands by relevance only, hiding nothing, unless the query names one", async () => {
+    const [query, loud] = ["brindlewick", "Quorvane"];
+    const spreadIds: string[] = Array.from({ length: 40 }, () => randomUUID());
+    const brandOf = new Map(
+      spreadIds.map((id, i) => [id, i < 20 ? loud : `Spread Brand ${i % 5}`] as const),
+    );
+    await db
+      .insertInto("products")
+      .values(
+        spreadIds.map((id) => ({
+          id,
+          source_id: sourceId,
+          external_id: id,
+          title:
+            brandOf.get(id) === loud
+              ? `${query} ${query} Vest`
+              : `${query} Long Wool Vest like ${loud}`,
+          brand: brandOf.get(id) as string,
+          store_name: "Search Test Supply",
+          url: "https://search.example/spread",
+          price_cents: brandOf.get(id) === loud ? 100 : 200,
+          currency: "USD",
+        })),
+      )
+      .execute();
+    const pages = async (params: Record<string, string>, limit: string) => {
+      const found: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const page: Results = await search({ ...params, limit, ...(cursor ? { cursor } : {}) });
+        expect(page.total).toBe(40);
+        found.push(...ids(page));
+        cursor = page.nextCursor;
+      } while (cursor);
+      return found;
+    };
+    const loudIn = (found: string[]) => found.filter((id) => brandOf.get(id) === loud).length;
+
+    const byRelevance = await pages({ q: query }, "7");
+    const inOnePage = await pages({ q: query }, "40");
+    const byPrice = await pages({ q: query, sort: "price_asc" }, "40");
+    const named = await search({ q: `${query} ${loud}`, limit: "40" });
+    await db.deleteFrom("products").where("id", "in", spreadIds).execute();
+
+    expect([...byRelevance].sort()).toEqual([...spreadIds].sort());
+    expect(byRelevance).toEqual(inOnePage);
+    for (let i = 0; i + 10 <= 25; i++) {
+      expect(loudIn(byRelevance.slice(i, i + 10))).toBeLessThanOrEqual(3);
+    }
+    expect(loudIn(byPrice.slice(0, 20))).toBe(20);
+    expect(loudIn(ids(named).slice(0, 20))).toBe(20);
   });
 
   it("pages with a cursor, and the count matches the total", async () => {

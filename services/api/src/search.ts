@@ -1,12 +1,14 @@
-import { type Expression, type RawBuilder, sql } from "kysely";
-import type { Db } from "./db.js";
+import { type Expression, type QueryCreator, type RawBuilder, sql } from "kysely";
+import { spreadBrands } from "./brand-spread.js";
+import type { Database, Db } from "./db.js";
+import { rankingConfig } from "./ranking-config.js";
 import {
   type ProductCard,
   productCardColumns,
   taggedProductIds,
   toProductCard,
 } from "./routes/product-card.js";
-import { decayedScore } from "./taste.js";
+import { brandKey, decayedScore } from "./taste.js";
 
 /** Departments a search can be narrowed to (Product Spec §4.5). */
 export const searchDepartments = ["men", "women", "unisex"] as const;
@@ -86,7 +88,7 @@ function hasSearchableWord(words: string[]) {
   return sql<boolean>`exists (select 1 from unnest(${sql.val(words)}::text[]) as query_word(word) where numnode(plainto_tsquery('english', query_word.word)) > 0)`;
 }
 
-function matchingProducts(db: Db, filters: SearchFilters) {
+function matchingProducts(db: QueryCreator<Database>, filters: SearchFilters) {
   return db
     .selectFrom("products")
     .where("products.listed", "=", true)
@@ -108,14 +110,14 @@ function relevance(q: string) {
 }
 
 function tasteScore(viewerId: string) {
-  return sql<number>`coalesce((
+  return sql<number>`case when products.label_ids = '{}' then 0 else coalesce((
     select sum(${decayedScore()} * product_labels.weight)
     from product_labels
     join user_taste on user_taste.user_id = ${viewerId}
       and user_taste.dim = 'label'
       and user_taste.dim_id = product_labels.label_id::text
     where product_labels.product_id = products.id
-  ), 0)`;
+  ), 0) end`;
 }
 
 /**
@@ -123,6 +125,8 @@ function tasteScore(viewerId: string) {
  * of the query must match, through full-text search or through trigram similarity for typos, and at
  * least one must be searchable: a query of only stop words or punctuation matches nothing. Relevance is `ts_rank` plus
  * trigram similarity rounded to 2 decimals, with the viewer's decayed label taste breaking ties.
+ * That order then has at most 3 products of one brand in any 10 while other brands match, unless the
+ * query names a matching brand or store.
  *
  * @param db - The database.
  * @param viewerId - The signed-in user, for `tagged` and the taste tie-break.
@@ -138,15 +142,93 @@ export async function searchProducts(
   sort: SearchSort,
   page: { offset: number; limit: number },
 ): Promise<SearchPage> {
+  const { rows, total } =
+    sort === "relevance"
+      ? await relevantPage(db, viewerId, filters, page)
+      : await sortedPage(db, filters, sort, page);
+  const tagged = await taggedProductIds(
+    db,
+    viewerId,
+    rows.map((row) => row.id),
+  );
+  return { products: rows.map((row) => toProductCard(row, tagged.has(row.id))), total };
+}
+
+function plainWords(text: string) {
+  return ` ${text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()} `;
+}
+
+function namesBrand(q: string, products: { brand: string | null; store_name: string }[]) {
+  const query = plainWords(q);
+  const names = new Set(products.flatMap(({ brand, store_name }) => [brand ?? "", store_name]));
+  return [...names].some((name) => name.trim() !== "" && query.includes(plainWords(name)));
+}
+
+async function relevantPage(
+  db: Db,
+  viewerId: string,
+  filters: SearchFilters,
+  page: { offset: number; limit: number },
+) {
+  const end = page.offset + page.limit;
+  const ranked = await db
+    .with("matches", (cte) =>
+      matchingProducts(cte, filters).select([
+        "products.id",
+        "products.brand",
+        "products.store_name",
+        brandKey().as("brandKey"),
+        relevance(filters.q).as("relevance"),
+        tasteScore(viewerId).as("taste"),
+      ]),
+    )
+    .selectFrom((eb) =>
+      eb
+        .selectFrom("matches")
+        .selectAll()
+        .select([
+          sql<string>`count(*) over ()`.as("total"),
+          sql<number>`row_number() over (partition by "brandKey" order by relevance desc, taste desc, id)`.as(
+            "place",
+          ),
+        ])
+        .as("placed"),
+    )
+    .select(["id", "brand", "store_name", "brandKey", "total"])
+    .where("place", "<=", end)
+    .orderBy("relevance", "desc")
+    .orderBy("taste", "desc")
+    .orderBy("id")
+    .execute();
+  const { brandLimit: limit, brandWindow: window } = rankingConfig.search;
+  const ordered = namesBrand(filters.q, ranked)
+    ? ranked
+    : spreadBrands(ranked, { limit, window, size: end });
+  const ids = ordered.slice(page.offset, end).map((row) => row.id);
+  const cards =
+    ids.length === 0
+      ? []
+      : await db.selectFrom("products").select(productCardColumns).where("id", "in", ids).execute();
+  const byId = new Map(cards.map((card) => [card.id, card]));
+  return {
+    rows: ids.flatMap((id) => byId.get(id) ?? []),
+    total: Number(ranked[0]?.total ?? 0),
+  };
+}
+
+async function sortedPage(
+  db: Db,
+  filters: SearchFilters,
+  sort: Exclude<SearchSort, "relevance">,
+  page: { offset: number; limit: number },
+) {
   let query = matchingProducts(db, filters)
     .select(productCardColumns.map((column) => `products.${column}` as const))
     .select(sql<string>`count(*) over ()`.as("total"));
-  if (sort === "relevance") {
-    query = query
-      .orderBy(relevance(filters.q), "desc")
-      .orderBy(tasteScore(viewerId), "desc")
-      .orderBy("products.id");
-  } else if (sort === "newest") {
+  if (sort === "newest") {
     query = query.orderBy("products.first_seen_at", "desc").orderBy("products.id", "desc");
   } else {
     query = query
@@ -157,13 +239,8 @@ export async function searchProducts(
       .orderBy("products.id");
   }
   const rows = await query.offset(page.offset).limit(page.limit).execute();
-  const tagged = await taggedProductIds(
-    db,
-    viewerId,
-    rows.map((row) => row.id),
-  );
   return {
-    products: rows.map((row) => toProductCard(row, tagged.has(row.id))),
+    rows,
     total: rows.length > 0 ? Number(rows[0]?.total) : await countProducts(db, filters),
   };
 }

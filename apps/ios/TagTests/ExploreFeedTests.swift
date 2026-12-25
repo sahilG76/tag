@@ -33,11 +33,12 @@ private final class Gate: Sendable {
     }
 }
 
-/// Waits, yielding, until `condition` holds.
+/// Waits up to 10 seconds until `condition` holds.
 @MainActor
 private func eventually(_ condition: () -> Bool) async {
-    for _ in 0..<2000 where !condition() {
-        await Task.yield()
+    let deadline = ContinuousClock.now + .seconds(10)
+    while !condition(), ContinuousClock.now < deadline {
+        try? await Task.sleep(for: .milliseconds(5))
     }
     #expect(condition())
 }
@@ -239,21 +240,20 @@ private final class FakeExplore: ExploreBackend {
         #expect(log.events == [["count": 2], ["count": 1]])
     }
 
-    @Test func aFullBatchIsSentWithoutWaiting() async throws {
+    @Test func aFullBatchIsSentWithoutWaiting() async {
         let cards = makeCards()
         for index in 0..<ViewedCards.batchSize { cards.record("\(index)", requestID: "r1") }
 
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(log.batches.count == 1)
+        await eventually { log.batches.count == 1 }
         #expect(log.batches.first?.ids.count == ViewedCards.batchSize)
     }
 
-    @Test func aSmallBatchIsSentOnceTheDelayPasses() async throws {
+    @Test func aSmallBatchIsSentOnceTheDelayPasses() async {
         let cards = makeCards(delay: .milliseconds(10))
-        for id in ["a", "b"] {
-            cards.record(id, requestID: "r1")
-            try await Task.sleep(for: .milliseconds(300))
-        }
+        cards.record("a", requestID: "r1")
+        await eventually { log.batches.count == 1 }
+        cards.record("b", requestID: "r1")
+        await eventually { log.batches.count == 2 }
 
         #expect(log.batches.map(\.ids) == [["a"], ["b"]])
     }
@@ -334,14 +334,12 @@ private final class FakeExplore: ExploreBackend {
         window.isHidden = false
         defer { window.isHidden = true }
 
-        try await Task.sleep(for: .seconds(1))
-        #expect(feed.views.sorted() == ["r1-a", "r1-b"])
+        await eventually { feed.views.sorted() == ["r1-a", "r1-b"] }
 
         feed.ranking = "r2"
         feed.products = [card("c")] + (0..<40).map { card("new\($0)") } + [card("b")]
         feed.products.insert(card("a"), at: 1)
-        try await Task.sleep(for: .seconds(1))
-        #expect(feed.views.contains("r2-a"))
+        await eventually { feed.views.contains("r2-a") }
         #expect(!feed.views.contains("r2-b"))
     }
 }

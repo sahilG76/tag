@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Add friends, skip only until friend requests exist: finishing onboarding without friends.
+/// Add friends: finishing onboarding, with or without requests sent.
 @MainActor
 @Observable
 final class AddFriendsModel {
@@ -25,10 +25,23 @@ final class AddFriendsModel {
         self.capture = capture
     }
 
+    /// The button's title: how many requests are out, or that the viewer goes on alone.
+    ///
+    /// - Parameters:
+    ///   - sent: Requests that show as Requested.
+    ///   - hasFriend: Whether the viewer accepted someone here.
+    static func continueTitle(sent: Int, hasFriend: Bool) -> String {
+        switch sent {
+        case 0: hasFriend ? "Continue" : "Continue without friends"
+        case 1: "Continue · 1 request sent"
+        default: "Continue · \(sent) requests sent"
+        }
+    }
+
     /// Marks onboarding done.
     ///
     /// - Returns: `true` when saved; otherwise the screen shows why.
-    func skip() async -> Bool {
+    func finish() async -> Bool {
         guard !isSaving else { return false }
         isSaving = true
         saveError = nil

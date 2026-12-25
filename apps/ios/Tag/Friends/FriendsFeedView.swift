@@ -16,26 +16,30 @@ enum FriendsRoute: Hashable {
     case profile(Friend)
     case board(FriendBoardName, owner: Friend)
     case product(ProductCard, from: FriendContext)
+    case requests
+    case addFriends
 }
 
 /// The Friends feed over a given API: a card per friend and per shared board, with its loading, empty and error states.
 ///
 /// The feed is read again each time the tab or the app comes back, and counts as seen once its cards are on screen.
 struct FriendsScreen: View {
-    private let backend: any FriendsBackend
+    private let backend: any FriendsBackend & FriendRequestsBackend
 
     @Environment(APIStore.self) private var api
     @Environment(TagStore.self) private var tags
     @Environment(\.scenePhase) private var scenePhase
     @State private var feed: FriendsFeedModel
+    @State private var requests: FriendRequestsModel
     @State private var path = NavigationPath()
     @State private var isTabShowing = false
     @State private var username: String?
 
     /// - Parameter backend: The friends API.
-    init(backend: any FriendsBackend) {
+    init(backend: any FriendsBackend & FriendRequestsBackend) {
         self.backend = backend
         _feed = State(initialValue: FriendsFeedModel(backend: backend))
+        _requests = State(initialValue: FriendRequestsModel(backend: backend))
     }
 
     var body: some View {
@@ -51,6 +55,7 @@ struct FriendsScreen: View {
             .navigationDestination(for: FriendsRoute.self, destination: destination)
         }
         .task { await feed.refresh(quietly: true) }
+        .task { await requests.load(quietly: true) }
         .task(id: seenKey) { await feed.markSeen() }
         .task { username = try? await APIAccountBackend(api: api).profile().username }
         .onAppear {
@@ -59,9 +64,14 @@ struct FriendsScreen: View {
         }
         .onDisappear { isTabShowing = false }
         .onChange(of: scenePhase) { old, new in
-            if new == .active, old != .active, isTabShowing { Task { await feed.refresh(quietly: true) } }
+            if new == .active, old != .active, isTabShowing {
+                Task { await feed.refresh(quietly: true) }
+                Task { await requests.load(quietly: true) }
+            }
         }
+        .onChange(of: requests.acceptedCount) { Task { await feed.refresh(quietly: true) } }
         .postingToasts(feed.toast, to: tags)
+        .postingToasts(requests.toast, to: tags)
     }
 
     /// The feed's time while the feed is in front of the viewer, else `nil`.
@@ -81,18 +91,57 @@ struct FriendsScreen: View {
             }
         case .product(let product, let context):
             TagDetailView(product: product, context: context)
+        case .requests:
+            FriendRequestsView(requests: requests)
+        case .addFriends:
+            FindFriendsView(backend: backend, requests: requests)
         }
     }
 
     private var header: some View {
-        Text("Friends")
-            .font(.custom(Theme.Typography.family, size: 28).weight(.bold))
-            .foregroundStyle(Theme.colors.text)
-            .accessibilityAddTraits(.isHeader)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .padding(.horizontal, Theme.Spacing.space6)
-            .padding(.top, Theme.Spacing.space6)
-            .padding(.bottom, Theme.Spacing.space4)
+        HStack(spacing: Theme.Spacing.space2) {
+            Text("Friends")
+                .font(.custom(Theme.Typography.family, size: 28).weight(.bold))
+                .foregroundStyle(Theme.colors.text)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if !requests.incoming.isEmpty { requestsPill }
+            NavigationLink(value: FriendsRoute.addFriends) {
+                Image(systemName: "person.badge.plus")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(Theme.colors.text)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Add friends")
+        }
+        .frame(minHeight: 44)
+        .padding(.leading, Theme.Spacing.space6)
+        .padding(.trailing, Theme.Spacing.space4)
+        .padding(.top, Theme.Spacing.space6)
+        .padding(.bottom, Theme.Spacing.space4)
+    }
+
+    private var requestsPill: some View {
+        NavigationLink(value: FriendsRoute.requests) {
+            HStack(spacing: Theme.Spacing.space2) {
+                Circle()
+                    .fill(Theme.colors.oliveText)
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                Text(requests.incoming.count == 1 ? "1 request" : "\(requests.incoming.count) requests")
+                    .font(.custom(Theme.Typography.family, size: 13).weight(.bold))
+                    .foregroundStyle(Theme.colors.text)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .background(Theme.colors.surface, in: .capsule)
+            .overlay { Capsule().strokeBorder(Theme.colors.lineStrong) }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder private var content: some View {
@@ -115,11 +164,21 @@ struct FriendsScreen: View {
                     )
                     .containerRelativeFrame(.vertical)
                 } else {
-                    QuietFeedCard(username: username)
+                    VStack(spacing: 14) {
+                        QuietFeedCard(username: username)
+                        ForEach(requests.outgoing) { PendingRequestRow(user: $0.user) }
+                    }
+                    .padding(.bottom, 96)
                 }
             }
             .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
-            .refreshable { await Task { await feed.refresh() }.value }
+            .refreshable {
+                await Task {
+                    async let lists: Void = requests.load(quietly: true)
+                    await feed.refresh()
+                    await lists
+                }.value
+            }
         }
     }
 
@@ -177,6 +236,15 @@ private struct QuietFeedCard: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 280)
             if let username { usernameRow(username) }
+            NavigationLink(value: FriendsRoute.addFriends) {
+                Text("Find friends by username")
+                    .font(.custom(Theme.Typography.family, size: 15).weight(.bold))
+                    .foregroundStyle(Theme.colors.text)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .overlay { Capsule().strokeBorder(Theme.colors.text, lineWidth: 1.5) }
+                    .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, Theme.Spacing.space6)
         .padding(.vertical, 28)
@@ -226,6 +294,30 @@ private struct QuietFeedCard: View {
         .padding(.vertical, Theme.Spacing.space2)
         .background(Theme.colors.ground, in: .rect(cornerRadius: Theme.Radius.md))
         .padding(.top, 6)
+    }
+}
+
+/// Someone who hasn't answered the viewer's request, under the empty feed.
+private struct PendingRequestRow: View {
+    let user: Friend
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProfileAvatar(name: user.name, photoKey: user.photoKey, size: 32)
+            Text("\(Text(user.name).bold()) hasn't accepted yet")
+                .font(.custom(Theme.Typography.family, size: 14))
+                .foregroundStyle(Theme.colors.text)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Requested")
+                .font(Theme.Typography.caption.font)
+                .foregroundStyle(Theme.colors.muted)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, Theme.Spacing.space3)
+        .background(Theme.colors.surface, in: .rect(cornerRadius: Theme.Radius.md))
+        .overlay { RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.colors.line) }
+        .accessibilityElement(children: .combine)
     }
 }
 

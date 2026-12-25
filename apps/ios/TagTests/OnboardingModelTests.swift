@@ -419,20 +419,20 @@ struct PickTasteModelTests {
 
 @MainActor
 struct AddFriendsModelTests {
-    @Test func skippingFinishesOnboarding() async {
+    @Test func continuingFinishesOnboarding() async {
         let backend = FakeAccountBackend()
         let log = EventLog()
         let model = AddFriendsModel(backend: backend, capture: log.capture)
-        #expect(await model.skip())
+        #expect(await model.finish())
         #expect(backend.updates.map(\.onboardingStep) == [.done])
         #expect(log.events.map(\.1) == [["step": "friends"]])
     }
 
-    @Test func aFailedSkipShowsARedInlineError() async {
+    @Test func aFailedContinueShowsARedInlineError() async {
         let backend = FakeAccountBackend()
         backend.updateResult = .failure(BackendFailure())
         let model = AddFriendsModel(backend: backend, capture: { _, _ in })
-        #expect(await model.skip() == false)
+        #expect(await model.finish() == false)
         #expect(model.saveError == AddFriendsModel.saveFailedMessage)
     }
 }

@@ -1,4 +1,4 @@
-import { sql } from "kysely";
+import { type Expression, type RawBuilder, sql } from "kysely";
 import type { Db } from "./db.js";
 
 const MIN_WORD_LENGTH = 4;
@@ -43,16 +43,54 @@ function sortedLetters(word: string): string {
   return [...word].sort().join("");
 }
 
+/**
+ * Reduces a name to its letters and digits, without accents, so "J.Crew" and "jcrew" compare equal.
+ *
+ * @param name - The name.
+ * @returns The folded name.
+ */
+export function foldName(name: string): string {
+  return name
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/**
+ * {@link foldName} in SQL.
+ *
+ * @param name - The name.
+ * @returns The expression.
+ */
+export function foldedName(name: Expression<string>): RawBuilder<string> {
+  return sql<string>`regexp_replace(lower(normalize(${name}, NFKD)), '[^[:alnum:]]+', '', 'g')`;
+}
+
+interface Candidate {
+  word: string;
+  distance: number;
+  swapped: boolean;
+  similarity: number;
+  count: number;
+}
+
 /** The words of the catalog, for correcting misspelled searches. */
 export class WordList {
   readonly #counts: ReadonlyMap<string, number>;
   readonly #protectedWords: ReadonlySet<string>;
+  readonly #names: ReadonlyMap<string, string>;
 
   /**
    * @param counts - How many products have each lowercase word.
    * @param protectedWords - Lowercase words that are never corrected, such as brand names.
+   * @param names - Lowercase brand and store names to search for, by {@link foldName}.
    */
-  constructor(counts: ReadonlyMap<string, number>, protectedWords: ReadonlySet<string>) {
+  constructor(
+    counts: ReadonlyMap<string, number>,
+    protectedWords: ReadonlySet<string>,
+    names: ReadonlyMap<string, string>,
+  ) {
+    this.#names = names;
     this.#counts = counts;
     this.#protectedWords = protectedWords;
   }
@@ -60,7 +98,8 @@ export class WordList {
   /**
    * Finds the catalog word a misspelled one most likely meant: at most 1 edit away for 4 or 5
    * letters and 2 for longer, where swapping two neighboring letters is 1 edit. Fewest edits wins,
-   * then trigram similarity, then the word more products have.
+   * then the same letters in another order, then trigram similarity, then the word more products have. A brand or store name written as one
+   * word gives that name.
    *
    * @param word - A lowercase word.
    * @returns The catalog word, or null when the word is known, too short or not close to any.
@@ -68,24 +107,28 @@ export class WordList {
   closest(word: string): string | null {
     if (word.length < MIN_WORD_LENGTH) return null;
     if (this.#counts.has(word) || this.#protectedWords.has(word)) return null;
+    const name = this.#names.get(foldName(word));
+    if (name) return name;
     const most = word.length < LONG_WORD_LENGTH ? 1 : 2;
     const wordTrigrams = trigrams(word);
     const letters = sortedLetters(word);
-    let best: { word: string; distance: number; similarity: number; count: number } | null = null;
+    let best: Candidate | null = null;
     for (const [candidate, count] of this.#counts) {
       if (candidate.length < MIN_WORD_LENGTH) continue;
       if (Math.abs(candidate.length - word.length) > most) continue;
       const distance = edits(word, candidate);
       if (distance > most) continue;
       const alike = similarity(wordTrigrams, trigrams(candidate));
-      if (alike < MIN_SIMILARITY && sortedLetters(candidate) !== letters) continue;
+      const swapped = sortedLetters(candidate) === letters;
+      if (alike < MIN_SIMILARITY && !swapped) continue;
       const closer = best
         ? best.distance - distance ||
+          Number(swapped) - Number(best.swapped) ||
           alike - best.similarity ||
           count - best.count ||
           (candidate < best.word ? 1 : -1)
         : 1;
-      if (closer > 0) best = { word: candidate, distance, similarity: alike, count };
+      if (closer > 0) best = { word: candidate, distance, swapped, similarity: alike, count };
     }
     return best?.word ?? null;
   }
@@ -105,14 +148,22 @@ export async function loadWordList(db: Db): Promise<WordList> {
     where products.listed and length(word) >= ${sql.lit(MIN_WORD_LENGTH)}
     group by word
   `.execute(db);
-  const names = await sql<{ word: string }>`
+  const protectedWords = await sql<{ word: string }>`
     select distinct word
     from (select distinct brand, store_name from products) as names,
       regexp_split_to_table(lower(concat_ws(' ', names.brand, names.store_name)), '[^[:alpha:]]+') as word
   `.execute(db);
+  const names = await sql<{ name: string }>`
+    select distinct lower(name) as name
+    from (select distinct brand, store_name from products where listed) as shown,
+      unnest(array[shown.brand, shown.store_name]) as name
+    where length(btrim(name)) >= ${sql.lit(MIN_WORD_LENGTH)}
+    order by name
+  `.execute(db);
   return new WordList(
     new Map(rows.map((row) => [row.word, row.count])),
-    new Set(names.rows.map((row) => row.word)),
+    new Set(protectedWords.rows.map((row) => row.word)),
+    new Map(names.rows.map((row) => [foldName(row.name), row.name])),
   );
 }
 

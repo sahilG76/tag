@@ -76,7 +76,7 @@ describe("search routes", () => {
       .where((eb) =>
         eb.or([
           eb("query", "like", `%${word}%`),
-          eb("query", "like", "%velvetine%"),
+          eb("query", "like", "%velvet%"),
           eb("query", "like", "%brindlewick%"),
           eb("query", "like", "%quilfeather%"),
           eb("query", "in", ["gossamerish", "gossamerih", "brambleton", "thornwick"]),
@@ -437,6 +437,41 @@ describe("search routes", () => {
         .where("query", "=", query)
         .executeTakeFirst()
     )?.searches ?? 0;
+
+  it("searches, counts and pages with the corrected words, and stores only those", async () => {
+    const typo = "qiullfaether";
+    const right = await search({ q: `${word} linen` });
+    const found = await search({ q: `${typo} linen` });
+    expect(found.total).toBe(2);
+    expect(ids(found)).toEqual(ids(right));
+    expect(await count({ q: `${typo} linen` })).toBe(2);
+    expect(await count({ q: `${typo} linen`, dept: "women" })).toBe(1);
+
+    const first = await search({ q: typo, limit: "3" });
+    const second = await search({ q: typo, limit: "3", cursor: first.nextCursor ?? "" });
+    expect([...ids(first), ...ids(second)]).toEqual(ids(await search({ q: word })));
+    expect(second.nextCursor).toBeNull();
+
+    const stored = await db
+      .selectFrom("search_queries")
+      .select("query")
+      .where("query", "like", `%${typo}%`)
+      .execute();
+    expect(stored).toEqual([]);
+    expect(await storedSearches(`${word} linen`)).toBe(1);
+  });
+
+  it("stores the right spelling of a typo that search tolerates by itself", async () => {
+    expect((await search({ q: "velvetne loafer" }, others[0])).total).toBe(2);
+    expect(await storedSearches("velvetne loafer")).toBe(0);
+    expect(await storedSearches("velvetine loafer")).toBeGreaterThan(0);
+  });
+
+  it("leaves a query alone when its words match but not together, or nothing is close", async () => {
+    expect((await search({ q: `${word} velvetine` })).total).toBe(0);
+    expect((await search({ q: "asdfgh" })).total).toBe(0);
+    expect(await count({ q: "asdfgh" })).toBe(0);
+  });
 
   it("counts each person once a day per query, for plain first-page searches only", async () => {
     const q = `${word} coat`;

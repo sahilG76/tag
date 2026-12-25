@@ -8,7 +8,7 @@ import {
   taggedProductIds,
   toProductCard,
 } from "./routes/product-card.js";
-import type { CatalogWords } from "./spelling.js";
+import { type CatalogWords, foldedName, foldName } from "./spelling.js";
 import { brandKey, decayedScore } from "./taste.js";
 
 /** Departments a search can be narrowed to (Product Spec §4.5). */
@@ -160,20 +160,11 @@ export async function searchProducts(
 }
 
 function foldedPhrases(q: string) {
-  const words = queryWords(q).map((word) =>
-    word
-      .normalize("NFKD")
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, ""),
-  );
+  const words = queryWords(q).map((word) => foldName(word));
   const phrases = words.flatMap((_, start) =>
     words.slice(start).map((_, length) => words.slice(start, start + length + 1).join("")),
   );
   return [...new Set(phrases)].filter(Boolean);
-}
-
-function folded(name: Expression<string>) {
-  return sql<string>`regexp_replace(lower(normalize(${name}, NFKD)), '[^[:alnum:]]+', '', 'g')`;
 }
 
 async function relevantPage(
@@ -206,7 +197,7 @@ async function relevantPage(
         .selectFrom("names")
         .select("name")
         .where(
-          sql<boolean>`${folded(sql.ref("name"))} = any(${sql.val(foldedPhrases(filters.q))}::text[])`,
+          sql<boolean>`${foldedName(sql.ref("name"))} = any(${sql.val(foldedPhrases(filters.q))}::text[])`,
         ),
     )
     .with("ranked", (cte) =>
@@ -310,15 +301,18 @@ export async function correctQuery(
 ): Promise<string | null> {
   const typed = queryWords(q);
   if (typed.length === 0) return null;
-  const word = sql.ref<string>("typed.word");
-  const { rows } = await sql<{ word: string }>`
-    select typed.word from unnest(${sql.val(typed)}::text[]) as typed(word)
-    where numnode(plainto_tsquery('english', typed.word)) > 0
-      and not exists (
-        select 1 from products
-        where products.listed and ${match === "search" ? matchesWord(word) : matchesText(word)}
-      )
-  `.execute(db);
+  const matches = match === "search" ? matchesWord : matchesText;
+  const { rows } = await sql<{ word: string }>`${sql.join(
+    [...new Set(typed)].map((item) => {
+      const word = sql.val(item);
+      return sql`
+        select ${word}::text as word
+        where numnode(plainto_tsquery('english', ${word})) > 0
+          and not exists (select 1 from products where products.listed and ${matches(word)})
+      `;
+    }),
+    sql` union all `,
+  )}`.execute(db);
   if (rows.length === 0) return null;
   const unknown = new Set(rows.map((row) => row.word));
   const list = await words.get();

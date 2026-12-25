@@ -403,6 +403,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search the viewer's boards and Tags
+         * @description The viewer's boards whose name, and Tags whose product title or brand, contain every word of `q`, ignoring case, accents and punctuation. When nothing does, misspelled words are corrected and searched again. Owner only. Rate-limited per user.
+         */
+        get: operations["searchMyProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/tags": {
         parameters: {
             query?: never;
@@ -1076,6 +1096,12 @@ export interface components {
         ProfileError: {
             /** @enum {string} */
             error: "profile_required" | "photo_not_found" | "name_required";
+        };
+        ProfileSearchResults: {
+            /** @description Matching boards, most recently changed first, at most 100. */
+            boards: components["schemas"]["Board"][];
+            /** @description Matching Tags, newest first, at most 100. */
+            tags: components["schemas"]["Tag"][];
         };
         PutTagBoards: {
             /** @description The viewer's boards to put the Tag on. Empty means Skip: Tags only. */
@@ -2729,6 +2755,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PhotoUnavailable"];
+                };
+            };
+        };
+    };
+    searchMyProfile: {
+        parameters: {
+            query: {
+                /** @description The search text. */
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The matching Tags and boards. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileSearchResults"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+            /** @description Too many searches: wait `retryAfter` seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
                 };
             };
         };

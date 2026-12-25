@@ -11,6 +11,11 @@ struct ProductCard: Identifiable, Hashable, Codable, Sendable {
     let available: Bool
     /// Whether the viewer had tagged it when it was loaded. ``TagStore`` holds any change since.
     var tagged = false
+
+    /// Everything but ``tagged``, which would be out of date once read back.
+    private enum CodingKeys: CodingKey {
+        case id, title, store, price, image, available
+    }
 }
 
 /// A product photo on the image CDN: its key, size and blurhash placeholder.

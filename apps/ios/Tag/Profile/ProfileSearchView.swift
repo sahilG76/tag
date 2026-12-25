@@ -12,6 +12,7 @@ struct ProfileSearchView: View {
     @Environment(RecentlyViewed.self) private var recentlyViewed
     @Environment(TagStore.self) private var tags
     @State private var model: ProfileSearchModel
+    @State private var opened = false
     @FocusState private var typing: Bool
     @Binding private var layout: GridLayout
 
@@ -43,11 +44,12 @@ struct ProfileSearchView: View {
         }
         .swipeBackWithHiddenBar()
         .onAppear {
-            if model.phase == .start {
+            guard opened else {
+                opened = true
                 typing = true
-            } else {
-                Task { await model.refresh() }
+                return
             }
+            if model.phase != .start { Task { await model.refresh() } }
         }
         .onChange(of: tags.revision) { Task { await model.refresh() } }
     }

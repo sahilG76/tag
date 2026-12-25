@@ -37,7 +37,7 @@ struct TagDetailView: View {
         .toolbarVisibility(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            recentlyViewed.add(product)
+            recentlyViewed.add(card)
             await load()
         }
         .onChange(of: detail?.card) { _, card in

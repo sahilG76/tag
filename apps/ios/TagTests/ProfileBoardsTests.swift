@@ -1187,9 +1187,20 @@ private final class OrderedServer {
         fresh.tagged = true
         recents.add(fresh)
         #expect(recents.products.count == RecentlyViewed.limit)
-        #expect(recents.products.prefix(3) == [fresh, product("14"), product("13")])
+        #expect(recents.products.prefix(3) == [product("10"), product("14"), product("13")])
         #expect(RecentlyViewed(accountID: "a", defaults: defaults).products == recents.products)
         #expect(RecentlyViewed(accountID: "b", defaults: defaults).products.isEmpty)
+    }
+
+    @Test func neverStoresWhetherAProductIsTagged() throws {
+        let defaults = isolatedDefaults()
+        var tagged = product("1")
+        tagged.tagged = true
+        RecentlyViewed(accountID: "a", defaults: defaults).add(tagged)
+
+        let stored = try #require(defaults.data(forKey: RecentlyViewed.keyPrefix + "a"))
+        #expect(!String(decoding: stored, as: UTF8.self).contains("tagged"))
+        #expect(RecentlyViewed(accountID: "a", defaults: defaults).products == [product("1")])
     }
 
     @Test func forgetsADeletedAccountOnly() {

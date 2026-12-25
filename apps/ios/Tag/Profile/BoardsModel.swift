@@ -22,7 +22,7 @@ final class BoardsModel {
 
     /// The `UserDefaults` key for the chosen sort.
     static let sortKey = "profile.boardSort"
-    /// The longest board name the deleted toast shows whole, so the rest of it always fits.
+    /// The longest board name the deleted toast shows whole, so the rest of it fits at every standard text size.
     static let deletedNameLimit = 12
 
     private(set) var phase: Phase = .loading
@@ -197,7 +197,7 @@ final class BoardsModel {
         return true
     }
 
-    /// The toast after a board is deleted, with a long name cut short so its two lines always fit.
+    /// The toast after a board is deleted, with a long name cut short so it fits two lines at every standard text size.
     ///
     /// - Parameter board: The deleted board.
     /// - Returns: e.g. `Deleted Living room… Its Tags are still in your Tags.`, or only the first part for an empty board.

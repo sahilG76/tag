@@ -10,8 +10,10 @@ struct ProductResultsGrid: View {
     let hasMore: Bool
     let loadMoreFailed: Bool
     let loadMore: () async -> Void
-    /// Told each product whose card was at least half on screen.
-    var viewed: (ProductCard) -> Void = { _ in }
+    /// The ranking a product came from, or `nil` when its views aren't logged.
+    var ranking: (ProductCard) -> String? = { _ in nil }
+    /// Told each product whose card is at least half on screen and its ranking, again when the ranking changes.
+    var viewed: (_ product: ProductCard, _ ranking: String) -> Void = { _, _ in }
 
     /// How many cards before the end the next page starts loading.
     private static let loadAhead = 8
@@ -24,8 +26,14 @@ struct ProductResultsGrid: View {
                     ProductCardView(product: product, layout: layout, source: source)
                 }
                 .buttonStyle(.plain)
-                .onScrollVisibilityChange(threshold: 0.5) { visible in
-                    if visible { viewed(product) }
+                .background {
+                    if let ranking = ranking(product) {
+                        Color.clear
+                            .onScrollVisibilityChange(threshold: 0.5) { visible in
+                                if visible { viewed(product, ranking) }
+                            }
+                            .id(ranking)
+                    }
                 }
                 .onAppear {
                     guard triggers.contains(product.id), !loadMoreFailed else { return }

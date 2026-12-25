@@ -37,19 +37,23 @@ final class SessionModel {
     @ObservationIgnored private let backend: any SessionBackend
     @ObservationIgnored private let identify: @MainActor (UUID) -> Void
     @ObservationIgnored private let resetAnalytics: @MainActor () -> Void
+    @ObservationIgnored private let forgetAccount: @MainActor (UUID) -> Void
 
     /// - Parameters:
     ///   - backend: The sign-in and `GET /v1/me` calls.
     ///   - identify: Links analytics to the signed-in user id.
     ///   - resetAnalytics: Starts a new anonymous analytics identity when the session is forgotten.
+    ///   - forgetAccount: Clears what this device keeps for an account once it is deleted.
     init(
         backend: any SessionBackend,
         identify: @escaping @MainActor (UUID) -> Void = Analytics.identify(userID:),
-        resetAnalytics: @escaping @MainActor () -> Void = Analytics.reset
+        resetAnalytics: @escaping @MainActor () -> Void = Analytics.reset,
+        forgetAccount: @escaping @MainActor (UUID) -> Void = { RecentSearches.forget(accountID: $0.uuidString) }
     ) {
         self.backend = backend
         self.identify = identify
         self.resetAnalytics = resetAnalytics
+        self.forgetAccount = forgetAccount
     }
 
     /// Resumes the stored session, if any: Welcome without one, the first incomplete step or the tabs with one.
@@ -114,6 +118,7 @@ final class SessionModel {
         do {
             switch try await backend.deleteAccount() {
             case .deleted, .unauthorized:
+                if let userID { forgetAccount(userID) }
                 if backend.tokens.read() != nil {
                     forgetSession()
                 } else {

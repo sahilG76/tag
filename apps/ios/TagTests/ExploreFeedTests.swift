@@ -1,5 +1,7 @@
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 
 @testable import Tag
 
@@ -133,6 +135,25 @@ private final class FakeExplore: ExploreBackend {
         #expect(!model.loadMoreFailed)
     }
 
+    @Test func viewedCardsAreLoggedBeforeEveryNewRanking() async {
+        backend.answers = [
+            { page("r1", ["a"], next: "c1") },
+            { page("r2", ["a"], next: "c2") },
+            { throw ExploreError.feedExpired },
+            { page("r3", ["b"]) },
+        ]
+        var pagesAskedBefore: [Int] = []
+        let model = ExploreFeedModel(backend: backend) { [backend] in pagesAskedBefore.append(backend.cursors.count) }
+
+        await model.loadIfNeeded()
+        await model.refresh()
+        await model.loadMore()
+
+        #expect(pagesAskedBefore == [0, 1, 3])
+        #expect(backend.cursors == [nil, nil, "c2", nil])
+        #expect(ids(model) == ["a", "b"])
+    }
+
     @Test func failedPageKeepsTheFeedAndRetries() async {
         backend.answers = [{ page("r1", ["a"], next: "c1") }, { throw Failed() }, { page("r1", ["b"]) }]
         let model = ExploreFeedModel(backend: backend)
@@ -195,8 +216,9 @@ private final class FakeExplore: ExploreBackend {
 
     private let log = Log()
 
-    private func makeCards() -> ViewedCards {
-        ViewedCards(delay: .seconds(60), send: { [log] ids, request in
+    private func makeCards(delay: Duration = .seconds(60)) -> ViewedCards {
+        ViewedCards(delay: delay, send: { [log] ids, request in
+            try await Task.sleep(for: .milliseconds(5))
             if log.fails { throw Failed() }
             log.batches.append((request, ids))
         }, capture: { [log] _, properties in log.events.append(properties) })
@@ -217,12 +239,45 @@ private final class FakeExplore: ExploreBackend {
         #expect(log.events == [["count": 2], ["count": 1]])
     }
 
-    @Test func aFullBatchIsSentWithoutWaiting() async {
+    @Test func aFullBatchIsSentWithoutWaiting() async throws {
         let cards = makeCards()
         for index in 0..<ViewedCards.batchSize { cards.record("\(index)", requestID: "r1") }
 
-        await eventually { log.batches.count == 1 }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(log.batches.count == 1)
         #expect(log.batches.first?.ids.count == ViewedCards.batchSize)
+    }
+
+    @Test func aSmallBatchIsSentOnceTheDelayPasses() async throws {
+        let cards = makeCards(delay: .milliseconds(10))
+        for id in ["a", "b"] {
+            cards.record(id, requestID: "r1")
+            try await Task.sleep(for: .milliseconds(300))
+        }
+
+        #expect(log.batches.map(\.ids) == [["a"], ["b"]])
+    }
+
+    @Test func flushingWaitsForABatchAlreadyOnItsWay() async {
+        let cards = makeCards()
+        cards.record("a", requestID: "r1")
+        let first = Task { await cards.flush() }
+        await Task.yield()
+        cards.record("b", requestID: "r1")
+        await cards.flush()
+
+        #expect(log.batches.flatMap(\.ids) == ["a", "b"])
+        await first.value
+    }
+
+    @Test func cancellingTheCallerStillSendsTheBatch() async {
+        let cards = makeCards()
+        cards.record("a", requestID: "r1")
+        let caller = Task { await cards.flush() }
+        caller.cancel()
+        await caller.value
+
+        #expect(log.batches.map(\.ids) == [["a"]])
     }
 
     @Test func aFailedBatchIsSentAgainLater() async {
@@ -235,5 +290,58 @@ private final class FakeExplore: ExploreBackend {
         await cards.flush()
 
         #expect(log.batches.map(\.ids) == [["a", "b"]])
+    }
+}
+
+@MainActor
+@Suite struct ProductResultsGridTests {
+    /// The feed on screen and what its grid reported.
+    @MainActor
+    @Observable
+    final class Feed {
+        var ranking = "r1"
+        var products = [card("a"), card("b")]
+        @ObservationIgnored var views: [String] = []
+    }
+
+    private struct Screen: View {
+        let feed: Feed
+
+        var body: some View {
+            ScrollView {
+                ProductResultsGrid(
+                    products: feed.products,
+                    layout: .default,
+                    source: .explore,
+                    hasMore: false,
+                    loadMoreFailed: false,
+                    loadMore: {},
+                    ranking: { _ in feed.ranking },
+                    viewed: { feed.views.append("\($1)-\($0.id)") }
+                )
+            }
+        }
+    }
+
+    @Test func cardsStillOnScreenCountAgainInANewRanking() async throws {
+        let feed = Feed()
+        let api = APIStore()
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(
+            rootView: Screen(feed: feed).environment(api).environment(TagStore.live(api: api, accountID: nil))
+        )
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        try await Task.sleep(for: .seconds(1))
+        #expect(feed.views.sorted() == ["r1-a", "r1-b"])
+
+        feed.ranking = "r2"
+        feed.products = [card("c")] + (0..<40).map { card("new\($0)") } + [card("b")]
+        feed.products.insert(card("a"), at: 1)
+        try await Task.sleep(for: .seconds(1))
+        #expect(feed.views.contains("r2-a"))
+        #expect(!feed.views.contains("r2-b"))
     }
 }

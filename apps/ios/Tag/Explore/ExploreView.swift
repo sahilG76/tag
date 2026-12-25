@@ -32,8 +32,9 @@ struct ExploreScreen: View {
     ///   - searchBackend: The search API.
     init(backend: any ExploreBackend, searchBackend: any SearchBackend) {
         self.searchBackend = searchBackend
-        _feed = State(initialValue: ExploreFeedModel(backend: backend))
-        _viewed = State(initialValue: ViewedCards(send: backend.recordViewed))
+        let viewed = ViewedCards(send: backend.recordViewed)
+        _viewed = State(initialValue: viewed)
+        _feed = State(initialValue: ExploreFeedModel(backend: backend) { await viewed.flush() })
     }
 
     var body: some View {
@@ -55,7 +56,7 @@ struct ExploreScreen: View {
         .postingToasts(feed.toast, to: tags)
         .onDisappear { Task { await viewed.flush() } }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { Task { await viewed.flush() } }
+            if phase != .active { BackgroundTime.run("Log viewed cards") { await viewed.flush() } }
         }
     }
 
@@ -111,10 +112,8 @@ struct ExploreScreen: View {
                 hasMore: feed.hasMore,
                 loadMoreFailed: feed.loadMoreFailed,
                 loadMore: { await feed.loadMore() },
-                viewed: { product in
-                    guard let requestID = feed.requestID(for: product.id) else { return }
-                    viewed.record(product.id, requestID: requestID)
-                }
+                ranking: { feed.requestID(for: $0.id) },
+                viewed: { viewed.record($0.id, requestID: $1) }
             )
         }
         .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)

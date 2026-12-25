@@ -20,8 +20,17 @@ final class RecentSearches {
     ///   - defaults: Where they are stored.
     init(accountID: String?, defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        key = accountID.map { Self.keyPrefix + $0 }
+        key = accountID.map(Self.key)
         queries = key.flatMap { defaults.stringArray(forKey: $0) } ?? []
+    }
+
+    /// Forgets a deleted account's searches on this device.
+    ///
+    /// - Parameters:
+    ///   - accountID: The deleted account.
+    ///   - defaults: Where they are stored.
+    static func forget(accountID: String, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key(accountID))
     }
 
     /// Puts a search first, dropping an earlier one that differs only in case.
@@ -37,6 +46,10 @@ final class RecentSearches {
     /// Forgets every search.
     func clear() {
         save([])
+    }
+
+    private static func key(_ accountID: String) -> String {
+        keyPrefix + accountID.lowercased()
     }
 
     private func without(_ query: String) -> [String] {

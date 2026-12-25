@@ -256,6 +256,18 @@ private let mens = SearchFilters(narrowing: .init(departments: [.men]))
         #expect(RecentSearches(accountID: "b", defaults: defaults).queries.isEmpty)
     }
 
+    @Test func deletingAnAccountForgetsOnlyItsSearches() {
+        let defaults = isolatedDefaults()
+        let deleted = UUID()
+        RecentSearches(accountID: deleted.uuidString.lowercased(), defaults: defaults).add("linen")
+        RecentSearches(accountID: "b", defaults: defaults).add("denim")
+
+        RecentSearches.forget(accountID: deleted.uuidString, defaults: defaults)
+
+        #expect(RecentSearches(accountID: deleted.uuidString.lowercased(), defaults: defaults).queries.isEmpty)
+        #expect(RecentSearches(accountID: "b", defaults: defaults).queries == ["denim"])
+    }
+
     @Test func removesOneOrAll() {
         let recents = RecentSearches(accountID: "a", defaults: isolatedDefaults())
         recents.add("linen")

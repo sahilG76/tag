@@ -29,14 +29,19 @@ final class ExploreFeedModel {
     private(set) var toast: TagStore.Toast?
 
     @ObservationIgnored private let backend: any ExploreBackend
+    @ObservationIgnored private let beforeRanking: () async -> Void
     @ObservationIgnored private var requestIDs: [String: String] = [:]
     @ObservationIgnored private var nextCursor: String?
     @ObservationIgnored private var moreTask: Task<Void, Never>?
     @ObservationIgnored private var refreshes = 0
     @ObservationIgnored private var generation = 0
 
-    init(backend: any ExploreBackend) {
+    /// - Parameters:
+    ///   - backend: The Explore API.
+    ///   - beforeRanking: Runs before each new ranking is asked for, to log the cards viewed so far.
+    init(backend: any ExploreBackend, beforeRanking: @escaping () async -> Void = {}) {
         self.backend = backend
+        self.beforeRanking = beforeRanking
     }
 
     /// The ranking a showing product came from, to log it as viewed.
@@ -60,6 +65,8 @@ final class ExploreFeedModel {
         if phase == .failed { phase = .loading }
         refreshes += 1
         let current = refreshes
+        await beforeRanking()
+        guard current == refreshes else { return }
         do {
             let page = try await backend.page(after: nil)
             guard current == refreshes else { return }
@@ -106,6 +113,8 @@ final class ExploreFeedModel {
                 } catch ExploreError.feedExpired where !restarted {
                     guard current == generation else { return }
                     restarted = true
+                    await beforeRanking()
+                    guard current == generation else { return }
                     page = try await backend.page(after: nil)
                 }
                 guard current == generation else { return }

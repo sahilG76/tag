@@ -21,7 +21,7 @@ final class ViewedCards {
     private var seen = Set<View>()
     private var waiting: [View] = []
     private var timer: Task<Void, Never>?
-    private var sending = false
+    private var sending: Task<Void, Never>?
 
     /// - Parameters:
     ///   - delay: How long a card waits for others before its batch is sent.
@@ -59,13 +59,18 @@ final class ViewedCards {
 
     /// Sends every waiting card now, one batch per ranking and at most ``batchLimit`` cards each.
     ///
-    /// A failed batch goes back to waiting and is sent with the next one.
+    /// Returns once they are logged or a batch failed; a failed batch goes back to waiting and is sent with the next
+    /// one. Cancelling the caller doesn't cancel the batches.
     func flush() async {
         timer?.cancel()
         timer = nil
-        guard !sending else { return }
-        sending = true
-        defer { sending = false }
+        let task = sending ?? Task { await sendWaiting() }
+        sending = task
+        await task.value
+    }
+
+    private func sendWaiting() async {
+        defer { sending = nil }
         while let requestID = waiting.first?.requestID {
             let batch = Array(waiting.filter { $0.requestID == requestID }.prefix(Self.batchLimit))
             let sent = Set(batch)

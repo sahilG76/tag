@@ -188,8 +188,14 @@ struct SessionModelTests {
         #expect(model.signInError == nil)
     }
 
-    private func signedIn(_ backend: FakeBackend, resets: @escaping @MainActor () -> Void = {}) async -> SessionModel {
-        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: resets)
+    private func signedIn(
+        _ backend: FakeBackend,
+        resets: @escaping @MainActor () -> Void = {},
+        forgetAccount: @escaping @MainActor (UUID) -> Void = { _ in }
+    ) async -> SessionModel {
+        let model = SessionModel(
+            backend: backend, identify: { _ in }, resetAnalytics: resets, forgetAccount: forgetAccount
+        )
         await model.restore()
         return model
     }
@@ -242,6 +248,23 @@ struct SessionModelTests {
         #expect(backend.store.token == "bearer")
         #expect(model.deleteAccountError == SessionModel.deleteAccountFailedMessage)
         #expect(resets == 0)
+    }
+
+    @Test func onlyDeletingTheAccountForgetsWhatTheDeviceKeepsForIt() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
+        var forgotten: [UUID] = []
+        let deleting = await signedIn(backend, forgetAccount: { forgotten.append($0) })
+        backend.deleteResult = .success(.refused)
+        await deleting.deleteAccount()
+        #expect(forgotten.isEmpty)
+        backend.deleteResult = .success(.deleted)
+        await deleting.deleteAccount()
+        #expect(forgotten == [userID])
+
+        backend.store.token = "bearer"
+        let signingOut = await signedIn(backend, forgetAccount: { forgotten.append($0) })
+        await signingOut.signOut()
+        #expect(forgotten == [userID])
     }
 
     @Test func aDeletionAnswered401ShowsWelcome() async {

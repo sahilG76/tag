@@ -3,7 +3,12 @@ import type { Auth } from "../auth/auth.js";
 import type { Db } from "../db.js";
 import { requireSession, type SessionEnv } from "../middleware/session.js";
 import type { FixedWindowLimiter } from "../rate-limit.js";
-import { isValidUsername, normalizeUsername, suggestUsernames } from "../usernames.js";
+import {
+  isReservedUsername,
+  isValidUsername,
+  normalizeUsername,
+  suggestUsernames,
+} from "../usernames.js";
 import {
   createRouter,
   defineRoute,
@@ -20,7 +25,7 @@ const UsernameAvailabilitySchema = z
     available: z.boolean(),
     reason: z.enum(["invalid", "taken"]).nullable().openapi({
       description:
-        "Why it isn't available: `invalid` breaks the 3–20 `a–z 0–9 . _` rule, `taken` belongs to someone else. Null when available.",
+        "Why it isn't available: `invalid` breaks the 3–20 `a–z 0–9 . _` rule, `taken` belongs to someone else or is reserved. Null when available.",
     }),
     suggestions: z.array(z.string()).openapi({
       description: "Up to 3 free usernames when this one isn't available; empty otherwise.",
@@ -95,7 +100,7 @@ export function usernameRoutes({ db, auth, limiter }: UsernameRoutesDeps) {
       .select("user_id")
       .where("username", "=", username)
       .executeTakeFirst();
-    if (owner && owner.user_id !== user.id) {
+    if (isReservedUsername(username) || (owner && owner.user_id !== user.id)) {
       const suggestions = await suggestUsernames(db, username, user.name);
       return c.json({ username, available: false, reason: "taken" as const, suggestions }, 200);
     }

@@ -720,6 +720,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/users/{username}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open someone's profile
+         * @description A friend's pronouns and friends-visible boards. Anyone else shows only name, username, photo and where a friend request stands. Case and a leading `@` are ignored. Rate-limited per user.
+         */
+        get: operations["getUserProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1322,6 +1342,25 @@ export interface components {
             /** @example maya */
             username: string;
         };
+        UserProfile: components["schemas"]["UserCard"] & {
+            /** @description Their friends-visible boards, most recently changed first. Empty when you aren't friends. */
+            boards: components["schemas"]["Board"][];
+            /**
+             * @description How you stand to them: `self` (your own profile as friends see it), `none` (Add), `requested` (Requested, can cancel; also after a silent decline), `incoming` (they asked you: Accept or Decline), `friend`.
+             * @enum {string}
+             */
+            connection: "self" | "none" | "requested" | "incoming" | "friend";
+            /**
+             * @description Display only. Null when not set, or when you aren't friends.
+             * @example she/her
+             */
+            pronouns: string | null;
+            /**
+             * Format: uuid
+             * @description The open request with `requested` or `incoming`, to cancel, accept or decline.
+             */
+            requestId: string | null;
+        };
         UserSearch: {
             /** @description Up to 20 people, an exact username first, then shortest usernames. Never you. */
             users: components["schemas"]["UserSearchResult"][];
@@ -1341,7 +1380,7 @@ export interface components {
         UsernameAvailability: {
             available: boolean;
             /**
-             * @description Why it isn't available: `invalid` breaks the 3–20 `a–z 0–9 . _` rule, `taken` belongs to someone else. Null when available.
+             * @description Why it isn't available: `invalid` breaks the 3–20 `a–z 0–9 . _` rule, `taken` belongs to someone else or is reserved. Null when available.
              * @enum {string|null}
              */
             reason: "invalid" | "taken" | null;
@@ -3113,7 +3152,7 @@ export interface operations {
                     "application/json": components["schemas"]["Unauthorized"];
                 };
             };
-            /** @description Someone else has the username. */
+            /** @description Someone else has the username, or it is reserved. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3788,6 +3827,73 @@ export interface operations {
                 };
             };
             /** @description Too many searches: wait `retryAfter` seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+        };
+    };
+    getUserProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                username: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profile, as much of it as you may see. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfile"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description Nobody has that username, or its owner is still on Make your profile. Your own profile opens either way. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+            /** @description Too many profiles opened: wait `retryAfter` seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

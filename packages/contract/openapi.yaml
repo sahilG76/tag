@@ -1213,6 +1213,47 @@ components:
         - name
         - photoKey
       type: object
+    UserProfile:
+      allOf:
+        - $ref: "#/components/schemas/UserCard"
+        - properties:
+            boards:
+              description: Their friends-visible boards, most recently changed first. Empty
+                when you aren't friends.
+              items:
+                $ref: "#/components/schemas/Board"
+              type: array
+            connection:
+              description: "How you stand to them: `self` (your own profile as friends see
+                it), `none` (Add), `requested` (Requested, can cancel; also
+                after a silent decline), `incoming` (they asked you: Accept or
+                Decline), `friend`."
+              enum:
+                - self
+                - none
+                - requested
+                - incoming
+                - friend
+              type: string
+            pronouns:
+              description: Display only. Null when not set, or when you aren't friends.
+              example: she/her
+              type:
+                - string
+                - "null"
+            requestId:
+              description: The open request with `requested` or `incoming`, to cancel, accept
+                or decline.
+              format: uuid
+              type:
+                - string
+                - "null"
+          required:
+            - connection
+            - requestId
+            - pronouns
+            - boards
+          type: object
     UserSearch:
       properties:
         users:
@@ -1255,7 +1296,8 @@ components:
           type: boolean
         reason:
           description: "Why it isn't available: `invalid` breaks the 3–20 `a–z 0–9 . _`
-            rule, `taken` belongs to someone else. Null when available."
+            rule, `taken` belongs to someone else or is reserved. Null when
+            available."
           enum:
             - invalid
             - taken
@@ -2763,7 +2805,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UsernameError"
-          description: Someone else has the username.
+          description: Someone else has the username, or it is reserved.
         "422":
           content:
             application/json:
@@ -3465,6 +3507,64 @@ paths:
       security:
         - bearerAuth: []
       summary: Find people by username
+      tags:
+        - friends
+  /v1/users/{username}:
+    get:
+      description: A friend's pronouns and friends-visible boards. Anyone else shows
+        only name, username, photo and where a friend request stands. Case and a
+        leading `@` are ignored. Rate-limited per user.
+      operationId: getUserProfile
+      parameters:
+        - in: path
+          name: username
+          required: true
+          schema:
+            example: maya
+            maxLength: 64
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfile"
+          description: The profile, as much of it as you may see.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotFound"
+          description: Nobody has that username, or its owner is still on Make your
+            profile. Your own profile opens either way.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimited"
+          description: "Too many profiles opened: wait `retryAfter` seconds."
+      security:
+        - bearerAuth: []
+      summary: Open someone's profile
       tags:
         - friends
 webhooks: {}

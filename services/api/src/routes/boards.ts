@@ -43,7 +43,8 @@ const BoardNameSchema = z
   .max(60)
   .openapi({ description: "Needn't be unique.", example: "Summer linen" });
 
-const BoardSchema = z
+/** A board as board lists show it. */
+export const BoardSchema = z
   .object({
     id: z.uuid(),
     name: z.string().openapi({ example: "Summer linen" }),
@@ -368,7 +369,13 @@ function boardItemsOfOwner(eb: ExpressionBuilder<Database, "boards">) {
     .whereRef("tags.user_id", "=", "boards.owner_id");
 }
 
-function boardColumns(eb: ExpressionBuilder<Database, "boards">) {
+/**
+ * The columns {@link toBoard} reads, with the Tag count and cover, for queries over `boards`.
+ *
+ * @param eb - The query's expression builder.
+ * @returns The selections.
+ */
+export function boardColumns(eb: ExpressionBuilder<Database, "boards">) {
   return [
     "boards.id",
     "boards.name",
@@ -405,7 +412,13 @@ interface BoardRow {
   }[];
 }
 
-function toBoard(row: BoardRow): Board {
+/**
+ * Shapes a row of {@link boardColumns} as a {@link BoardSchema}.
+ *
+ * @param row - The row.
+ * @returns The board.
+ */
+export function toBoard(row: BoardRow): Board {
   return {
     id: row.id,
     name: row.name,

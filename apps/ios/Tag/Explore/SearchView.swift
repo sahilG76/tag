@@ -27,7 +27,7 @@ struct SearchView: View {
             VStack(spacing: 0) {
                 HStack(spacing: Theme.Spacing.space2) {
                     backButton
-                    SearchBar(text: $model.text, typing: $typing) { Task { await model.submit() } }
+                    SearchBar(prompt: "Search products", text: $model.text, typing: $typing) { Task { await model.submit() } }
                 }
                 .padding(.leading, Theme.Spacing.space2)
                 .padding(.trailing, Theme.Spacing.space4)
@@ -255,54 +255,6 @@ struct SearchView: View {
         var filters = model.filters
         change(&filters)
         Task { await model.apply(filters) }
-    }
-}
-
-/// The search field, with ✕ once there is text. It keeps text exactly as typed.
-private struct SearchBar: View {
-    @Binding var text: String
-    /// Whether the field has the keyboard.
-    let typing: FocusState<Bool>.Binding
-    let submit: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Theme.colors.text)
-                .accessibilityHidden(true)
-            TextField("Search products", text: $text, prompt: Text("Search products").foregroundStyle(Theme.colors.muted))
-                .font(.custom(Theme.Typography.family, size: 15))
-                .foregroundStyle(Theme.colors.text)
-                .tint(Theme.colors.lavender)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .focused(typing)
-                .onSubmit(submit)
-            if !text.isEmpty {
-                Button {
-                    text = ""
-                    typing.wrappedValue = true
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .heavy))
-                        .foregroundStyle(Theme.colors.text)
-                        .frame(width: 26, height: 26)
-                        .background(Theme.colors.surfaceRaised, in: .circle)
-                        .frame(width: 40, height: 44)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, text.isEmpty ? 14 : 4)
-        .frame(maxWidth: .infinity)
-        .frame(height: 48)
-        .background(Theme.colors.surface, in: .capsule)
-        .overlay { Capsule().strokeBorder(Theme.colors.text, lineWidth: 1.5) }
     }
 }
 

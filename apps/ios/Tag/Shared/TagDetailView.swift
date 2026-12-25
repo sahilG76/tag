@@ -5,12 +5,14 @@ import SwiftUI
 /// Tag detail: the product's photos with its Tag button, price, department, fit note and View at [store].
 ///
 /// It opens with the card's photo, title and price, and fills in the rest once the product loads. The olive style label
-/// shows only while the product is tagged, and the product reloads once a new Tag is saved, to fetch it.
+/// shows only while the product is tagged, and the product reloads once a new Tag is saved, to fetch it. Opening it puts
+/// the product first in ``RecentlyViewed``, again with its fresh details once they load.
 struct TagDetailView: View {
     let product: ProductCard
 
     @Environment(APIStore.self) private var api
     @Environment(TagStore.self) private var tags
+    @Environment(RecentlyViewed.self) private var recentlyViewed
     @State private var model = TagDetailModel()
     @State private var storePage: StorePage?
 
@@ -34,7 +36,13 @@ struct TagDetailView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarVisibility(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
+        .task {
+            recentlyViewed.add(product)
+            await load()
+        }
+        .onChange(of: detail?.card) { _, card in
+            if let card { recentlyViewed.add(card) }
+        }
         .onChange(of: tags.savedTagID(for: product.id)) { _, tagID in
             if tagID != nil { Task { await load() } }
         }

@@ -4,8 +4,8 @@ import SwiftUI
 
 /// The app's three tabs on the system's floating tab bar: Friends, Explore and Profile. A deep link such as `tag://explore` selects a tab.
 ///
-/// It owns the app-wide ``TagStore`` and the ``BoardsModel`` it shares with Profile, so tagged state and boards start
-/// fresh with each session, and shows the save sheet and toasts over every tab.
+/// It owns the app-wide ``TagStore``, the ``BoardsModel`` it shares with Profile and the account's ``RecentlyViewed``
+/// products, so tagged state and boards start fresh with each session, and shows the save sheet and toasts over every tab.
 struct RootView: View {
     let initialTab: AppTab
 
@@ -18,8 +18,8 @@ struct RootView: View {
     }
 
     var body: some View {
-        Tabs(initialTab: initialTab) { [api, session] in
-            TagStore.live(api: api, accountID: session.userID?.uuidString.lowercased())
+        Tabs(initialTab: initialTab, accountID: session.userID?.uuidString.lowercased()) { [api] accountID in
+            TagStore.live(api: api, accountID: accountID)
         }
     }
 }
@@ -27,10 +27,12 @@ struct RootView: View {
 private struct Tabs: View {
     @State private var selection: AppTab
     @State private var tags: TagStore
+    @State private var recentlyViewed: RecentlyViewed
 
-    init(initialTab: AppTab, makeTags: () -> TagStore) {
+    init(initialTab: AppTab, accountID: String?, makeTags: (String?) -> TagStore) {
         _selection = State(initialValue: initialTab)
-        _tags = State(initialValue: makeTags())
+        _tags = State(initialValue: makeTags(accountID))
+        _recentlyViewed = State(initialValue: RecentlyViewed(accountID: accountID))
     }
 
     var body: some View {
@@ -54,6 +56,7 @@ private struct Tabs: View {
         .tint(Theme.colors.text)
         .environment(tags)
         .environment(tags.boards)
+        .environment(recentlyViewed)
         .tagging(tags)
         .preferredColorScheme(.dark)
         .onOpenURL { url in

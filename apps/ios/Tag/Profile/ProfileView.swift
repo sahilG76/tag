@@ -30,6 +30,10 @@ enum ProfileSection: String, CaseIterable, Identifiable {
 
 /// Profile's screen over a given boards API: the header, Boards | Tags, and the boards and Tags screens they open.
 struct ProfileScreen: View {
+    private enum Route: Hashable {
+        case search
+    }
+
     let backend: any BoardsBackend
     let browseExplore: () -> Void
 
@@ -86,6 +90,9 @@ struct ProfileScreen: View {
                 )
             }
             .navigationDestination(for: ProductCard.self) { TagDetailView(product: $0) }
+            .navigationDestination(for: Route.self) { _ in
+                ProfileSearchView(backend: backend, layout: $tagsLayout)
+            }
             .sheet(isPresented: $naming) {
                 NameBoardSheet { name in
                     guard let board = await boards.create(name: name) else { return false }
@@ -176,6 +183,35 @@ struct ProfileScreen: View {
         .sensoryFeedback(.selection, trigger: section)
     }
 
+    private func searchRow(@ViewBuilder add: () -> some View) -> some View {
+        HStack(spacing: 6) {
+            NavigationLink(value: Route.search) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 16, weight: .medium))
+                    Text(ProfileSearchView.prompt)
+                        .font(.custom(Theme.Typography.family, size: 15))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Theme.colors.muted)
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .background(Theme.colors.surface, in: .capsule)
+                .overlay { Capsule().strokeBorder(Theme.colors.lineStrong) }
+                .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            add()
+                .labelStyle(.iconOnly)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Theme.colors.text)
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+        }
+        .padding(.top, Theme.Spacing.space3)
+    }
+
     // MARK: - Boards
 
     @ViewBuilder private var boardsSection: some View {
@@ -192,6 +228,9 @@ struct ProfileScreen: View {
                 .padding(.bottom, 96)
         case .loaded:
             ScrollView {
+                searchRow {
+                    Button("New board", systemImage: "plus") { naming = true }
+                }
                 boardsControls
                 LazyVGrid(
                     columns: Array(repeating: GridItem(.flexible(), spacing: boardsLayout.columnSpacing, alignment: .top), count: boardsLayout.columns),
@@ -234,14 +273,8 @@ struct ProfileScreen: View {
             .accessibilityLabel("Sort: \(boards.sort.title)")
             Spacer()
             LayoutPicker(selection: $boardsLayout)
-            Button("New board", systemImage: "plus") { naming = true }
-                .labelStyle(.iconOnly)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(Theme.colors.text)
-                .frame(width: 44, height: 44)
-                .contentShape(.rect)
         }
-        .padding(.top, Theme.Spacing.space3)
+        .padding(.top, 10)
         .padding(.bottom, Theme.Spacing.space3)
     }
 
@@ -268,20 +301,18 @@ struct ProfileScreen: View {
             ProfileMessage(title: "Nothing saved yet", message: "Tag products in Explore and they show up here.", actionTitle: "Browse Explore", action: browseExplore)
         case .loaded:
             ScrollView {
+                searchRow {
+                    Button("Find new Tags in Explore", systemImage: "plus", action: browseExplore)
+                }
                 HStack(spacing: Theme.Spacing.space2) {
                     Text(tagsHint)
                         .font(Theme.Typography.caption.font)
                         .foregroundStyle(Theme.colors.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     LayoutPicker(selection: $tagsLayout)
-                    Button("Find new Tags in Explore", systemImage: "plus", action: browseExplore)
-                        .labelStyle(.iconOnly)
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(Theme.colors.text)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
                 }
-                .padding(.vertical, Theme.Spacing.space3)
+                .padding(.top, 10)
+                .padding(.bottom, Theme.Spacing.space3)
                 MasonryGrid(items: tags.tags, layout: tagsLayout, aspectRatio: { $0.product.image?.aspectRatio ?? ProductPhoto.fallbackAspectRatio }) { tag in
                     NavigationLink(value: tag.product) {
                         SavedTagCardView(product: tag.product, layout: tagsLayout, caption: tag.whereLabel)
@@ -403,5 +434,6 @@ private struct EmptyProfileCard: View {
         .environment(SessionModel(backend: APISessionBackend(api: api)))
         .environment(tags)
         .environment(tags.boards)
+        .environment(RecentlyViewed(accountID: nil))
         .preferredColorScheme(.dark)
 }

@@ -2,7 +2,7 @@ import APIClient
 import Foundation
 
 /// What a product card shows for one product.
-struct ProductCard: Identifiable, Hashable, Sendable {
+struct ProductCard: Identifiable, Hashable, Codable, Sendable {
     let id: String
     let title: String
     let store: String
@@ -14,7 +14,7 @@ struct ProductCard: Identifiable, Hashable, Sendable {
 }
 
 /// A product photo on the image CDN: its key, size and blurhash placeholder.
-struct ProductImage: Hashable, Sendable {
+struct ProductImage: Hashable, Codable, Sendable {
     let key: String
     let width: Int
     let height: Int

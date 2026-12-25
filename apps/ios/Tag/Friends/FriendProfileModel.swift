@@ -16,7 +16,7 @@ final class FriendProfileModel {
     }
 
     private(set) var phase: Phase = .loading
-    /// Who the profile is of, as last read.
+    /// Who the profile is of, as last read. Only the id is left once the profile isn't available.
     private(set) var friend: Friend
     private(set) var boards: [BoardSummary] = []
     private(set) var isUnfriending = false
@@ -42,7 +42,7 @@ final class FriendProfileModel {
             .joined(separator: " · ")
     }
 
-    /// Reads the profile. A failed refresh keeps what had loaded; only the latest of overlapping loads counts.
+    /// Reads the profile. A failed refresh keeps what had loaded, or that the profile isn't available; only the latest of overlapping loads counts.
     func load() async {
         if phase == .failed { phase = .loading }
         loads += 1
@@ -58,7 +58,7 @@ final class FriendProfileModel {
             showNotAvailable()
         } catch {
             guard current == loads, !Task.isCancelled, !TagAPI.isCancellation(error) else { return }
-            if phase != .loaded { phase = .failed }
+            if phase == .loading { phase = .failed }
         }
     }
 
@@ -67,6 +67,7 @@ final class FriendProfileModel {
     /// - Returns: Whether it ended; otherwise ``toast`` says it failed.
     func unfriend() async -> Bool {
         guard !isUnfriending else { return false }
+        let firstName = friend.firstName
         isUnfriending = true
         defer { isUnfriending = false }
         do {
@@ -75,12 +76,13 @@ final class FriendProfileModel {
             showNotAvailable()
             return true
         } catch {
-            toast = .failure("Couldn't unfriend \(friend.firstName) — try again")
+            toast = .failure("Couldn't unfriend \(firstName) — try again")
             return false
         }
     }
 
     private func showNotAvailable() {
+        friend = Friend(id: friend.id, username: "", name: "", photoKey: nil, pronouns: nil)
         boards = []
         phase = .notAvailable
     }
@@ -88,10 +90,12 @@ final class FriendProfileModel {
     /// Opens the profile by username, looking the friend up again when that username is no longer theirs, since
     /// usernames change any time (Q13).
     private func fetch() async throws -> FriendProfile {
-        do {
-            let profile = try await backend.profile(username: friend.username)
-            if profile.friend.id == friend.id { return profile }
-        } catch FriendsError.notAvailable {}
+        if !friend.username.isEmpty {
+            do {
+                let profile = try await backend.profile(username: friend.username)
+                if profile.friend.id == friend.id { return profile }
+            } catch FriendsError.notAvailable {}
+        }
         guard let renamed = try await backend.friends().first(where: { $0.id == friend.id }) else {
             throw FriendsError.notAvailable
         }

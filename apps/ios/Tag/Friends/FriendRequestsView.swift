@@ -5,8 +5,6 @@ import SwiftUI
 struct FriendRequestsView: View {
     let requests: FriendRequestsModel
 
-    @Environment(\.scenePhase) private var scenePhase
-
     var body: some View {
         ZStack {
             Theme.colors.ground.ignoresSafeArea()
@@ -15,9 +13,7 @@ struct FriendRequestsView: View {
         .navigationTitle("Friend requests")
         .navigationBarTitleDisplayMode(.inline)
         .task { await requests.load(quietly: true) }
-        .onChange(of: scenePhase) { old, new in
-            if new == .active, old != .active { Task { await requests.load(quietly: true) } }
-        }
+        .onReturnFromBackground { Task { await requests.load(quietly: true) } }
     }
 
     @ViewBuilder private var content: some View {

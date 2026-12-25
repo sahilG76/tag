@@ -37,7 +37,7 @@ final class FriendBoardModel {
         products.count == 1 ? "1 Tag" : "\(products.count) Tags"
     }
 
-    /// Reads the board and its Tags. A failed refresh keeps what had loaded; only the latest of overlapping loads counts.
+    /// Reads the board and its Tags. A failed refresh keeps what had loaded, or that the board isn't available; only the latest of overlapping loads counts.
     func load() async {
         if phase == .failed { phase = .loading }
         loads += 1
@@ -50,11 +50,12 @@ final class FriendBoardModel {
             phase = .loaded
         } catch FriendsError.notAvailable {
             guard current == loads else { return }
+            name = ""
             products = []
             phase = .notAvailable
         } catch {
             guard current == loads, !Task.isCancelled, !TagAPI.isCancellation(error) else { return }
-            if phase != .loaded { phase = .failed }
+            if phase == .loading { phase = .failed }
         }
     }
 }

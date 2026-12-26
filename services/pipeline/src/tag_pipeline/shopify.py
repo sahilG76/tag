@@ -381,7 +381,7 @@ def _color_options(options: object) -> list[int]:
     return sorted(found, key=lambda index: str(names[index]).strip().lower() not in ("color", "colour"))
 
 
-def _colors(product: _Product, images: list[_Image], tags: list[str]) -> list[colors.Color]:
+def _colors(product: _Product, images: list[_Image], tags: list[str], domain: str) -> list[colors.Color]:
     options = _color_options(product.options)
 
     def names(variant: _Variant) -> list[str]:
@@ -395,7 +395,8 @@ def _colors(product: _Product, images: list[_Image], tags: list[str]) -> list[co
     in_photo = [found for variant, found in named if variant.id is not None and variant.id in linked]
     shown = next((found[0] for found in (every, in_photo) if len({value[0] for value in found}) == 1), None)
     in_stock = [found for variant, found in named if variant.available]
-    return colors.of_product(product.title or "", tags, shown, in_stock)
+    own_names = [product.vendor or "", *domain.split(".")[:-1]]
+    return colors.of_product(product.title or "", tags, shown, in_stock, own_names)
 
 
 def normalize(raw: object, domain: str, currency: str) -> FeedProduct | None:
@@ -434,7 +435,7 @@ def normalize(raw: object, domain: str, currency: str) -> FeedProduct | None:
         description=product.body_html or "",
         product_type=(product.product_type or "").strip(),
         tags=tags,
-        colors=_colors(product, images, tags),
+        colors=_colors(product, images, tags, domain),
     )
 
 

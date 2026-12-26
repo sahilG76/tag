@@ -2,6 +2,7 @@
 
 Stores name colors their own way ("Spruce Green", "Espresso", "Washed Black"). A name maps by the known words in
 it; a name with none maps to nothing. Gold, silver and other metallics are known words that map to nothing.
+Washes, camo and phrases that only look like colors ("Stone Wash", "Pink Floyd", "Rose Print") are left out first.
 """
 
 import re
@@ -92,7 +93,21 @@ _CREATIVE: dict[Color, str] = {
     "multicolor": "multi, multicolor, multicolour, multicolored, multicoloured, multi color, multi colour, rainbow",
 }
 
-_NO_COLOR = "gold, silver, bronze, copper, brass, metallic, chrome, platinum, rose gold, white gold, champagne gold"
+_NO_COLOR = (
+    "gold, silver, bronze, copper, brass, metallic, chrome, platinum, rose gold, white gold, yellow gold, "
+    "champagne gold"
+)
+
+_KNOWN_NAMES = (
+    "orange county, pink floyd, old navy, brown university, black sabbath, black flag, green day, "
+    "red hot chili peppers, red bull, red sox, white sox, blue jays, green bay, pink panther, black panther, "
+    "blue note, red wing"
+)
+_MOTIFS = (
+    "rose, peony, carnation, cherry blossom, orchid, violet, lavender, lilac, wisteria, sunflower, daffodil, marigold, "
+    "cornflower, fern, ivy, pine, flamingo, cherry, watermelon, raspberry, cranberry, lemon, banana, peach, papaya, "
+    "tangerine, pumpkin, tomato, avocado, grape, olive"
+)
 
 _IGNORED_IN_TITLES = {"denim", "chambray", "natural", "hunter", "ivy", "kelly"}
 _IGNORED_IN_TAGS = {"natural"}
@@ -104,6 +119,10 @@ _WORDS: dict[str, Color | None] = (
 )
 
 _KNOWN = re.compile(rf"\b(?:{'|'.join(sorted(map(re.escape, _WORDS), key=len, reverse=True))})\b")
+_NOT_COLORS = re.compile(
+    rf"\b(?:stone wash(?:ed)?|camo(?:uflage)?|multi packs?|{'|'.join(_KNOWN_NAMES.split(', '))}"
+    rf"|(?:{'|'.join(_MOTIFS.split(', '))})s?(?: floral)? prints?)\b"
+)
 _BASIC_NAME = re.compile(rf"(?:{'|'.join(_BASIC)})")
 _BASIC_PAIR = re.compile(rf"\b({'|'.join(_BASIC)})\s*-\s*(?=(?:{'|'.join(_BASIC)})\b)")
 _PART = re.compile(r"\s*(?:[/&+,|]|\band\b)\s*")
@@ -117,7 +136,12 @@ _COLOR_TAG = re.compile(
 
 def _name_parts(name: str) -> list[str]:
     text = _BASIC_PAIR.sub(r"\1/", _TRIM.sub("", name.lower()))
-    return _PART.split(re.sub(r"[-_]+", " ", text))
+    return _PART.split(_NOT_COLORS.sub(" ", re.sub(r"[-_\s]+", " ", text)))
+
+
+def _own_name(names: Iterable[str]) -> re.Pattern[str] | None:
+    spelled = [r"[\W_]*".join(letters) for name in names if (letters := re.findall(r"[^\W_]", name.lower()))]
+    return re.compile(rf"\b(?:{'|'.join(spelled)})\b") if spelled else None
 
 
 def _is_metallic(name: str) -> bool:
@@ -127,10 +151,11 @@ def _is_metallic(name: str) -> bool:
 
 def _part_colors(part: str, ignored: set[str]) -> list[Color]:
     found = [match[0] for match in _KNOWN.finditer(part) if match[0] not in ignored]
+    found = [word for word in found if _WORDS[word] is not None]
     if not found:
         return []
-    if _WORDS[found[-1]] is None:
-        return []
+    if _WORDS[found[-1]] == "multicolor":
+        return ["multicolor"]
     basic = [word for word in found if _BASIC_NAME.fullmatch(word)]
     named = basic or found
     last = _WORDS[named[-1]]
@@ -147,7 +172,8 @@ def from_name(name: str, ignored: set[str] | None = None) -> list[Color]:
     """The colors a store's color name stands for.
 
     Within one part of the name, a plain color word wins over a creative one and the last one names the color:
-    "Olive Night Black" is black. Parts joined by `/`, `&`, `,` or "and" each add theirs. What
+    "Olive Night Black" is black. A metallic beside a color is left out, and a name ending in "Multi" is
+    multicolor. Parts joined by `/`, `&`, `,` or "and" each add theirs. What
     follows "with" is a trim and is left out.
 
     Args:
@@ -203,7 +229,9 @@ def from_tags(tags: Iterable[str]) -> list[Color]:
     return _ordered(found) if len(found) == 1 else []
 
 
-def of_product(title: str, tags: list[str], shown: list[str] | None, in_stock: list[list[str]]) -> list[Color]:
+def of_product(
+    title: str, tags: list[str], shown: list[str] | None, in_stock: list[list[str]], own_names: Iterable[str] = ()
+) -> list[Color]:
     """A product's colors: those of the color in its main photo.
 
     Args:
@@ -211,11 +239,15 @@ def of_product(title: str, tags: list[str], shown: list[str] | None, in_stock: l
         tags: The store's tags.
         shown: What the store calls the color in the main photo, best name first, or None when it doesn't say.
         in_stock: What the store calls each in-stock variant's color, best name first.
+        own_names: The product's brand and store names. Color words in them don't count in the title or as a tag.
 
     Returns:
         The colors of the first of these that names any: `shown`, the title, the tags. Only when `shown` is None,
         the colors of every in-stock variant come after those. Empty when the photo's color is a metallic.
     """
+    if own := _own_name(own_names):
+        title = own.sub(" ", title.lower())
+        tags = [tag for tag in tags if not own.fullmatch(tag.strip().lower())]
     title_name = _TITLE_NAME.match(title.lower())
     if any(map(_is_metallic, shown or ([title_name["name"]] if title_name else []))):
         return []

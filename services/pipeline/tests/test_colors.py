@@ -37,6 +37,27 @@ from tag_pipeline import colors
         ("Gold/Black", ["black"]),
         ("Aurora", []),
         ("Camo", []),
+        ("Green Camo", ["green"]),
+        ("Off White/Camo", ["white"]),
+        ("Stone", ["beige"]),
+        ("Stone Wash", []),
+        ("STONE-WASHED", []),
+        ("Light Stone Wash", []),
+        ("Stone Wash Blue", ["blue"]),
+        ("Pink Multi", ["multicolor"]),
+        ("Black Multi", ["multicolor"]),
+        ("Black Multi-Pack", ["black"]),
+        ("Black Silver", ["black"]),
+        ("Black Gold", ["black"]),
+        ("Yellow Gold", []),
+        ("Orange County", []),
+        ("Pink Floyd", []),
+        ("Old Navy", []),
+        ("Brown University", []),
+        ("Rose", ["pink"]),
+        ("Rose Print", []),
+        ("Black Rose Print", ["black"]),
+        ("Black Print", ["black"]),
         ("Blackout", ["black"]),
         ("Redwood", []),
         ("", []),
@@ -107,3 +128,24 @@ def test_in_stock_variants_count_when_the_shown_color_is_not_given() -> None:
 def test_a_metallic_stays_empty_whatever_the_tags_say() -> None:
     assert colors.of_product("Hoops", ["color:Yellow"], ["Gold"], []) == []
     assert colors.of_product("Hoops in Silver", ["color:Grey"], None, []) == []
+
+
+def test_camo_leaves_the_color_to_the_title_and_tags() -> None:
+    assert colors.of_product("Hat", [], ["Camo"], []) == []
+    assert colors.of_product("Hat", ["color:Green"], ["Camo"], []) == ["green"]
+
+
+def test_a_stone_wash_leaves_the_color_to_the_tags() -> None:
+    assert colors.of_product("Jean", ["color:Blue"], ["Light Stone Wash"], []) == ["blue"]
+
+
+@pytest.mark.parametrize("own_names", [["Black Diamond"], ["blackdiamond"], ["BLACK-DIAMOND"]])
+def test_the_products_own_brand_or_store_is_not_a_color(own_names: list[str]) -> None:
+    assert colors.of_product("Climbing Pant - Black Diamond", [], None, [], own_names) == []
+    assert colors.of_product("Black Diamond Pant - Red", [], None, [], own_names) == ["red"]
+    assert colors.of_product("Climbing Pant", [], ["Black"], [], own_names) == ["black"]
+
+
+def test_a_tag_that_is_the_brand_is_not_a_color() -> None:
+    assert colors.of_product("Hoodie", ["Pink"], None, [], ["PINK"]) == []
+    assert colors.of_product("Hoodie", ["Pink", "color:Black"], None, [], ["PINK"]) == ["black"]

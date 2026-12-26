@@ -82,7 +82,7 @@ struct FriendProfileView: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .loading, .notAvailable:
-            BoardsPlaceholderGrid(layout: layout)
+            BoardsPlaceholderGrid(layout: layout) { EmptyView() }
         case .failed:
             ProfileMessage(title: "Couldn't load this profile", message: "Check your connection and try again.", actionTitle: "Retry") {
                 Task { await model.load() }

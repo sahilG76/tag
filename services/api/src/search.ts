@@ -77,7 +77,13 @@ export function normalizeQuery(q: string) {
 
 const MAX_QUERY_WORDS = 8;
 
-function queryWords(q: string) {
+/**
+ * Splits a query into its normalized words, at most {@link MAX_QUERY_WORDS}.
+ *
+ * @param q - The query as typed.
+ * @returns The words.
+ */
+export function queryWords(q: string) {
   return normalizeQuery(q).split(" ").filter(Boolean).slice(0, MAX_QUERY_WORDS);
 }
 

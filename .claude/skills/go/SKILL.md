@@ -16,7 +16,9 @@ You must be in this repo's **main checkout** (the folder Orca's `tag` git projec
 
 1. `orca worktree show --worktree current --json`: read this workspace's display name, comment and live agents.
 2. The orchestrator marks its workspace with the display name **Tag orchestrator** and a comment `orchestrator run: <run_id>`.
-3. If another live agent (not you) is in this workspace and the workspace is marked, **an orchestrator exists**. Don't start a second one. Tell Sahil it's running, and offer to pass his message to it.
+3. If another live agent (not you) is in this workspace and the workspace is marked:
+   - If it is actively working and Sahil did **not** ask you to take over, **don't start a second orchestrator**. Tell Sahil it's running and offer to pass his message to it.
+   - If it failed, hit a quota/rate limit, is idle, or Sahil explicitly asked you to take over (e.g., switching between Claude and Antigravity), continue and adopt the existing Run in step 3.
 4. Otherwise, continue. If the mark is there but no agent is alive, the old orchestrator died and you're taking over.
 
 ## 3. Become the orchestrator
@@ -28,7 +30,7 @@ You must be in this repo's **main checkout** (the folder Orca's `tag` git projec
 
 ## 4. Recover state (the factory's Start of session)
 
-1. Read the newest file in `docs/session-recaps/` (pull `main` first).
+1. Read the newest file in `docs/session-recaps/` (pull `main` first). If the folder is empty or the recap is stale (for example, the prior session hit a quota limit before recapping), treat Orca, GitHub, and Linear as the source of truth.
 2. `orca orchestration worker-list --json`: your Run's workers and their state.
 3. `orca worktree ps --json`: every workspace in this project, with linked issues and PRs.
 4. Linear: issues in the Tag project that are In Progress or In Review.
@@ -40,7 +42,7 @@ Only for work that was **yours** (dispatched in your Run, or In Progress with no
 | Situation | Action |
 |---|---|
 | Worker alive in your Run | Keep supervising it. Answer any pending `question` first |
-| Issue In Progress, its worktree gone, branch pushed | Start a new worker on that branch (`worker-start --worktree new-child --base-branch <branch>`), brief it to continue from the PR and the issue's latest handoff comment |
+| Issue In Progress, its worktree gone, branch pushed | Start a new worker on that branch (`worker-start --worktree new-child --base-branch <branch> --agent <claude\|antigravity>`), brief it to continue from the PR and the issue's latest handoff comment |
 | Issue In Progress, worktree gone, nothing pushed | Move it back to Todo, comment why, and include it in your report |
 | PR open, no worker | Start a worker on its branch to finish review fixes, or ask Sahil to verify/merge if it's waiting on him |
 | A workspace you didn't start | **Leave it alone** (see the factory's "Workspaces you didn't start"). If it's linked to an issue, treat that issue as claimed |

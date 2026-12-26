@@ -14,6 +14,16 @@ struct BoardContents: Equatable, Sendable {
     let items: [BoardItem]
 }
 
+/// The viewer's Tags and boards that match a profile search.
+struct ProfileSearchResults: Equatable, Sendable {
+    /// Newest first.
+    let tags: [SavedTag]
+    /// Most recently changed first.
+    let boards: [BoardSummary]
+
+    var isEmpty: Bool { tags.isEmpty && boards.isEmpty }
+}
+
 /// What went wrong talking to the boards API.
 enum BoardsError: Error, Equatable {
     /// The board is gone or no longer the viewer's.
@@ -43,6 +53,8 @@ protocol BoardsBackend: Sendable {
     func moveTag(_ tagID: String, on boardID: String, after afterID: String?) async throws
     /// One page of the viewer's Tags, newest first.
     func tags(after cursor: String?) async throws -> SavedTagsPage
+    /// The viewer's boards and Tags matching a search of 1 to 100 characters.
+    func search(_ query: String) async throws -> ProfileSearchResults
 }
 
 /// ``BoardsBackend`` over the Tag API.
@@ -138,5 +150,13 @@ struct APIBoardsBackend: BoardsBackend {
         }
         let page = try ok.body.json
         return SavedTagsPage(tags: page.tags.map(SavedTag.init), nextCursor: page.nextCursor)
+    }
+
+    func search(_ query: String) async throws -> ProfileSearchResults {
+        guard case .ok(let ok) = try await client.searchMyProfile(query: .init(q: query)) else {
+            throw BoardsError.unexpectedResponse
+        }
+        let found = try ok.body.json
+        return ProfileSearchResults(tags: found.tags.map(SavedTag.init), boards: found.boards.map(BoardSummary.init))
     }
 }

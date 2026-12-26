@@ -35,7 +35,8 @@ const TagBoardSchema = z
   })
   .openapi("TagBoard");
 
-const TagSchema = z
+/** A Tag as clients receive it. */
+export const TagSchema = z
   .object({
     id: z.uuid(),
     product: ProductCardSchema,
@@ -48,7 +49,7 @@ const TagSchema = z
     createdAt: z.iso.datetime(),
     boards: z.array(TagBoardSchema).openapi({
       description:
-        'The viewer\'s boards this Tag is on, first added first. Empty means "Not on a board".',
+        'The viewer\'s boards this Tag is on, by when it was added. A friends-visible board picked while the Tag is already on another one counts from when it was added to that one. Empty means "Not on a board".',
     }),
   })
   .openapi("Tag");
@@ -343,6 +344,7 @@ export function tagRoutes({ db, auth }: TagRoutesDeps) {
             return "unknown_board" as const;
           }
 
+          await appendToBoards(trx, boardIds, [id]);
           const leaving = lock.current.filter((boardId) => !boardIds.includes(boardId));
           if (leaving.length > 0) {
             await trx
@@ -352,7 +354,6 @@ export function tagRoutes({ db, auth }: TagRoutesDeps) {
               .execute();
             await touchBoards(trx, leaving);
           }
-          await appendToBoards(trx, boardIds, [id]);
           return "ok" as const;
         });
         if (result === "not_found") return c.json({ error: result }, 404);

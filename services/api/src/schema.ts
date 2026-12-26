@@ -214,6 +214,7 @@ export interface Products {
   label_failed_at: Timestamp | null;
   text_imported_at: Timestamp | null;
   search_text: string | null;
+  colors: Generated<string[]>;
 }
 
 export interface Profiles {

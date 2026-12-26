@@ -35,7 +35,8 @@ const TagBoardSchema = z
   })
   .openapi("TagBoard");
 
-const TagSchema = z
+/** A Tag as clients receive it. */
+export const TagSchema = z
   .object({
     id: z.uuid(),
     product: ProductCardSchema,

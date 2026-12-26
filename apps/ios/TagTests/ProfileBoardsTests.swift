@@ -71,6 +71,7 @@ private final class FakeBackend: BoardsBackend {
     var onRemove: (String) async throws -> Void = { _ in }
     var onMoveTag: (String, String?) async throws -> Void = { _, _ in }
     var onTags: (String?) async throws -> SavedTagsPage = { _ in SavedTagsPage(tags: [], nextCursor: nil) }
+    var onSearch: (String) async throws -> ProfileSearchResults = { _ in ProfileSearchResults(tags: [], boards: []) }
 
     var calls: [String] { lock.withLock { _calls } }
 
@@ -125,6 +126,11 @@ private final class FakeBackend: BoardsBackend {
     func tags(after cursor: String?) async throws -> SavedTagsPage {
         record("tags \(cursor ?? "-")")
         return try await onTags(cursor)
+    }
+
+    func search(_ query: String) async throws -> ProfileSearchResults {
+        record("search \(query)")
+        return try await onSearch(query)
     }
 }
 
@@ -1064,5 +1070,146 @@ private final class OrderedServer {
 
         #expect(model.candidates.map(\.id) == ["t1", "t3"])
         #expect(!model.mayHaveMore)
+    }
+}
+
+// MARK: - Profile search
+
+@MainActor
+@Suite struct ProfileSearchModelTests {
+    private let backend = FakeBackend()
+
+    private func found(_ id: String) -> ProfileSearchResults {
+        ProfileSearchResults(tags: [tag(id)], boards: [summary(id)])
+    }
+
+    @Test func searchesOnceTypingPauses() async {
+        backend.onSearch = { self.found($0) }
+        let model = ProfileSearchModel(backend: backend, pause: .milliseconds(100))
+        for text in ["l", "li", "linen", "linen "] { model.text = text }
+        #expect(model.phase == .loading)
+        #expect(backend.calls.isEmpty)
+        while model.phase == .loading { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(backend.calls == ["search linen"])
+        #expect(model.query == "linen")
+        #expect(model.results == found("linen"))
+    }
+
+    @Test func submitSearchesAtOnceAndOnlyWhenNeeded() async {
+        let model = ProfileSearchModel(backend: backend, pause: .seconds(60))
+        await model.submit()
+        model.text = "linen"
+        await model.submit()
+        await model.submit()
+        #expect(model.phase == .loaded)
+        #expect(backend.calls == ["search linen"])
+    }
+
+    @Test func aLateAnswerNeverReplacesANewerOne() async {
+        let slow = Gate()
+        backend.onSearch = { query in
+            if query == "lin" { await slow.wait() }
+            return self.found(query)
+        }
+        let model = ProfileSearchModel(backend: backend, pause: .seconds(60))
+        model.text = "lin"
+        let first = Task { await model.submit() }
+        await eventually { backend.calls == ["search lin"] }
+        model.text = "linen"
+        await model.submit()
+        slow.open()
+        await first.value
+        #expect(model.query == "linen")
+        #expect(model.results == found("linen"))
+    }
+
+    @Test func aLateFailureNeverHidesNewerResults() async {
+        let slow = Gate()
+        backend.onSearch = { query in
+            guard query == "lin" else { return self.found(query) }
+            await slow.wait()
+            throw Failed()
+        }
+        let model = ProfileSearchModel(backend: backend, pause: .seconds(60))
+        model.text = "lin"
+        let first = Task { await model.submit() }
+        await eventually { backend.calls == ["search lin"] }
+        model.text = "linen"
+        await model.submit()
+        slow.open()
+        await first.value
+        #expect(model.phase == .loaded)
+    }
+
+    @Test func clearingTheTextReturnsToTheStartAndDropsTheAnswerOnItsWay() async {
+        let slow = Gate()
+        backend.onSearch = { query in
+            await slow.wait()
+            return self.found(query)
+        }
+        let model = ProfileSearchModel(backend: backend, pause: .seconds(60))
+        model.text = "linen"
+        let search = Task { await model.submit() }
+        await eventually { backend.calls == ["search linen"] }
+        model.text = " "
+        slow.open()
+        await search.value
+        #expect(model.phase == .start)
+        #expect(model.results.isEmpty)
+    }
+
+    @Test func aFailedSearchCanBeRetriedAndAFailedRefreshKeepsTheResults() async {
+        backend.onSearch = { _ in throw Failed() }
+        let model = ProfileSearchModel(backend: backend, pause: .seconds(60))
+        model.text = "linen"
+        await model.submit()
+        #expect(model.phase == .failed)
+        backend.onSearch = { self.found($0) }
+        await model.submit()
+        #expect(model.phase == .loaded)
+        backend.onSearch = { _ in throw Failed() }
+        await model.refresh()
+        #expect(model.phase == .loaded)
+        #expect(model.results == found("linen"))
+        model.text = "denim"
+        await model.submit()
+        #expect(model.phase == .failed)
+    }
+}
+
+@MainActor
+@Suite struct RecentlyViewedTests {
+    @Test func keepsTheNewestFirstWithoutRepeatsPerAccount() {
+        let defaults = isolatedDefaults()
+        let recents = RecentlyViewed(accountID: "a", defaults: defaults)
+        for index in 0..<15 { recents.add(product("\(index)")) }
+        var fresh = product("10")
+        fresh.tagged = true
+        recents.add(fresh)
+        #expect(recents.products.count == RecentlyViewed.limit)
+        #expect(recents.products.prefix(3) == [product("10"), product("14"), product("13")])
+        #expect(RecentlyViewed(accountID: "a", defaults: defaults).products == recents.products)
+        #expect(RecentlyViewed(accountID: "b", defaults: defaults).products.isEmpty)
+    }
+
+    @Test func neverStoresWhetherAProductIsTagged() throws {
+        let defaults = isolatedDefaults()
+        var tagged = product("1")
+        tagged.tagged = true
+        RecentlyViewed(accountID: "a", defaults: defaults).add(tagged)
+
+        let stored = try #require(defaults.data(forKey: RecentlyViewed.keyPrefix + "a"))
+        #expect(!String(decoding: stored, as: UTF8.self).contains("tagged"))
+        #expect(RecentlyViewed(accountID: "a", defaults: defaults).products == [product("1")])
+    }
+
+    @Test func forgetsADeletedAccountOnly() {
+        let defaults = isolatedDefaults()
+        let deleted = UUID()
+        RecentlyViewed(accountID: deleted.uuidString.lowercased(), defaults: defaults).add(product("1"))
+        RecentlyViewed(accountID: "b", defaults: defaults).add(product("2"))
+        RecentlyViewed.forget(accountID: deleted.uuidString, defaults: defaults)
+        #expect(RecentlyViewed(accountID: deleted.uuidString.lowercased(), defaults: defaults).products.isEmpty)
+        #expect(RecentlyViewed(accountID: "b", defaults: defaults).products == [product("2")])
     }
 }

@@ -257,6 +257,7 @@ class Products(BaseModel):
     label_failed_at: datetime | None
     text_imported_at: datetime | None
     search_text: str | None
+    colors: list[str]
 
 
 class Profiles(BaseModel):

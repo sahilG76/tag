@@ -128,5 +128,6 @@ struct ExploreScreen: View {
         .environment(api)
         .environment(SessionModel(backend: APISessionBackend(api: api)))
         .environment(tags)
+        .environment(RecentlyViewed(accountID: nil))
         .preferredColorScheme(.dark)
 }

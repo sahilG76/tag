@@ -3066,16 +3066,18 @@ paths:
             type: string
         - description: "Colors to include, comma-separated: any of black, white, gray,
             beige, brown, red, pink, orange, yellow, green, blue, purple,
-            multicolor. Matches the color in the product's main photo; products
-            whose color isn't known never match. Missing means all."
+            multicolor. Matches the product's color as shown, or its in-stock
+            colors when the store doesn't say which is shown; products whose
+            color isn't known never match. Missing means all."
           in: query
           name: color
           required: false
           schema:
             description: "Colors to include, comma-separated: any of black, white, gray,
               beige, brown, red, pink, orange, yellow, green, blue, purple,
-              multicolor. Matches the color in the product's main photo;
-              products whose color isn't known never match. Missing means all."
+              multicolor. Matches the product's color as shown, or its in-stock
+              colors when the store doesn't say which is shown; products whose
+              color isn't known never match. Missing means all."
             example: black,gray
             pattern: ^(black|white|gray|beige|brown|red|pink|orange|yellow|green|blue|purple|multicolor)(,(black|white|gray|beige|brown|red|pink|orange|yellow|green|blue|purple|multicolor))*$
             type: string
@@ -3214,16 +3216,18 @@ paths:
             type: string
         - description: "Colors to include, comma-separated: any of black, white, gray,
             beige, brown, red, pink, orange, yellow, green, blue, purple,
-            multicolor. Matches the color in the product's main photo; products
-            whose color isn't known never match. Missing means all."
+            multicolor. Matches the product's color as shown, or its in-stock
+            colors when the store doesn't say which is shown; products whose
+            color isn't known never match. Missing means all."
           in: query
           name: color
           required: false
           schema:
             description: "Colors to include, comma-separated: any of black, white, gray,
               beige, brown, red, pink, orange, yellow, green, blue, purple,
-              multicolor. Matches the color in the product's main photo;
-              products whose color isn't known never match. Missing means all."
+              multicolor. Matches the product's color as shown, or its in-stock
+              colors when the store doesn't say which is shown; products whose
+              color isn't known never match. Missing means all."
             example: black,gray
             pattern: ^(black|white|gray|beige|brown|red|pink|orange|yellow|green|blue|purple|multicolor)(,(black|white|gray|beige|brown|red|pink|orange|yellow|green|blue|purple|multicolor))*$
             type: string

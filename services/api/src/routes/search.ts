@@ -18,7 +18,7 @@ import {
   searchSorts,
   visibleStyles,
 } from "../search.js";
-import { CatalogWords, loadWordList } from "../spelling.js";
+import type { CatalogWords } from "../spelling.js";
 import {
   createRouter,
   defineRoute,
@@ -28,7 +28,6 @@ import {
 } from "./define-route.js";
 import { ProductCardSchema } from "./product-card.js";
 
-const WORD_LIST_LIFETIME_MS = 10 * 60_000;
 const DEFAULT_PAGE_SIZE = 24;
 const MAX_PAGE_SIZE = 50;
 const MAX_OFFSET = 9999;
@@ -258,6 +257,8 @@ function isPlainSearch(query: SearchQuery) {
 export interface SearchRoutesDeps {
   db: Db;
   auth: Auth;
+  /** The catalog's words, for correcting misspelled searches. */
+  words: CatalogWords;
   /** Limits searches and counts together, keyed by user id. */
   limiter: FixedWindowLimiter;
   /** Limits suggestions, keyed by user id. */
@@ -271,12 +272,11 @@ export interface SearchRoutesDeps {
  * Popular searches count each user at most once per normalized query per UTC day, and only plain
  * searches: the first page, no filters, the default sort.
  *
- * @param deps - The database, the Better Auth instance and the rate limiters.
+ * @param deps - The database, the Better Auth instance, the catalog's words and the rate limiters.
  * @returns A router to mount under `/v1`.
  */
-export function searchRoutes({ db, auth, limiter, suggestionsLimiter }: SearchRoutesDeps) {
+export function searchRoutes({ db, auth, words, limiter, suggestionsLimiter }: SearchRoutesDeps) {
   const counted = new DailyKeySet(MAX_COUNTED_SEARCHES_PER_DAY);
-  const words = new CatalogWords(() => loadWordList(db), WORD_LIST_LIFETIME_MS);
   const router = createRouter<SessionEnv>();
   router.use("/search", requireSession(auth));
   router.use("/search/*", requireSession(auth));

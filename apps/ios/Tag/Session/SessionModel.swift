@@ -48,7 +48,10 @@ final class SessionModel {
         backend: any SessionBackend,
         identify: @escaping @MainActor (UUID) -> Void = Analytics.identify(userID:),
         resetAnalytics: @escaping @MainActor () -> Void = Analytics.reset,
-        forgetAccount: @escaping @MainActor (UUID) -> Void = { RecentSearches.forget(accountID: $0.uuidString) }
+        forgetAccount: @escaping @MainActor (UUID) -> Void = {
+            RecentSearches.forget(accountID: $0.uuidString)
+            RecentlyViewed.forget(accountID: $0.uuidString)
+        }
     ) {
         self.backend = backend
         self.identify = identify

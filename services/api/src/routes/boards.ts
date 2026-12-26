@@ -441,13 +441,28 @@ export function toBoard(row: BoardRow): Board {
   };
 }
 
-async function loadOwnBoard(db: Db, viewerId: string, boardId: string) {
-  const row = await visibleBoards(db, viewerId)
+/**
+ * Reads the viewer's own boards, in the order of `boardIds`.
+ *
+ * @param db - The database.
+ * @param viewerId - The signed-in user.
+ * @param boardIds - The viewer's boards to read.
+ * @returns The boards that exist, as clients receive them.
+ */
+export async function loadOwnBoards(db: Db, viewerId: string, boardIds: string[]) {
+  if (boardIds.length === 0) return [];
+  const rows = await visibleBoards(db, viewerId)
     .select(boardColumns)
     .where("boards.owner_id", "=", viewerId)
-    .where("boards.id", "=", boardId)
-    .executeTakeFirst();
-  return row ? toBoard(row) : undefined;
+    .where("boards.id", "in", boardIds)
+    .execute();
+  const byId = new Map(rows.map((row) => [row.id, toBoard(row)]));
+  return boardIds.flatMap((id) => byId.get(id) ?? []);
+}
+
+async function loadOwnBoard(db: Db, viewerId: string, boardId: string) {
+  const [board] = await loadOwnBoards(db, viewerId, [boardId]);
+  return board;
 }
 
 function encodeItemCursor(position: string, tagId: string) {

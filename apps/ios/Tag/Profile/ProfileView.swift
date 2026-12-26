@@ -2,7 +2,7 @@ import DesignTokens
 import SwiftUI
 
 /// The Profile tab's root: who you are, then your Boards and Tags behind centered Boards | Tags tabs.
-/// With no boards yet, Boards is the empty profile.
+/// With no boards yet, Boards is the empty profile. The search row shows on both, unless nothing is saved at all.
 struct ProfileView: View {
     @Environment(APIStore.self) private var api
     @Environment(BoardsModel.self) private var boards
@@ -30,6 +30,10 @@ enum ProfileSection: String, CaseIterable, Identifiable {
 
 /// Profile's screen over a given boards API: the header, Boards | Tags, and the boards and Tags screens they open.
 struct ProfileScreen: View {
+    private enum Route: Hashable {
+        case search
+    }
+
     let backend: any BoardsBackend
     let browseExplore: () -> Void
 
@@ -86,6 +90,9 @@ struct ProfileScreen: View {
                 )
             }
             .navigationDestination(for: ProductCard.self) { TagDetailView(product: $0) }
+            .navigationDestination(for: Route.self) { _ in
+                ProfileSearchView(backend: backend, layout: $tagsLayout, path: $path)
+            }
             .sheet(isPresented: $naming) {
                 NameBoardSheet { name in
                     guard let board = await boards.create(name: name) else { return false }
@@ -176,22 +183,69 @@ struct ProfileScreen: View {
         .sensoryFeedback(.selection, trigger: section)
     }
 
+    private func searchRow(@ViewBuilder add: () -> some View) -> some View {
+        HStack(spacing: 6) {
+            NavigationLink(value: Route.search) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 16, weight: .medium))
+                    Text(ProfileSearchView.prompt)
+                        .font(.custom(Theme.Typography.family, size: 15))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Theme.colors.muted)
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .background(Theme.colors.surface, in: .capsule)
+                .overlay { Capsule().strokeBorder(Theme.colors.lineStrong) }
+                .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            add()
+                .labelStyle(.iconOnly)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Theme.colors.text)
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+        }
+        .padding(.top, Theme.Spacing.space3)
+    }
+
+    private var nothingSaved: Bool {
+        boards.phase == .loaded && boards.boards.isEmpty && tags.phase == .loaded && tags.tags.isEmpty
+    }
+
     // MARK: - Boards
+
+    private var boardsSearchRow: some View {
+        searchRow {
+            Button("New board", systemImage: "plus") { naming = true }
+        }
+    }
 
     @ViewBuilder private var boardsSection: some View {
         switch boards.phase {
         case .loading:
-            BoardsPlaceholderGrid(layout: boardsLayout)
+            BoardsPlaceholderGrid(layout: boardsLayout) { boardsSearchRow }
         case .failed:
+            boardsSearchRow
+                .padding(.horizontal, Theme.Spacing.space4)
             ProfileMessage(title: "Couldn't load your boards", message: "Check your connection and try again.", actionTitle: "Retry") {
                 Task { await boards.load() }
             }
         case .loaded where boards.boards.isEmpty:
-            EmptyProfileCard(startBoard: { naming = true }, browseExplore: browseExplore)
-                .padding(.top, Theme.Spacing.space6)
-                .padding(.bottom, 96)
+            if !nothingSaved {
+                boardsSearchRow
+                    .padding(.horizontal, Theme.Spacing.space4)
+            }
+            ViewThatFits(in: .vertical) {
+                emptyProfile
+                ScrollView { emptyProfile }
+            }
         case .loaded:
             ScrollView {
+                boardsSearchRow
                 boardsControls
                 LazyVGrid(
                     columns: Array(repeating: GridItem(.flexible(), spacing: boardsLayout.columnSpacing, alignment: .top), count: boardsLayout.columns),
@@ -214,6 +268,12 @@ struct ProfileScreen: View {
         }
     }
 
+    private var emptyProfile: some View {
+        EmptyProfileCard(startBoard: { naming = true }, browseExplore: browseExplore)
+            .padding(.top, Theme.Spacing.space6)
+            .padding(.bottom, 96)
+    }
+
     private var boardsControls: some View {
         HStack(spacing: Theme.Spacing.space2) {
             Menu {
@@ -234,54 +294,58 @@ struct ProfileScreen: View {
             .accessibilityLabel("Sort: \(boards.sort.title)")
             Spacer()
             LayoutPicker(selection: $boardsLayout)
-            Button("New board", systemImage: "plus") { naming = true }
-                .labelStyle(.iconOnly)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(Theme.colors.text)
-                .frame(width: 44, height: 44)
-                .contentShape(.rect)
         }
-        .padding(.top, Theme.Spacing.space3)
+        .padding(.top, 10)
         .padding(.bottom, Theme.Spacing.space3)
     }
 
     // MARK: - Tags
 
+    private var tagsSearchRow: some View {
+        searchRow {
+            Button("Find new Tags in Explore", systemImage: "plus", action: browseExplore)
+        }
+    }
+
     @ViewBuilder private var tagsSection: some View {
         switch tags.phase {
         case .loading:
             ScrollView {
+                tagsSearchRow
                 MasonryGrid(items: PlaceholderCard.all, layout: tagsLayout, aspectRatio: \.aspectRatio) { _ in
                     ProductPhoto(image: nil, cdnWidth: tagsLayout.cdnWidth)
                         .clipShape(.rect(cornerRadius: Theme.Radius.md))
                 }
                 .padding(.top, 62)
+                .accessibilityElement()
+                .accessibilityLabel("Loading your Tags")
             }
             .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
             .scrollDisabled(true)
-            .accessibilityLabel("Loading your Tags")
         case .failed:
+            tagsSearchRow
+                .padding(.horizontal, Theme.Spacing.space4)
             ProfileMessage(title: "Couldn't load your Tags", message: "Check your connection and try again.", actionTitle: "Retry") {
                 Task { await tags.load() }
             }
         case .loaded where tags.tags.isEmpty:
+            if !nothingSaved {
+                tagsSearchRow
+                    .padding(.horizontal, Theme.Spacing.space4)
+            }
             ProfileMessage(title: "Nothing saved yet", message: "Tag products in Explore and they show up here.", actionTitle: "Browse Explore", action: browseExplore)
         case .loaded:
             ScrollView {
+                tagsSearchRow
                 HStack(spacing: Theme.Spacing.space2) {
                     Text(tagsHint)
                         .font(Theme.Typography.caption.font)
                         .foregroundStyle(Theme.colors.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     LayoutPicker(selection: $tagsLayout)
-                    Button("Find new Tags in Explore", systemImage: "plus", action: browseExplore)
-                        .labelStyle(.iconOnly)
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(Theme.colors.text)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
                 }
-                .padding(.vertical, Theme.Spacing.space3)
+                .padding(.top, 10)
+                .padding(.bottom, Theme.Spacing.space3)
                 MasonryGrid(items: tags.tags, layout: tagsLayout, aspectRatio: { $0.product.image?.aspectRatio ?? ProductPhoto.fallbackAspectRatio }) { tag in
                     NavigationLink(value: tag.product) {
                         SavedTagCardView(product: tag.product, layout: tagsLayout, caption: tag.whereLabel)
@@ -305,11 +369,13 @@ struct ProfileScreen: View {
 }
 
 /// Board cards' shapes on `surface-raised` while the boards load.
-private struct BoardsPlaceholderGrid: View {
+private struct BoardsPlaceholderGrid<Header: View>: View {
     let layout: GridLayout
+    @ViewBuilder let header: Header
 
     var body: some View {
         ScrollView {
+            header
             LazyVGrid(
                 columns: Array(repeating: GridItem(.flexible(), spacing: layout.columnSpacing, alignment: .top), count: layout.columns),
                 spacing: layout.rowSpacing
@@ -327,10 +393,11 @@ private struct BoardsPlaceholderGrid: View {
                 }
             }
             .padding(.top, 62)
+            .accessibilityElement()
+            .accessibilityLabel("Loading your boards")
         }
         .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
         .scrollDisabled(true)
-        .accessibilityLabel("Loading your boards")
     }
 }
 
@@ -350,6 +417,7 @@ private struct EmptyProfileCard: View {
                 .font(.custom(Theme.Typography.family, size: 14))
                 .foregroundStyle(Theme.colors.muted)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 270)
             Button(action: startBoard) {
                 Label("Start a board", systemImage: "plus")
@@ -403,5 +471,6 @@ private struct EmptyProfileCard: View {
         .environment(SessionModel(backend: APISessionBackend(api: api)))
         .environment(tags)
         .environment(tags.boards)
+        .environment(RecentlyViewed(accountID: nil))
         .preferredColorScheme(.dark)
 }

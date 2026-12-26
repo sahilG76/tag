@@ -81,6 +81,7 @@ private final class FakeTaggingBackend: TaggingBackend, BoardsBackend {
     func tags(after cursor: String?) async throws -> SavedTagsPage {
         SavedTagsPage(tags: saved.values.sorted { $0.id < $1.id }, nextCursor: nil)
     }
+    func search(_ query: String) async throws -> ProfileSearchResults { ProfileSearchResults(tags: [], boards: []) }
 
     func savedTag(productID: String) async throws -> SavedTag? {
         calls.append("savedTag \(productID)")

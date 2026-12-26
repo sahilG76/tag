@@ -2,7 +2,7 @@ import APIClient
 import Foundation
 
 /// What a product card shows for one product.
-struct ProductCard: Identifiable, Hashable, Sendable {
+struct ProductCard: Identifiable, Hashable, Codable, Sendable {
     let id: String
     let title: String
     let store: String
@@ -11,10 +11,15 @@ struct ProductCard: Identifiable, Hashable, Sendable {
     let available: Bool
     /// Whether the viewer had tagged it when it was loaded. ``TagStore`` holds any change since.
     var tagged = false
+
+    /// Everything but ``tagged``, which would be out of date once read back.
+    private enum CodingKeys: CodingKey {
+        case id, title, store, price, image, available
+    }
 }
 
 /// A product photo on the image CDN: its key, size and blurhash placeholder.
-struct ProductImage: Hashable, Sendable {
+struct ProductImage: Hashable, Codable, Sendable {
     let key: String
     let width: Int
     let height: Int

@@ -1,0 +1,16 @@
+{
+  "tag-guards": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/agy_guard.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

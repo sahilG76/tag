@@ -216,12 +216,13 @@ private struct FilterOption: View {
 /// A dot of a search color beside its name. VoiceOver reads only the name.
 private struct ColorSwatch: View {
     let color: SearchColor
+    @ScaledMetric(relativeTo: .largeTitle) private var size = 16.0
 
     var body: some View {
         Circle()
             .fill(fill)
             .strokeBorder(Theme.colors.muted, lineWidth: 1)
-            .frame(width: 16, height: 16)
+            .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
 

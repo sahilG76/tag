@@ -32,7 +32,7 @@ enum SearchDepartment: String, CaseIterable, Identifiable, Sendable {
     var title: String { ProductDetail.departmentName(rawValue) }
 }
 
-/// A color to search for: the one in a product's main photo. Raw values are the API's.
+/// A color to search for, matched to the product as shown. Raw values are the API's.
 enum SearchColor: String, CaseIterable, Identifiable, Sendable {
     case black
     case white

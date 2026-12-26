@@ -60,7 +60,7 @@ const filterShape = {
     .regex(listOf(searchColors))
     .optional()
     .openapi({
-      description: `Colors to include, comma-separated: any of ${searchColors.join(", ")}. Matches the color in the product's main photo; products whose color isn't known never match. Missing means all.`,
+      description: `Colors to include, comma-separated: any of ${searchColors.join(", ")}. Matches the product's color as shown, or its in-stock colors when the store doesn't say which is shown; products whose color isn't known never match. Missing means all.`,
       example: "black,gray",
     }),
   price: z

@@ -14,6 +14,7 @@ import { feedRoutes } from "./routes/feed.js";
 import { friendRequestRoutes } from "./routes/friend-requests.js";
 import { friendRoutes } from "./routes/friends.js";
 import { healthRoutes } from "./routes/health.js";
+import { inviteRoutes } from "./routes/invites.js";
 import { meRoutes } from "./routes/me.js";
 import { outRoutes } from "./routes/out.js";
 import { productRoutes } from "./routes/products.js";
@@ -33,6 +34,8 @@ const PROFILE_SEARCHES_PER_MINUTE = 120;
 const USER_SEARCHES_PER_MINUTE = 60;
 const USER_PROFILES_PER_MINUTE = 60;
 const FRIEND_REQUESTS_PER_HOUR = 30;
+const INVITES_PER_MINUTE = 30;
+const INVITE_LOOKUPS_PER_MINUTE = 60;
 const EXPLORE_PAGES_PER_MINUTE = 60;
 const IMPRESSION_BATCHES_PER_MINUTE = 60;
 const WORD_LIST_LIFETIME_MS = 10 * 60_000;
@@ -66,6 +69,10 @@ export interface AppDeps {
   userProfileLimiter?: FixedWindowLimiter;
   /** Limits friend requests sent per user. Defaults to 30 an hour. */
   friendRequestLimiter?: FixedWindowLimiter;
+  /** Limits requests for your own invite code per user. Defaults to 30 a minute. */
+  inviteLimiter?: FixedWindowLimiter;
+  /** Limits public invite lookups per client address. Defaults to 60 a minute. */
+  inviteLookupLimiter?: FixedWindowLimiter;
   /** Limits Explore pages per user. Defaults to 60 a minute. */
   exploreLimiter?: FixedWindowLimiter;
   /** Limits batches of viewed cards per user. Defaults to 60 a minute. */
@@ -94,6 +101,8 @@ export function createApp({
   userSearchLimiter = new FixedWindowLimiter(USER_SEARCHES_PER_MINUTE, 60_000),
   userProfileLimiter = new FixedWindowLimiter(USER_PROFILES_PER_MINUTE, 60_000),
   friendRequestLimiter = new FixedWindowLimiter(FRIEND_REQUESTS_PER_HOUR, 3_600_000),
+  inviteLimiter = new FixedWindowLimiter(INVITES_PER_MINUTE, 60_000),
+  inviteLookupLimiter = new FixedWindowLimiter(INVITE_LOOKUPS_PER_MINUTE, 60_000),
   exploreLimiter = new FixedWindowLimiter(EXPLORE_PAGES_PER_MINUTE, 60_000),
   impressionsLimiter = new FixedWindowLimiter(IMPRESSION_BATCHES_PER_MINUTE, 60_000),
 }: AppDeps) {
@@ -117,6 +126,10 @@ export function createApp({
   v1.route("/", feedRoutes({ db, auth }));
   v1.route("/", friendRoutes({ db, auth }));
   v1.route("/", friendRequestRoutes({ db, auth, limiter: friendRequestLimiter }));
+  v1.route(
+    "/",
+    inviteRoutes({ db, auth, limiter: inviteLimiter, lookupLimiter: inviteLookupLimiter }),
+  );
   v1.route("/", userSearchRoutes({ db, auth, limiter: userSearchLimiter }));
   v1.route("/", userProfileRoutes({ db, auth, limiter: userProfileLimiter }));
   v1.route("/", tagRoutes({ db, auth }));

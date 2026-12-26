@@ -503,6 +503,39 @@ components:
         - error
         - issues
       type: object
+    Invite:
+      properties:
+        code:
+          description: Your invite code. The link to share is `<web origin>/i/<code>`.
+          example: h7Kq2mVx9RtB4nWcY8sLpD
+          type: string
+      required:
+        - code
+      type: object
+    InviteError:
+      properties:
+        error:
+          enum:
+            - profile_required
+          type: string
+      required:
+        - error
+      type: object
+    Inviter:
+      properties:
+        name:
+          example: Maya Chen
+          type: string
+        photoKey:
+          description: The profile photo's key, or null. Load
+            `<img>/<photoKey>/<width>.webp` with a width of 96, 240 or 480.
+          type:
+            - string
+            - "null"
+      required:
+        - name
+        - photoKey
+      type: object
     Me:
       properties:
         id:
@@ -717,8 +750,13 @@ components:
         - tagIds
       type: object
     PostFriendRequest:
-      description: "Who to ask: exactly one of `username` and `userId`."
+      description: "Who to ask: exactly one of `username`, `userId` and `inviteCode`."
       properties:
+        inviteCode:
+          description: The code of an invite they shared.
+          example: h7Kq2mVx9RtB4nWcY8sLpD
+          maxLength: 64
+          type: string
         userId:
           format: uuid
           type: string
@@ -2021,9 +2059,9 @@ paths:
       tags:
         - friends
     post:
-      description: "Sends a request by username or user id. One open request per pair:
-        asking again while yours shows as Requested returns it unchanged.
-        Rate-limited per user."
+      description: "Sends a request by username, user id or invite code. One open
+        request per pair: asking again while yours shows as Requested returns it
+        unchanged. Rate-limited per user."
       operationId: postFriendRequest
       requestBody:
         content:
@@ -2062,7 +2100,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FriendRequestError"
-          description: Nobody with that username or id has finished making a profile.
+          description: Nobody with that username, id or invite code has finished making a
+            profile.
         "409":
           content:
             application/json:
@@ -2380,6 +2419,102 @@ paths:
       summary: Log viewed Explore cards
       tags:
         - explore
+  /v1/invites:
+    post:
+      description: Makes your invite code the first time and returns the same one from
+        then on. Anyone can use it, any number of times. Rate-limited per user.
+      operationId: postInvite
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invite"
+          description: Your code.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InviteError"
+          description: You haven't finished making your profile.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimited"
+          description: "Too many calls: wait `retryAfter` seconds."
+      security:
+        - bearerAuth: []
+      summary: Get your invite code
+      tags:
+        - friends
+  /v1/invites/{code}:
+    get:
+      description: The inviter's name and photo, nothing else. Public. Rate-limited
+        per client address.
+      operationId: getInvite
+      parameters:
+        - in: path
+          name: code
+          required: true
+          schema:
+            example: h7Kq2mVx9RtB4nWcY8sLpD
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Inviter"
+          description: Who the invite is from.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotFound"
+          description: The code doesn't work. The same answer whether it never existed or
+            its owner's account is gone.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RateLimited"
+          description: "Too many lookups: wait `retryAfter` seconds."
+      summary: See who an invite is from
+      tags:
+        - friends
   /v1/me:
     delete:
       description: Revokes Apple's refresh token for Sign in with Apple users, deletes

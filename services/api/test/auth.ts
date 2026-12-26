@@ -191,6 +191,8 @@ export function testApp(
       | "userSearchLimiter"
       | "userProfileLimiter"
       | "friendRequestLimiter"
+      | "inviteLimiter"
+      | "inviteLookupLimiter"
       | "exploreLimiter"
       | "impressionsLimiter"
       | "devRoutes"

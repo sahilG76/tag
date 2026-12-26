@@ -93,6 +93,12 @@ export interface Impressions {
   shown_at: Generated<Timestamp>;
 }
 
+export interface Invites {
+  user_id: string;
+  code: string;
+  created_at: Generated<Timestamp>;
+}
+
 export interface Jobs {
   id: Generated<string>;
   kind: string;
@@ -323,6 +329,7 @@ export interface Database {
   friendships: Friendships;
   import_runs: ImportRuns;
   impressions: Impressions;
+  invites: Invites;
   jobs: Jobs;
   label_batches: LabelBatches;
   label_candidates: LabelCandidates;

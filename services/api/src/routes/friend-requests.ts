@@ -4,6 +4,7 @@ import type { Auth } from "../auth/auth.js";
 import { profileCardColumns, toProfileCard } from "../authz.js";
 import type { Db } from "../db.js";
 import { connectionsTo, findableProfile, friendshipPair } from "../friends.js";
+import { inviterProfile } from "../invites.js";
 import { requireSession, type SessionEnv } from "../middleware/session.js";
 import type { FixedWindowLimiter } from "../rate-limit.js";
 import { normalizeUsername } from "../usernames.js";
@@ -42,12 +43,19 @@ const PostFriendRequestSchema = z
   .object({
     username: z.string().max(64).optional().openapi({ example: "maya" }),
     userId: z.uuid().optional(),
+    inviteCode: z.string().max(64).optional().openapi({
+      description: "The code of an invite they shared.",
+      example: "h7Kq2mVx9RtB4nWcY8sLpD",
+    }),
   })
-  .refine((body) => (body.username === undefined) !== (body.userId === undefined), {
-    message: "Give exactly one of username and userId.",
-  })
+  .refine(
+    (body) =>
+      [body.username, body.userId, body.inviteCode].filter((value) => value !== undefined)
+        .length === 1,
+    { message: "Give exactly one of username, userId and inviteCode." },
+  )
   .openapi("PostFriendRequest", {
-    description: "Who to ask: exactly one of `username` and `userId`.",
+    description: "Who to ask: exactly one of `username`, `userId` and `inviteCode`.",
   });
 
 const FriendRequestErrorSchema = z
@@ -100,7 +108,7 @@ const postFriendRequestRoute = defineRoute({
   tags: ["friends"],
   summary: "Send a friend request",
   description:
-    "Sends a request by username or user id. One open request per pair: asking again while yours shows as Requested returns it unchanged. Rate-limited per user.",
+    "Sends a request by username, user id or invite code. One open request per pair: asking again while yours shows as Requested returns it unchanged. Rate-limited per user.",
   security: sessionSecurity,
   request: {
     body: { required: true, content: { "application/json": { schema: PostFriendRequestSchema } } },
@@ -116,7 +124,7 @@ const postFriendRequestRoute = defineRoute({
     },
     ...sessionResponses,
     404: {
-      description: "Nobody with that username or id has finished making a profile.",
+      description: "Nobody with that username, id or invite code has finished making a profile.",
       content: { "application/json": { schema: FriendRequestErrorSchema } },
     },
     409: {
@@ -297,16 +305,18 @@ export function friendRequestRoutes({ db, auth, limiter }: FriendRequestRoutesDe
       if (!sender) return c.json({ error: "profile_required" as const }, 409);
 
       const body = c.req.valid("json");
-      const target = await db
-        .selectFrom("profiles")
-        .select("user_id")
-        .where(findableProfile())
-        .where((eb) =>
-          body.userId !== undefined
-            ? eb("user_id", "=", body.userId)
-            : eb("username", "=", normalizeUsername(body.username ?? "")),
-        )
-        .executeTakeFirst();
+      const candidates =
+        body.inviteCode !== undefined
+          ? inviterProfile(db, body.inviteCode)
+          : db
+              .selectFrom("profiles")
+              .where(findableProfile())
+              .where((eb) =>
+                body.userId !== undefined
+                  ? eb("user_id", "=", body.userId)
+                  : eb("username", "=", normalizeUsername(body.username ?? "")),
+              );
+      const target = await candidates.select("profiles.user_id").executeTakeFirst();
       if (!target) return c.json({ error: "user_not_found" as const }, 404);
       if (target.user_id === viewerId) return c.json({ error: "cannot_add_self" as const }, 422);
 

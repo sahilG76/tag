@@ -97,7 +97,7 @@ def apply_store_cap(conn: Connection, job: Jobs) -> None:
 
 
 def label_products(conn: Connection, job: Jobs) -> None:
-    """Send the products that need labels as one batch, within the daily cap.
+    """Send the products that need labels as one batch.
 
     Skipped, with a warning, while `ANTHROPIC_API_KEY` is not set.
 

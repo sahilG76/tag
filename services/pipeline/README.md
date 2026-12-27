@@ -24,9 +24,31 @@ All four build from [`Dockerfile`](Dockerfile) with the repo root as the build c
 - **Other errors** in the loop (schema missing, a row that does not validate) are logged, and the worker reconnects after 5 s instead of exiting.
 - **Hangs:** connections time out after 10 s, use TCP keepalives (a dead peer is noticed in about a minute), and cancel any statement after 5 minutes. If the loop still makes no progress for 2 minutes (no poll, lock renewal or error backoff), the watchdog exits the process with code 1 and Railway's ON_FAILURE policy restarts it.
 - **Shutdown:** on SIGTERM the worker finishes its current job. A result that could not be recorded because a connection broke is written once on a fresh connection, or logged at error level if that fails (the job is then reclaimed once stale).
-- **Schedules** live in `cron.SCHEDULES`: `heartbeat` and `prune_images`, daily. Imports are scheduled per source by `cron.enqueue_imports`, then `cron.AFTER_IMPORTS` (`apply_store_cap`, `copy_images`, then `label_products`) is enqueued after them, so the worker runs those once the imports are done.
+- **Schedules** live in `cron.SCHEDULES`: `heartbeat` and `prune_images`, daily. Imports are scheduled per source by `cron.enqueue_imports`, then `cron.AFTER_IMPORTS` (`apply_store_cap`, `copy_images`, `label_products`, then `save_catalog_copy`) is enqueued after them, so the worker runs those once the imports are done. Outside production only `cron.OUTSIDE_PRODUCTION` (the heartbeat) is enqueued.
 - **On every deploy** the worker enqueues `worker.STARTUP_JOBS` (today `sync_labels`) as it starts, unless one is already pending, before it starts the watchdog. A database that is unreachable or not migrated yet is logged and skipped.
 - **Enqueue once:** `jobs.enqueue_unless_pending` (used by the cron and the startup jobs) only tries its per-kind advisory lock. A caller that finds it held skips, since the holder is enqueuing the same kind.
+
+## Production only
+
+Only the production environment asks stores, downloads photos or pays for labels ([`production.py`](src/tag_pipeline/production.py)). An environment is production when `RAILWAY_ENVIRONMENT_ID` and `PRODUCTION_ENVIRONMENT_ID` are both set and equal; a missing or different value, or running outside Railway, means it isn't.
+
+- **Clients:** `shopify.client`, `images.client` and `labeling.client_from_env` are the only ways out, and raise `NotProductionError` anywhere else. Tests pass a fake transport.
+- **Jobs:** `import_source`, `copy_images`, `label_products`, `poll_label_batch`, `refresh_product` and `save_catalog_copy` finish without doing anything. Opening a product answers with the stored data. Each kind of work logs once per process that it is off.
+- **Admin:** Import now and bulk add are disabled.
+
+**If production's `PRODUCTION_ENVIRONMENT_ID` is ever missing, its imports and labeling stop** until it is set again.
+
+## Catalog copy
+
+The `save_catalog_copy` job ([`catalog_copy.py`](src/tag_pipeline/catalog_copy.py)) saves production's product tables as `latest.json.gz` in the private `catalog-copy` bucket every night, for test environments to load.
+
+- **What is in it:** only the tables and columns in `catalog_copy.COPIED`. A new column stays out until it is added there. Nothing about people, no permission notes, label costs, import runs or searches.
+- **Personal data:** the job refuses to run if a listed table has a chain of foreign keys to `"user"` or a column named after a user, owner, email or phone. Tests check the same, and that no value from any other table reaches the file.
+- **When:** after the imports, the store cap and photo copying. While any of those is queued or running it checks again every 10 minutes, for up to 6 hours. Labels that arrive later are in the next night's copy.
+- **Failures:** it is its own job, so it can't fail an import. A failed save, or a catalog with no listed products, leaves the last copy in place.
+- **Format:** gzipped JSON lines. First `{"format": 1, "created_at": …, "tables": {table: [column]}}`, then `{"table": …, "rows": […]}` with up to 1,000 rows each, in foreign-key order.
+
+Run by hand in production with `insert into jobs (kind) values ('save_catalog_copy')`.
 
 ## Shopify import
 
@@ -167,4 +189,7 @@ Run from `services/pipeline`:
 | `IMAGES_BUCKET`, `IMAGES_ENDPOINT`, `IMAGES_REGION` | none | Worker and `img`: the `images` bucket, from Railway's `BUCKET`, `ENDPOINT`, `REGION` |
 | `IMAGES_ACCESS_KEY_ID`, `IMAGES_SECRET_ACCESS_KEY` | none | Worker: the bucket's read-write credentials. `img`: its read-only credentials |
 | `ADMIN_DEV_EMAIL` | none | Admin, local only: sign in as this email without Google. Refused on Railway |
+| `RAILWAY_ENVIRONMENT_ID` | set by Railway | With `PRODUCTION_ENVIRONMENT_ID`, decides whether this is production (see [Production only](#production-only)) |
+| `PRODUCTION_ENVIRONMENT_ID` | from `.railway/railway.ts` | Worker, cron and admin: the production environment's id |
+| `CATALOG_COPY_BUCKET`, `CATALOG_COPY_ENDPOINT`, `CATALOG_COPY_REGION`, `CATALOG_COPY_ACCESS_KEY_ID`, `CATALOG_COPY_SECRET_ACCESS_KEY` | from `.railway/railway.ts` | Worker: the `catalog-copy` bucket and its read-write key |
 | `ANTHROPIC_API_KEY` | none | Worker: key from the Anthropic `tag-prod` or `tag-dev` workspace, for labeling. Without it, `label_products` does nothing |

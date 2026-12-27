@@ -11,13 +11,15 @@ from tag_pipeline.admin import bulk_add, sources
 from tag_pipeline.admin.main import APP_SCRIPT
 from tag_pipeline.admin.sources import NewSource
 
+pytestmark = pytest.mark.usefixtures("in_production")
+
 ADMIN = {"is_logged_in": True, "email": "admin@example.com", "email_verified": True}
 
 
 @pytest.fixture
 def db(conn: Connection, database_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[Connection]:
     conn.execute("truncate sources cascade")
-    for name in ("RAILWAY_ENVIRONMENT_ID", "RAILWAY_PUBLIC_DOMAIN", "ADMIN_DEV_EMAIL", "PORT"):
+    for name in ("RAILWAY_PUBLIC_DOMAIN", "ADMIN_DEV_EMAIL", "PORT"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setenv("ADMIN_ALLOWED_EMAILS", "admin@example.com, ops@example.com")
@@ -82,6 +84,7 @@ def test_allowlisted_admin_sees_sources(db: Connection) -> None:
 
 
 def test_dev_sign_in_skips_google_but_not_the_allowlist(db: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("RAILWAY_ENVIRONMENT_ID")
     monkeypatch.setenv("ADMIN_DEV_EMAIL", "admin@example.com")
     assert _run({"is_logged_in": False}).title[0].value == "Sources"
 
@@ -261,3 +264,15 @@ def test_add_form_refuses_a_second_source_with_the_same_domain(db: Connection) -
 
     assert "brand.example.com is already a source" in _texts(app)
     assert [s.name for s in sources.list_sources(db)] == ["Brand"]
+
+
+def test_imports_are_off_outside_production(db: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_ID", "a-test-environment")
+    source = sources.add_source(db, NewSource(kind="shopify", name="Brand", domain="brand.example.com"))
+
+    app = _run(ADMIN)
+
+    assert "only work in production" in _texts(app)
+    assert app.button(key=f"import-{source.id}").disabled
+    assert _button(app, "Check and add").disabled
+    assert not _button(app, "Add source").disabled

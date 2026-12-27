@@ -1,4 +1,4 @@
-"""The `images` bucket: Railway Object Storage, reached through its S3-compatible API."""
+"""The `images` and `catalog-copy` buckets: Railway Object Storage, reached through its S3-compatible API."""
 
 import os
 from collections.abc import Mapping, Sequence
@@ -42,7 +42,7 @@ class ImageStore(Protocol):
 
 @dataclass(frozen=True)
 class BucketSettings:
-    """Credentials for the `images` bucket, from the variables Railway provides for it.
+    """Credentials for one bucket, from the variables Railway provides for it.
 
     Attributes:
         bucket: The S3 bucket name (Railway's `BUCKET`).
@@ -59,22 +59,23 @@ class BucketSettings:
     secret_access_key: str
 
     @classmethod
-    def from_env(cls, env: Mapping[str, str] = os.environ) -> BucketSettings:
-        """Read the bucket settings from `IMAGES_*` environment variables.
+    def from_env(cls, env: Mapping[str, str] = os.environ, prefix: str = "IMAGES") -> BucketSettings:
+        """Read the bucket settings from `<prefix>_*` environment variables.
 
         Args:
             env: The environment to read, `os.environ` by default.
+            prefix: Which bucket's variables to read; the `images` bucket's by default.
 
         Returns:
             The settings.
 
         Raises:
-            MissingSettingError: One of `IMAGES_BUCKET`, `IMAGES_ENDPOINT`, `IMAGES_REGION`,
-                `IMAGES_ACCESS_KEY_ID` or `IMAGES_SECRET_ACCESS_KEY` is not set.
+            MissingSettingError: The prefix's `BUCKET`, `ENDPOINT`, `REGION`, `ACCESS_KEY_ID` or
+                `SECRET_ACCESS_KEY` is not set.
         """
         names = ("BUCKET", "ENDPOINT", "REGION", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY")
-        values = {name: env.get(f"IMAGES_{name}", "") for name in names}
-        missing = [f"IMAGES_{name}" for name, value in values.items() if not value]
+        values = {name: env.get(f"{prefix}_{name}", "") for name in names}
+        missing = [f"{prefix}_{name}" for name, value in values.items() if not value]
         if missing:
             raise MissingSettingError(f"{', '.join(missing)} required")
         return cls(
@@ -129,15 +130,17 @@ class S3Store:
             raise
         return True
 
-    def put(self, key: str, body: bytes) -> None:
-        """Store a WebP image under `key` with a year-long, immutable cache lifetime.
+    def put(self, key: str, body: bytes, content_type: str = CONTENT_TYPE, cache_control: str = CACHE_CONTROL) -> None:
+        """Store an object under `key`: by default a WebP image with a year-long, immutable cache lifetime.
 
         Args:
             key: Object key.
-            body: The WebP bytes.
+            body: The object's bytes.
+            content_type: Its media type.
+            cache_control: Its cache lifetime.
         """
         self._client.put_object(
-            Bucket=self._bucket, Key=key, Body=body, ContentType=CONTENT_TYPE, CacheControl=CACHE_CONTROL
+            Bucket=self._bucket, Key=key, Body=body, ContentType=content_type, CacheControl=cache_control
         )
 
     def get(self, key: str) -> bytes | None:

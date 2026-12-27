@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Valida
 
 from tag_pipeline import colors
 from tag_pipeline.catalog import FeedImage, FeedProduct
+from tag_pipeline.production import require_production
 
 USER_AGENT = "TagCatalogBot/1.0 (+https://github.com/sahilG76/tag)"
 PAGE_SIZE = 250
@@ -207,7 +208,12 @@ def client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
 
     Returns:
         The client. The caller closes it.
+
+    Raises:
+        NotProductionError: It would use the network outside the production environment.
     """
+    if transport is None:
+        require_production("contacting stores")
     return httpx.Client(
         headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
         timeout=TIMEOUT,

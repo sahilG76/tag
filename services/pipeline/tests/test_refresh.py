@@ -30,6 +30,8 @@ from tag_pipeline.refresh import (
 from tag_pipeline.shopify import DomainThrottles
 from tag_pipeline.worker import refresher, run_once
 
+pytestmark = pytest.mark.usefixtures("in_production")
+
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "shopify_product.js.json").read_text())
 MISSING = UUID("01900000-0000-7000-8000-00000000ffff")
 

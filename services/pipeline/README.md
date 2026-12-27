@@ -32,6 +32,8 @@ All four build from [`Dockerfile`](Dockerfile) with the repo root as the build c
 
 Only the production environment asks stores, downloads photos or pays for labels ([`production.py`](src/tag_pipeline/production.py)). An environment is production when `RAILWAY_ENVIRONMENT_ID` and `PRODUCTION_ENVIRONMENT_ID` are both set and equal; a missing or different value, or running outside Railway, means it isn't.
 
+An environment with `RAILWAY_ENVIRONMENT_ID` but no `PRODUCTION_ENVIRONMENT_ID` is broken, and may be production: the skipped work logs an error and the nightly cron exits with code 1, so the run shows as failed.
+
 - **Clients:** `shopify.client`, `images.client` and `labeling.client_from_env` are the only ways out, and raise `NotProductionError` anywhere else. Tests pass a fake transport.
 - **Jobs:** `import_source`, `copy_images`, `label_products`, `poll_label_batch`, `refresh_product` and `save_catalog_copy` finish without doing anything. Opening a product answers with the stored data. Each kind of work logs once per process that it is off.
 - **Admin:** Import now and bulk add are disabled.
@@ -192,4 +194,4 @@ Run from `services/pipeline`:
 | `RAILWAY_ENVIRONMENT_ID` | set by Railway | With `PRODUCTION_ENVIRONMENT_ID`, decides whether this is production (see [Production only](#production-only)) |
 | `PRODUCTION_ENVIRONMENT_ID` | from `.railway/railway.ts` | Worker, cron and admin: the production environment's id |
 | `CATALOG_COPY_BUCKET`, `CATALOG_COPY_ENDPOINT`, `CATALOG_COPY_REGION`, `CATALOG_COPY_ACCESS_KEY_ID`, `CATALOG_COPY_SECRET_ACCESS_KEY` | from `.railway/railway.ts` | Worker: the `catalog-copy` bucket and its read-write key |
-| `ANTHROPIC_API_KEY` | none | Worker: key from the Anthropic `tag-prod` or `tag-dev` workspace, for labeling. Without it, `label_products` does nothing |
+| `ANTHROPIC_API_KEY` | none | Worker: key from the Anthropic `tag-prod` workspace, for labeling in production. Without it, `label_products` does nothing |

@@ -9,7 +9,7 @@ import pytest
 from psycopg import Connection
 from pydantic import JsonValue
 
-from tag_pipeline import images, labeling, production, shopify
+from tag_pipeline import cron, images, labeling, production, shopify
 from tag_pipeline.config import Settings
 from tag_pipeline.cron import AFTER_IMPORTS, SCHEDULES, enqueue_today
 from tag_pipeline.handlers import HANDLERS
@@ -120,6 +120,49 @@ def test_the_cron_queues_only_the_heartbeat_outside_production(
     assert conn.execute("select kind from jobs").fetchall() == [("heartbeat",)]
 
 
+@pytest.mark.parametrize("production_id", [None, ""])
+def test_a_missing_production_id_fails_the_cron_run_and_logs_an_error(
+    conn: Connection,
+    database_url: str,
+    product_id: UUID,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    production_id: str | None,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_ID", PRODUCTION)
+    if production_id is not None:
+        monkeypatch.setenv("PRODUCTION_ENVIRONMENT_ID", production_id)
+
+    with caplog.at_level(logging.INFO), pytest.raises(SystemExit) as exit_info:
+        cron.main()
+
+    assert exit_info.value.code == 1
+    errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+    assert len(errors) == 1
+    assert "PRODUCTION_ENVIRONMENT_ID is not set" in errors[0]
+    assert conn.execute("select count(*) from jobs where kind = 'import_source'").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("current", [PREVIEW, ""])
+def test_a_test_environment_or_a_laptop_skips_quietly(
+    conn: Connection,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    current: str,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_ID", current)
+    if current:
+        monkeypatch.setenv("PRODUCTION_ENVIRONMENT_ID", PRODUCTION)
+
+    with caplog.at_level(logging.INFO):
+        cron.main()
+
+    assert [record for record in caplog.records if record.levelno >= logging.WARNING] == []
+
+
 def test_the_cron_queues_everything_in_production(conn: Connection, product_id: UUID, in_production: None) -> None:
     enqueue_today(conn, TODAY)
 
@@ -168,6 +211,5 @@ def test_opening_products_asks_no_store_and_logs_once(
     with caplog.at_level(logging.INFO, logger=production.__name__):
         assert [refresh_one(product_id) for _ in range(3)] == [Refresh.SKIPPED] * 3
 
-    assert [record.getMessage() for record in caplog.records] == [
-        "refresh_product is off: this is not the production environment"
-    ]
+    [record] = caplog.records
+    assert record.getMessage().startswith("refresh_product is off: ")

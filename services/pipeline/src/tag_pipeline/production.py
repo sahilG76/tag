@@ -32,6 +32,18 @@ def is_production(env: Mapping[str, str] = os.environ) -> bool:
     return bool(current) and current == env.get("PRODUCTION_ENVIRONMENT_ID")
 
 
+def is_misconfigured(env: Mapping[str, str] = os.environ) -> bool:
+    """Whether this environment can't tell if it is production, so production itself may have stopped working.
+
+    Args:
+        env: The environment to read, `os.environ` by default.
+
+    Returns:
+        True when `RAILWAY_ENVIRONMENT_ID` is set and `PRODUCTION_ENVIRONMENT_ID` is not.
+    """
+    return bool(env.get("RAILWAY_ENVIRONMENT_ID")) and not env.get("PRODUCTION_ENVIRONMENT_ID")
+
+
 def require_production(work: str, env: Mapping[str, str] = os.environ) -> None:
     """Stop work that only production may do.
 
@@ -49,6 +61,8 @@ def require_production(work: str, env: Mapping[str, str] = os.environ) -> None:
 def skips(work: str) -> bool:
     """Whether to skip work that only production does, logging each kind of work once per process.
 
+    It logs an error when the environment is misconfigured, since this may be production.
+
     Args:
         work: The kind of work, such as a job kind.
 
@@ -63,4 +77,7 @@ def skips(work: str) -> bool:
 
 @cache
 def _log_skipped(work: str) -> None:
-    log.info("%s is off: this is not the production environment", work)
+    if is_misconfigured():
+        log.error("%s is off: PRODUCTION_ENVIRONMENT_ID is not set, so this may be production", work)
+    else:
+        log.info("%s is off: this is not the production environment", work)

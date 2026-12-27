@@ -225,7 +225,7 @@ def render() -> None:
         st.session_state["bulk_running"] = running = False
     st.session_state["bulk_started"] = running
     if not is_production():
-        st.info("Imports and bulk add only work in production. Test environments use a daily copy of its products.")
+        st.info("Imports and bulk add only work in production.")
     _add_form(running)
     area = _bulk_add_form(running)
     with _connect() as conn:

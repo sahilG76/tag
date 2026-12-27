@@ -424,7 +424,7 @@ def test_an_ended_batch_writes_labels(db: Connection, source_id: UUID, api: Fake
     batch = db.execute(
         "select status, labeled, failed, input_tokens, output_tokens, cost_usd, ended_at is not null from label_batches"
     ).fetchone()
-    assert batch == ("ended", 2, 4, 14_690, 1_204, labeling.cost_usd(14_690, 1_204), True)
+    assert batch == ("ended", 2, 4, 14_690, 1_204, Decimal("0.0007"), True)
     assert pending_ids(db) == set()
     a_day_passes(db)
     assert pending_ids(db) == {products[name] for name in ("sneaker", "tote", "scarf", "cap")}
@@ -1090,6 +1090,85 @@ def test_a_pending_batch_that_cannot_be_checked_for_spending_stays_pending(
     api.read_error = None
     labeling.reconcile_pending(db, api.client())
     assert db.execute("select status, stop_reason from label_batches").fetchall() == [("abandoned", None)]
+
+
+@pytest.mark.parametrize(("good", "stops"), [(0, True), (1, True), (2, False)])
+def test_a_batch_that_labels_almost_nothing_stops_until_the_next_run(
+    db: Connection,
+    source_id: UUID,
+    api: FakeBatches,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    good: int,
+    stops: bool,
+) -> None:
+    for index in range(20):
+        add_product(db, source_id, f"product-{index}")
+    menu = labeling.load_menu(db)
+    ten = labeling.estimate_cost(
+        labeling.pending_products(db, 10), labeling.system_prompt(menu), labeling.output_schema(menu)
+    )
+    monkeypatch.setattr(labeling, "MAX_BATCH_COST_USD", ten.usd)
+    labels_left = [good]
+
+    def mostly_broken(_: str) -> dict[str, Any]:
+        labels_left[0] -= 1
+        return labeled("") if labels_left[0] >= 0 else bad_photo("")
+
+    sent = run_labeling(db, api, mostly_broken)
+
+    assert len(api.created[0]["requests"]) == 10
+    row = db.execute("select stop_reason, stopped_at is not null from label_batches order by id limit 1").fetchone()
+    assert row is not None
+    if not stops:
+        assert row == (None, False)
+        assert sent == 2
+        return
+    assert sent == 1
+    assert row == (
+        f"Only {good} of 10 products in the batch got labels. Most common problem: Unable to download the file.",
+        True,
+    )
+    assert "labeling stopped" in caplog.text
+    a_day_passes(db)
+    assert run_labeling(db, api, labeled) == 2
+    assert labeling.pending_products(db, 100) == []
+
+
+ANTHROPIC_SIDE = {
+    "expired": {"type": "expired"},
+    "canceled": {"type": "canceled"},
+    "overloaded": {
+        "type": "errored",
+        "error": {"type": "error", "error": {"type": "overloaded_error", "message": "x"}},
+    },
+    "api error": {"type": "errored", "error": {"type": "error", "error": {"type": "api_error", "message": "x"}}},
+    "timeout": {"type": "errored", "error": {"type": "error", "error": {"type": "timeout_error", "message": "x"}}},
+}
+
+
+@pytest.mark.parametrize("result", ANTHROPIC_SIDE.values(), ids=ANTHROPIC_SIDE.keys())
+def test_failures_on_anthropics_side_wait_but_do_not_use_up_tries(
+    db: Connection, source_id: UUID, api: FakeBatches, result: dict[str, Any]
+) -> None:
+    shirt = add_product(db, source_id, "shirt")
+
+    for _ in range(labeling.MAX_TRIES + 2):
+        assert run_labeling(db, api, lambda _: result) == 1
+        assert pending_ids(db) == set()
+        assert run_labeling(db, api, lambda _: result) == 0
+        a_day_passes(db)
+
+    assert pending_ids(db) == {shirt}
+    assert db.execute("select label_failures from products").fetchone() == (0,)
+
+
+def test_cache_writes_and_reads_are_priced_at_their_own_batch_rates() -> None:
+    million = 1_000_000
+    assert labeling.cost_usd(million, 0) == Decimal("0.05")
+    assert labeling.cost_usd(0, million) == Decimal("0.25")
+    assert labeling.cost_usd(0, 0, cache_write_tokens=million) == Decimal("0.0625")
+    assert labeling.cost_usd(0, 0, cache_read_tokens=million) == Decimal("0.005")
 
 
 def test_a_labeled_product_is_sent_once(db: Connection, source_id: UUID, api: FakeBatches) -> None:

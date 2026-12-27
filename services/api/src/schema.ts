@@ -121,6 +121,7 @@ export interface LabelBatches {
   created_at: Generated<Timestamp>;
   ended_at: Timestamp | null;
   stop_reason: string | null;
+  stopped_at: Timestamp | null;
 }
 
 export interface LabelCandidates {

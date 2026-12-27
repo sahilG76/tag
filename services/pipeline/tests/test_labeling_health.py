@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -60,14 +60,15 @@ def add_batch(
     cost: str | None = None,
     labeled: int | None = None,
     stop_reason: str | None = None,
+    stopped_at: str = "null",
     products: tuple[UUID, ...] = (),
 ) -> None:
     items = [{"product_id": str(product), "content_hash": "hash", "needs_department": True} for product in products]
     db.execute(
         f"""
         insert into label_batches (label_version, items, product_count, estimated_cost_usd, status, cost_usd, labeled,
-          stop_reason, created_at)
-        values (%s, %s, 10, 0.9, %s, %s, %s, %s, {created_at})
+          stop_reason, stopped_at, created_at)
+        values (%s, %s, 10, 0.9, %s, %s, %s, %s, {stopped_at}, {created_at})
         """,
         (labeling.LABEL_VERSION, Jsonb(items), status, cost, labeled, stop_reason),
     )
@@ -107,13 +108,44 @@ def test_backlog_counts_waiting_in_progress_and_older_labels(
     assert labeling_health.backlog(db) == labeling_health.Backlog(waiting=2, in_progress=1, older_version=1)
 
 
-def test_the_stop_is_the_latest_batchs(db: Connection) -> None:
+def test_an_allowed_relabel_counts_as_waiting(db: Connection, source_id: UUID, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(labeling, "LABEL_VERSION", 2)
+    add_product(db, source_id, "new")
+    add_product(db, source_id, "older", label_version=1, labeled_content_hash="hash")
+
+    monkeypatch.setenv("RELABEL_TO_VERSION", "2")
+
+    assert labeling_health.backlog(db) == labeling_health.Backlog(waiting=2, in_progress=0, older_version=0)
+
+
+def test_a_stop_shows_when_it_happened_and_clears_when_a_batch_goes_out(db: Connection, source_id: UUID) -> None:
+    add_product(db, source_id, "waiting")
     assert labeling_health.current_stop(db) is None
-    add_batch(db, "refused", "now() - interval '1 day'", stop_reason="Out of credit")
+    add_batch(
+        db, "refused", "now() - interval '3 days'", stop_reason="Out of credit", stopped_at="now() - interval '1 day'"
+    )
 
     stop = labeling_health.current_stop(db)
     assert stop is not None
     assert stop.reason == "Out of credit"
+    assert timedelta(hours=23) < datetime.now(UTC) - stop.at < timedelta(hours=25)
 
     add_batch(db, "submitted")
     assert labeling_health.current_stop(db) is None
+
+
+def test_a_stop_clears_once_nothing_is_waiting(db: Connection, source_id: UUID) -> None:
+    waiting = add_product(db, source_id, "waiting")
+    add_batch(db, "refused", stop_reason="Out of credit", stopped_at="now()")
+    assert labeling_health.current_stop(db) is not None
+
+    db.execute("update products set listed = false where id = %s", (waiting,))
+
+    assert labeling_health.current_stop(db) is None
+
+
+def test_a_stop_on_a_batch_that_cannot_be_read_shows_while_it_is_in_progress(db: Connection, source_id: UUID) -> None:
+    sent = add_product(db, source_id, "sent")
+    add_batch(db, "submitted", stop_reason="Out of credit", stopped_at="now()", products=(sent,))
+
+    assert labeling_health.current_stop(db) is not None

@@ -1,6 +1,7 @@
-"""The Labeling page: products labeled and cost per month, what is waiting, and whether Anthropic stopped it."""
+"""The Labeling page: products labeled and cost per month, what is waiting, and why it stopped."""
 
 from collections.abc import Sequence
+from datetime import UTC
 
 import psycopg
 import streamlit as st
@@ -13,9 +14,8 @@ MONTHS_SHOWN = 12
 
 
 def _stop(stop: Stop) -> None:
-    st.error(
-        f"Stopped {stop.at:%Y-%m-%d %H:%M} UTC. Tries again on the next nightly run. Anthropic said: {stop.reason}"
-    )
+    at = stop.at.astimezone(UTC)
+    st.error(f"Stopped {at:%Y-%m-%d %H:%M} UTC. Tries again on the next nightly run. Reason: {stop.reason}")
 
 
 def _summary(month: Month, backlog: Backlog) -> None:

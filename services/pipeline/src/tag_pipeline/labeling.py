@@ -7,7 +7,8 @@ are sent again only when `RELABEL_TO_VERSION` names the current version (see `re
 Anthropic's credit and limits are the only spending limit. What keeps a mistake small is that a batch is estimated
 at no more than `MAX_BATCH_COST_USD`, one batch is in flight at a time, and a product is sent at most `MAX_TRIES`
 times for the same `LABEL_VERSION` and `content_hash`, counted from `label_batches`. When Anthropic refuses work for
-billing or a spend limit, labeling stops until the next nightly run and no product is counted as failed.
+billing or a spend limit, labeling stops until the next nightly run and no product is counted as failed. It also
+stops after a batch that labels under `MIN_LABELED_SHARE` of its products, so a systematic problem costs one batch.
 A batch is recorded before it is sent and sent once, so a failed send can be matched to the provider's batches
 instead of billing twice.
 """
@@ -18,6 +19,7 @@ import logging
 import math
 import os
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
@@ -45,6 +47,8 @@ BATCH_CANDIDATES = 5_000
 MAX_BATCH_COST_USD = Decimal("1.00")
 INPUT_USD_PER_MTOK = Decimal("0.05")
 OUTPUT_USD_PER_MTOK = Decimal("0.25")
+CACHE_WRITE_USD_PER_MTOK = Decimal("0.0625")
+CACHE_READ_USD_PER_MTOK = Decimal("0.005")
 MAX_OUTPUT_TOKENS = 1024
 MAX_IMAGE_EDGE = 1568
 IMAGE_TILE = 28
@@ -59,6 +63,8 @@ RECONCILE_MARGIN = timedelta(minutes=1)
 TRANSIENT_STATUSES = frozenset({408, 429})
 IMPORT_WAIT = timedelta(minutes=15)
 MAX_TRIES = 3
+MIN_LABELED_SHARE = 0.2
+ANTHROPIC_SIDE_ERRORS = frozenset({"api_error", "overloaded_error", "timeout_error"})
 RETRY_WAIT = timedelta(hours=12)
 RELABEL_SETTING = "RELABEL_TO_VERSION"
 SPEND_ERROR_CODES = frozenset({"enforced_spend_limit_reached", "contract_spend_limit_reached"})
@@ -76,10 +82,11 @@ IN_FLIGHT = """exists (
 )"""
 CAN_BE_LABELED = "p.listed and jsonb_array_length(p.source_images) > 0 and p.text_imported_at is not null"
 CONTENT_IS_NEW = "(p.label_version is null or p.labeled_content_hash is distinct from p.content_hash)"
+NEEDS_LABELS = f"({CONTENT_IS_NEW} or (%(relabel)s and p.label_version < %(version)s))"
 TRIES = """(
   select (item ->> 'product_id')::uuid as product_id, item ->> 'content_hash' as content_hash, count(*) as sent
   from label_batches b, jsonb_array_elements(b.items) item
-  where b.status = 'ended' and b.label_version = %(version)s and not coalesce((item ->> 'unpaid')::boolean, false)
+  where b.status = 'ended' and b.label_version = %(version)s and not coalesce((item ->> 'untried')::boolean, false)
   group by 1, 2
 )"""
 
@@ -304,7 +311,7 @@ def pending_products(conn: Connection, limit: int, *, relabel: bool = False) -> 
     products imported since the import began storing the text labeling reads (`text_imported_at` set) qualify.
     A product already sent `MAX_TRIES` times for this `LABEL_VERSION` and `content_hash` is never sent again until
     either changes, and one that failed waits `RETRY_WAIT`, so its tries fall on different nights. Batches that
-    never reached the provider and requests it didn't take for billing don't count as tries.
+    never reached the provider, requests it didn't take for billing, and failures on its side don't count as tries.
 
     Tagged products come first. Within the tagged ones, then within the rest, each turn takes one product from
     every store that has one left, so a batch cut anywhere is spread evenly across stores.
@@ -328,7 +335,7 @@ def pending_products(conn: Connection, limit: int, *, relabel: bool = False) -> 
         left join {TRIES} tries
           on tries.product_id = p.id and tries.content_hash is not distinct from p.content_hash
         where {CAN_BE_LABELED}
-          and ({CONTENT_IS_NEW} or (%(relabel)s and p.label_version < %(version)s))
+          and {NEEDS_LABELS}
           and coalesce(tries.sent, 0) < %(max_tries)s
           and (p.label_failed_at is null or p.label_failed_at < now() - %(retry_wait)s)
           and not {IN_FLIGHT}
@@ -388,6 +395,28 @@ def unpaid_reason(response: MessageBatchIndividualResponse) -> str | None:
     if error.type == "rate_limit_error":
         return error.message
     return _spend_message(error.model_dump())
+
+
+def failed_on_anthropics_side(response: MessageBatchIndividualResponse) -> bool:
+    """Whether a request of a batch failed for a reason that has nothing to do with the product.
+
+    Args:
+        response: One result from the batch.
+
+    Returns:
+        True when it expired, was canceled, or hit an error in Anthropic's service. None of these are billed.
+    """
+    result = response.result
+    if result.type == "errored":
+        return result.error.error.type in ANTHROPIC_SIDE_ERRORS
+    return result.type in ("expired", "canceled")
+
+
+def _problem(response: MessageBatchIndividualResponse) -> str:
+    result = response.result
+    if result.type == "errored":
+        return result.error.error.message
+    return "The answer couldn't be used." if result.type == "succeeded" else f"The request was {result.type}."
 
 
 def _spend_message(error: Mapping[str, Any]) -> str | None:
@@ -598,18 +627,27 @@ def estimate_cost(products: Iterable[PendingProduct], system: str, schema: dict[
     return CostEstimate(input_tokens, output_tokens, cost_usd(input_tokens, output_tokens))
 
 
-def cost_usd(input_tokens: int, output_tokens: int) -> Decimal:
-    """Cost at Claude Haiku batch rates.
+def cost_usd(
+    input_tokens: int, output_tokens: int, *, cache_write_tokens: int = 0, cache_read_tokens: int = 0
+) -> Decimal:
+    """Cost at Claude Haiku 5.5 batch rates, for prompts of at most 100,000 tokens and the 5-minute cache.
 
     Args:
-        input_tokens: Input tokens.
+        input_tokens: Input tokens neither written to nor read from the cache.
         output_tokens: Output tokens.
+        cache_write_tokens: Input tokens written to the cache, at 1.25 times the input rate.
+        cache_read_tokens: Input tokens read from the cache, at a tenth of the input rate.
 
     Returns:
         US dollars, rounded to 4 places.
     """
-    total = (input_tokens * INPUT_USD_PER_MTOK + output_tokens * OUTPUT_USD_PER_MTOK) / 1_000_000
-    return total.quantize(Decimal("0.0001"))
+    total = (
+        input_tokens * INPUT_USD_PER_MTOK
+        + output_tokens * OUTPUT_USD_PER_MTOK
+        + cache_write_tokens * CACHE_WRITE_USD_PER_MTOK
+        + cache_read_tokens * CACHE_READ_USD_PER_MTOK
+    )
+    return (total / 1_000_000).quantize(Decimal("0.0001"))
 
 
 @dataclass(frozen=True)
@@ -657,7 +695,9 @@ def submit_batch(conn: Connection, client: Anthropic) -> UUID | None:
         reason = spend_refusal(error)
         if reason is None:
             raise
-        conn.execute("update label_batches set stop_reason = %s where status = 'pending'", (reason,))
+        conn.execute(
+            "update label_batches set stop_reason = %s, stopped_at = now() where status = 'pending'", (reason,)
+        )
         _log_stop(reason)
         return None
     if imports_pending(conn):
@@ -676,7 +716,10 @@ def submit_batch(conn: Connection, client: Anthropic) -> UUID | None:
         reason = spend_refusal(error)
         if reason is not None:
             conn.execute(
-                "update label_batches set status = 'refused', stop_reason = %s where id = %s and status = 'pending'",
+                """
+                update label_batches set status = 'refused', stop_reason = %s, stopped_at = now()
+                where id = %s and status = 'pending'
+                """,
                 (reason, label_batch_id),
             )
             _log_stop(reason)
@@ -713,7 +756,7 @@ def submit_batch(conn: Connection, client: Anthropic) -> UUID | None:
 
 
 def _log_stop(reason: str) -> None:
-    log.error("labeling stopped until the next nightly run; Anthropic refused for billing or a limit: %s", reason)
+    log.error("labeling stopped until the next nightly run: %s", reason)
 
 
 def drop_pending(conn: Connection, label_batch_id: UUID) -> None:
@@ -922,7 +965,8 @@ def reconcile_pending(conn: Connection, client: Anthropic) -> None:
             if adopted is not None:
                 updated = conn.execute(
                     """
-                    update label_batches set provider_batch_id = %s, status = 'submitted', stop_reason = null
+                    update label_batches set provider_batch_id = %s, status = 'submitted', stop_reason = null,
+                      stopped_at = null
                     where id = %s and status = 'pending'
                     """,
                     (adopted.id, label_batch_id),
@@ -943,7 +987,7 @@ def reconcile_pending(conn: Connection, client: Anthropic) -> None:
                 )
                 conn.execute(
                     """
-                    update label_batches set status = 'abandoned', stop_reason = null
+                    update label_batches set status = 'abandoned', stop_reason = null, stopped_at = null
                     where id = %s and status = 'pending'
                     """,
                     (label_batch_id,),
@@ -996,7 +1040,7 @@ def ensure_poll(conn: Connection, label_batch_id: UUID) -> None:
 
 def parse_labels(
     response: MessageBatchIndividualResponse, menu: LabelMenu, needs_department: bool
-) -> tuple[ProductLabels | None, int, int]:
+) -> ProductLabels | None:
     """Check one batch result against the schema and the menu.
 
     Styles off the menu and weights outside 0 to 1 are dropped; a category off the menu fails the product.
@@ -1007,25 +1051,22 @@ def parse_labels(
         needs_department: Whether the department was asked for.
 
     Returns:
-        The cleaned labels, or None when the product failed, with the input and output tokens it used.
+        The cleaned labels, or None when the product failed.
     """
     result = response.result
     if result.type != "succeeded":
-        return None, 0, 0
+        return None
     message = result.message
-    usage = message.usage
-    input_tokens = usage.input_tokens + (usage.cache_creation_input_tokens or 0) + (usage.cache_read_input_tokens or 0)
-    output_tokens = usage.output_tokens
     text = "".join(block.text for block in message.content if block.type == "text")
     if message.stop_reason != "end_turn":
-        return None, input_tokens, output_tokens
+        return None
     try:
         output = LabelOutput.model_validate_json(text)
     except ValidationError:
-        return None, input_tokens, output_tokens
+        return None
     category_id = menu.category_ids().get(output.category)
     if category_id is None:
-        return None, input_tokens, output_tokens
+        return None
     style_ids = menu.style_ids()
     weights: dict[UUID, float] = {}
     for style in output.styles:
@@ -1041,7 +1082,7 @@ def parse_labels(
         fit_note=fit_note if 0 < len(fit_note) <= FIT_NOTE_MAX_CHARS else None,
         suggested_style=suggested[:SUGGESTION_MAX_CHARS] or None,
     )
-    return labels, input_tokens, output_tokens
+    return labels
 
 
 def write_labels(
@@ -1108,10 +1149,13 @@ def collect_batch(conn: Connection, client: Anthropic, label_batch_id: UUID) -> 
     `label_failures` count goes up (see `pending_products`). Once written, another `label_products` job is
     queued to send the next batch.
 
-    Requests Anthropic didn't run for billing or a spend limit are marked `unpaid` in the row's `items` and don't
+    Requests Anthropic didn't run for billing or a spend limit are marked `untried` in the row's `items` and don't
     count as failures. The reason is logged and kept in `stop_reason`, and no job is queued, so the next nightly
     run sends them again. The same happens when the batch can't be read for that reason: it stays `submitted`,
     and the nightly run queues its poll.
+
+    Failures on Anthropic's side are marked `untried` too, so they don't use up a try, but the product waits
+    `RETRY_WAIT` like any other failure. Labeling also stops when under `MIN_LABELED_SHARE` of the batch got labels.
 
     Args:
         conn: Database connection in autocommit mode.
@@ -1142,7 +1186,8 @@ def collect_batch(conn: Connection, client: Anthropic, label_batch_id: UUID) -> 
         if reason is None:
             raise
         conn.execute(
-            "update label_batches set stop_reason = %s where id = %s and status = 'submitted'", (reason, label_batch_id)
+            "update label_batches set stop_reason = %s, stopped_at = now() where id = %s and status = 'submitted'",
+            (reason, label_batch_id),
         )
         _log_stop(reason)
         return None
@@ -1160,7 +1205,7 @@ def _collect_sent(
         return None
 
     menu = load_menu(conn)
-    labeled = input_tokens = output_tokens = 0
+    labeled = input_tokens = output_tokens = cache_writes = cache_reads = 0
     with conn.transaction():
         locked = conn.execute(
             "select label_version, items, status from label_batches where id = %s for update", (label_batch_id,)
@@ -1171,6 +1216,8 @@ def _collect_sent(
         label_version, items, _ = locked
         sent = {request_id(label_batch_id, index): item for index, item in enumerate(items)}
         failed_ids: list[UUID] = []
+        untried_ids: list[UUID] = []
+        problems: Counter[str] = Counter()
         unpaid = 0
         stop_reason: str | None = None
         for response in client.messages.batches.results(provider_batch_id):
@@ -1179,16 +1226,25 @@ def _collect_sent(
                 continue
             reason = unpaid_reason(response)
             if reason is not None:
-                item["unpaid"] = True
+                item["untried"] = True
                 unpaid += 1
                 stop_reason = stop_reason or reason
                 continue
-            labels, used_in, used_out = parse_labels(response, menu, item["needs_department"])
-            input_tokens += used_in
-            output_tokens += used_out
+            if response.result.type == "succeeded":
+                usage = response.result.message.usage
+                input_tokens += usage.input_tokens
+                output_tokens += usage.output_tokens
+                cache_writes += usage.cache_creation_input_tokens or 0
+                cache_reads += usage.cache_read_input_tokens or 0
+            labels = parse_labels(response, menu, item["needs_department"])
             product_id = UUID(item["product_id"])
             if labels is not None and write_labels(conn, product_id, item["content_hash"], labels, label_version):
                 labeled += 1
+                continue
+            problems[_problem(response)] += 1
+            if failed_on_anthropics_side(response):
+                item["untried"] = True
+                untried_ids.append(product_id)
             else:
                 failed_ids.append(product_id)
         failed_ids.extend(UUID(item["product_id"]) for item in sent.values())
@@ -1199,26 +1255,45 @@ def _collect_sent(
             """,
             (failed_ids,),
         )
+        conn.execute("update products set label_failed_at = now() where id = any(%s)", (untried_ids,))
         failed = len(items) - labeled - unpaid
-        cost = cost_usd(input_tokens, output_tokens)
+        cost = cost_usd(input_tokens, output_tokens, cache_write_tokens=cache_writes, cache_read_tokens=cache_reads)
+        input_tokens += cache_writes + cache_reads
+        if stop_reason is None and labeled < MIN_LABELED_SHARE * len(items):
+            stop_reason = f"Only {labeled} of {len(items)} products in the batch got labels."
+            if problems:
+                stop_reason += f" Most common problem: {problems.most_common(1)[0][0]}"
         conn.execute(
             """
             update label_batches set status = 'ended', labeled = %s, failed = %s, input_tokens = %s,
-              output_tokens = %s, cost_usd = %s, ended_at = now(), items = %s, stop_reason = %s
+              output_tokens = %s, cost_usd = %s, ended_at = now(), items = %s, stop_reason = %s,
+              stopped_at = case when %s then now() end
             where id = %s
             """,
-            (labeled, failed, input_tokens, output_tokens, cost, Jsonb(items), stop_reason, label_batch_id),
+            (
+                labeled,
+                failed,
+                input_tokens,
+                output_tokens,
+                cost,
+                Jsonb(items),
+                stop_reason,
+                stop_reason is not None,
+                label_batch_id,
+            ),
         )
     per_thousand = (cost * 1000 / labeled).quantize(Decimal("0.0001")) if labeled else Decimal(0)
     log.info(
-        "label batch %s (%s): %d labeled, %d failed, %d unpaid, %d input and %d output tokens, "
-        "$%s ($%s per 1,000 labeled)",
+        "label batch %s (%s): %d labeled, %d failed, %d unpaid, %d input (%d cache writes, %d cache reads) "
+        "and %d output tokens, $%s ($%s per 1,000 labeled)",
         label_batch_id,
         provider_batch_id,
         labeled,
         failed,
         unpaid,
         input_tokens,
+        cache_writes,
+        cache_reads,
         output_tokens,
         cost,
         per_thousand,

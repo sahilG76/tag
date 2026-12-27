@@ -188,10 +188,23 @@ def test_labeling_shows_the_month_the_backlog_and_a_stop(db: Connection) -> None
     db.execute("truncate label_batches")
     db.execute(
         """
+        with source as (
+          insert into sources (kind, name, domain) values ('shopify', 'Goods', 'goods.example.com') returning id
+        )
+        insert into products (source_id, external_id, title, url, currency, store_name, source_images,
+          text_imported_at)
+        select id, '1', 'Shirt', 'https://goods.example.com/1', 'USD', 'Goods', '[{"url": "https://e.com/1.jpg"}]',
+          now()
+        from source
+        """
+    )
+    db.execute(
+        """
         insert into label_batches (label_version, items, product_count, estimated_cost_usd, status, labeled, cost_usd,
-          stop_reason, created_at)
-        values (1, '[]', 1900, 0.99, 'ended', 1850, 0.4321, null, now() - interval '1 second'),
-               (1, '[]', 1900, 0.99, 'refused', null, null, 'Your credit balance is too low', now())
+          stop_reason, stopped_at, created_at)
+        values (1, '[]', 1900, 0.99, 'ended', 1850, 0.4321, null, null, now() - interval '1 second'),
+               (1, '[]', 1900, 0.99, 'refused', null, null, 'Your credit balance is too low', '2026-12-26 09:30+00',
+                now())
         """
     )
 
@@ -201,8 +214,9 @@ def test_labeling_shows_the_month_the_backlog_and_a_stop(db: Connection) -> None
     metrics = {m.label: m.value for m in app.metric}
     assert metrics["Labeled this month"] == "1,850"
     assert metrics["Cost this month"] == "$0.43"
-    assert metrics["Waiting"] == "0"
+    assert metrics["Waiting"] == "1"
     assert "Your credit balance is too low" in _texts(app)
+    assert "Stopped 2026-12-26 09:30 UTC" in _texts(app)
     assert "next nightly run" in _texts(app)
 
 

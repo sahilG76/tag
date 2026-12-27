@@ -30,7 +30,8 @@ class Backlog:
     """Products not labeled yet, and those a relabel would send.
 
     Attributes:
-        waiting: Shown products that need labels and aren't in a batch, those waiting to retry included.
+        waiting: Shown products that need labels and aren't in a batch, those waiting to retry and an allowed
+            relabel's included.
         in_progress: Products in the batch being sent or processed.
         older_version: Products kept on labels from an older version until a relabel is allowed.
     """
@@ -45,8 +46,8 @@ class Stop:
     """Why labeling last stopped.
 
     Attributes:
-        reason: Anthropic's message.
-        at: When the batch it stopped on was made.
+        reason: Anthropic's message, or how few of the batch's products got labels.
+        at: When it stopped.
     """
 
     reason: str
@@ -93,6 +94,7 @@ def backlog(conn: Connection) -> Backlog:
     Returns:
         The counts.
     """
+    relabel = labeling.relabel_allowed()
     row = conn.execute(
         f"""
         select
@@ -100,7 +102,7 @@ def backlog(conn: Connection) -> Backlog:
             select count(*)::int from products p
             left join {labeling.TRIES} tries
               on tries.product_id = p.id and tries.content_hash is not distinct from p.content_hash
-            where {labeling.CAN_BE_LABELED} and {labeling.CONTENT_IS_NEW}
+            where {labeling.CAN_BE_LABELED} and {labeling.NEEDS_LABELS}
               and coalesce(tries.sent, 0) < %(max_tries)s and not {labeling.IN_FLIGHT}
           ),
           (
@@ -108,22 +110,28 @@ def backlog(conn: Connection) -> Backlog:
             where status in ('pending', 'submitted')
           )
         """,
-        {"version": labeling.LABEL_VERSION, "max_tries": labeling.MAX_TRIES},
+        {"version": labeling.LABEL_VERSION, "max_tries": labeling.MAX_TRIES, "relabel": relabel},
     ).fetchone()
     assert row is not None
-    return Backlog(waiting=row[0], in_progress=row[1], older_version=labeling.older_version_count(conn))
+    older = 0 if relabel else labeling.older_version_count(conn)
+    return Backlog(waiting=row[0], in_progress=row[1], older_version=older)
 
 
 def current_stop(conn: Connection) -> Stop | None:
     """Why labeling is stopped now: the newest batch's stop, so a batch sent since clears it.
 
+    It also clears once nothing is waiting or in progress.
+
     Args:
         conn: Database connection.
 
     Returns:
-        The stop, or None while labeling isn't stopped by Anthropic's billing or limits.
+        The stop, or None while labeling isn't stopped.
     """
     row = conn.execute(
-        "select stop_reason, created_at from label_batches order by created_at desc, id desc limit 1"
+        "select stop_reason, stopped_at from label_batches order by created_at desc, id desc limit 1"
     ).fetchone()
-    return Stop(row[0], row[1]) if row is not None and row[0] is not None else None
+    if row is None or row[0] is None:
+        return None
+    left = backlog(conn)
+    return Stop(row[0], row[1]) if left.waiting or left.in_progress else None

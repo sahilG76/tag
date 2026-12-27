@@ -148,6 +148,7 @@ class LabelBatches(BaseModel):
     created_at: datetime
     ended_at: datetime | None
     stop_reason: str | None
+    stopped_at: datetime | None
 
 
 class LabelCandidates(BaseModel):

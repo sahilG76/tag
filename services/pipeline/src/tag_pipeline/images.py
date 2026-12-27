@@ -27,6 +27,7 @@ from psycopg.types.json import Jsonb
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from tag_pipeline.catalog import FeedImage
+from tag_pipeline.production import require_production
 from tag_pipeline.shopify import USER_AGENT
 from tag_pipeline.storage import ImageStore
 
@@ -153,7 +154,12 @@ def client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
 
     Returns:
         A client that names Tag in its User-Agent and doesn't follow redirects: `fetch_source` checks each hop.
+
+    Raises:
+        NotProductionError: It would use the network outside the production environment.
     """
+    if transport is None:
+        require_production("downloading store photos")
     return httpx.Client(
         headers={"User-Agent": USER_AGENT, "Accept": "image/*"},
         timeout=TIMEOUT,

@@ -14,7 +14,7 @@ from uuid import UUID
 import psycopg
 from psycopg import Connection
 
-from tag_pipeline import refresh
+from tag_pipeline import production, refresh
 from tag_pipeline.config import Settings
 from tag_pipeline.handlers import FIRST_KINDS, HANDLERS, Handler
 from tag_pipeline.jobs import (
@@ -348,10 +348,12 @@ def refresher(settings: Settings) -> Callable[[UUID], refresh.Refresh]:
         settings: Pipeline settings.
 
     Returns:
-        A function that refreshes one product and says what it did.
+        A function that refreshes one product and says what it did. Outside production it skips every product.
     """
 
     def refresh_one(product_id: UUID) -> refresh.Refresh:
+        if production.skips(refresh.JOB_KIND):
+            return refresh.Refresh.SKIPPED
         with connect(settings.database_url) as conn:
             target = refresh.load(conn, product_id)
         if target is None:

@@ -27,6 +27,14 @@ def test_reads_bucket_settings() -> None:
     )
 
 
+def test_reads_another_bucket_by_prefix() -> None:
+    env = {name.replace("IMAGES", "CATALOG_COPY"): value for name, value in ENV.items()}
+
+    assert BucketSettings.from_env(env, prefix="CATALOG_COPY") == BucketSettings.from_env(ENV)
+    with pytest.raises(MissingSettingError, match="CATALOG_COPY_BUCKET"):
+        BucketSettings.from_env(ENV, prefix="CATALOG_COPY")
+
+
 def test_names_every_missing_setting() -> None:
     with pytest.raises(MissingSettingError, match="IMAGES_REGION, IMAGES_SECRET_ACCESS_KEY"):
         BucketSettings.from_env(

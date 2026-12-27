@@ -9,7 +9,7 @@ from uuid import UUID
 import psycopg
 from psycopg import Connection
 
-from tag_pipeline import store_cap
+from tag_pipeline import catalog_copy, production, store_cap
 from tag_pipeline.admin import sources
 from tag_pipeline.config import Settings
 from tag_pipeline.images import COPY_JOB_KIND, PRUNE_JOB_KIND
@@ -39,7 +39,9 @@ AFTER_IMPORTS: tuple[Schedule, ...] = (
     Schedule(store_cap.JOB_KIND),
     Schedule(COPY_JOB_KIND),
     Schedule(LABEL_JOB_KIND),
+    Schedule(catalog_copy.JOB_KIND),
 )
+OUTSIDE_PRODUCTION: tuple[Schedule, ...] = (Schedule("heartbeat"),)
 
 
 def due(schedules: Iterable[Schedule], today: date) -> list[Schedule]:
@@ -102,11 +104,31 @@ def enqueue_imports(conn: Connection) -> list[UUID]:
     return enqueued
 
 
+def enqueue_today(conn: Connection, today: date) -> list[UUID]:
+    """Enqueue everything due: in production every schedule and import, elsewhere only `OUTSIDE_PRODUCTION`.
+
+    Args:
+        conn: Database connection in autocommit mode.
+        today: The day of the run, in UTC.
+
+    Returns:
+        Ids of the jobs enqueued.
+    """
+    if production.skips("the nightly import, photos, labeling and catalog copy"):
+        return enqueue_due(conn, today, OUTSIDE_PRODUCTION)
+    return enqueue_due(conn, today) + enqueue_imports(conn) + enqueue_due(conn, today, AFTER_IMPORTS)
+
+
 def main() -> None:
-    """Entry point for `pipeline-cron`: enqueue today's jobs and exit."""
+    """Entry point for `pipeline-cron`: enqueue today's jobs and exit.
+
+    Raises:
+        SystemExit: With code 1 when `PRODUCTION_ENVIRONMENT_ID` is missing on Railway, so the run shows as failed.
+    """
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = Settings.from_env()
     with psycopg.connect(settings.database_url, autocommit=True) as conn:
-        today = datetime.now(UTC).date()
-        enqueued = enqueue_due(conn, today) + enqueue_imports(conn) + enqueue_due(conn, today, AFTER_IMPORTS)
+        enqueued = enqueue_today(conn, datetime.now(UTC).date())
     log.info("cron enqueued %d job(s)", len(enqueued))
+    if production.is_misconfigured():
+        raise SystemExit(1)

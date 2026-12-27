@@ -35,6 +35,16 @@ export default defineRailway(() => {
     IMAGES_REGION: ref(images, "REGION"),
   };
 
+  const catalogCopy = bucket("catalog-copy", { region: "iad" });
+
+  const catalogCopyReader = {
+    CATALOG_COPY_READ_BUCKET: preserve(),
+    CATALOG_COPY_READ_ENDPOINT: preserve(),
+    CATALOG_COPY_READ_REGION: preserve(),
+    CATALOG_COPY_READ_ACCESS_KEY_ID: preserve(),
+    CATALOG_COPY_READ_SECRET_ACCESS_KEY: preserve(),
+  };
+
   const api = service("api", {
     source: repo,
     build: {
@@ -70,6 +80,7 @@ export default defineRailway(() => {
       ...imagesBucket,
       IMAGES_ACCESS_KEY_ID: ref(images, "ACCESS_KEY_ID"),
       IMAGES_SECRET_ACCESS_KEY: ref(images, "SECRET_ACCESS_KEY"),
+      ...catalogCopyReader,
     },
   });
 
@@ -97,6 +108,14 @@ export default defineRailway(() => {
       IMAGES_ACCESS_KEY_ID: ref(images, "ACCESS_KEY_ID"),
       IMAGES_SECRET_ACCESS_KEY: ref(images, "SECRET_ACCESS_KEY"),
       ANTHROPIC_API_KEY: preserve(),
+      RELABEL_TO_VERSION: preserve(),
+      PRODUCTION_ENVIRONMENT_ID: productionEnvironmentId,
+      CATALOG_COPY_BUCKET: ref(catalogCopy, "BUCKET"),
+      CATALOG_COPY_ENDPOINT: ref(catalogCopy, "ENDPOINT"),
+      CATALOG_COPY_REGION: ref(catalogCopy, "REGION"),
+      CATALOG_COPY_ACCESS_KEY_ID: ref(catalogCopy, "ACCESS_KEY_ID"),
+      CATALOG_COPY_SECRET_ACCESS_KEY: ref(catalogCopy, "SECRET_ACCESS_KEY"),
+      ...catalogCopyReader,
     },
   });
 
@@ -122,7 +141,7 @@ export default defineRailway(() => {
     start: "tag-pipeline-cron",
     deploy: { cronSchedule: "0 7 * * *", restartPolicyType: "NEVER" },
     replicas: { iad: 1 },
-    env: { DATABASE_URL: db.env.DATABASE_URL },
+    env: { DATABASE_URL: db.env.DATABASE_URL, PRODUCTION_ENVIRONMENT_ID: productionEnvironmentId },
   });
 
   const admin = service("admin", {
@@ -139,11 +158,13 @@ export default defineRailway(() => {
       GOOGLE_CLIENT_ID: preserve(),
       GOOGLE_CLIENT_SECRET: preserve(),
       ADMIN_ALLOWED_EMAILS: preserve(),
+      RELABEL_TO_VERSION: "${{pipeline-worker.RELABEL_TO_VERSION}}",
+      PRODUCTION_ENVIRONMENT_ID: productionEnvironmentId,
     },
   });
 
   return project("tag", {
     variables: { managed: true },
-    resources: [db, images, api, web, pipelineWorker, img, pipelineCron, admin],
+    resources: [db, images, catalogCopy, api, web, pipelineWorker, img, pipelineCron, admin],
   });
 });

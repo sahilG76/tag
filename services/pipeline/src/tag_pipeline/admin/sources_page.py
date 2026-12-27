@@ -15,6 +15,7 @@ from streamlit.delta_generator import DeltaGenerator
 from tag_pipeline import import_health, shopify
 from tag_pipeline.admin import bulk_add, sources
 from tag_pipeline.admin.settings import AdminSettings
+from tag_pipeline.production import is_production
 from tag_pipeline.schema import Sources
 
 KIND_LABELS = {"shopify": "Shopify", "affiliate": "Affiliate feed"}
@@ -159,6 +160,7 @@ def _bulk_results() -> None:
 
 
 def _bulk_add_form(locked: bool) -> DeltaGenerator:
+    locked = locked or not is_production()
     with st.expander("Bulk add Shopify brands", expanded="bulk_results" in st.session_state):
         st.text_area(
             "Domains",
@@ -199,7 +201,7 @@ def _source_card(source: Sources, imported_at: datetime | None, import_pending: 
             "Import queued" if import_pending else "Import now",
             key=f"import-{source.id}",
             type="primary",
-            disabled=locked or paused or import_pending,
+            disabled=locked or paused or import_pending or not is_production(),
             on_click=_import_now,
             args=(source.id, source.name),
             width="stretch",
@@ -222,6 +224,8 @@ def render() -> None:
     if running and st.session_state.get("bulk_started"):
         st.session_state["bulk_running"] = running = False
     st.session_state["bulk_started"] = running
+    if not is_production():
+        st.info("Imports and bulk add only work in production.")
     _add_form(running)
     area = _bulk_add_form(running)
     with _connect() as conn:

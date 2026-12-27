@@ -25,6 +25,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 | Friends feed | One card per friend (their latest 3 Tags across boards) plus "shared a new board" cards |
 | Empty feed | No friends, or friends with no activity |
 | Friend requests | Incoming requests: Accept / Decline |
+| Add friends | Username search: Add, Requested (tap to cancel) or Accept. Opens from the header and the empty feed; also onboarding's step 4 |
 | Friend profile | A friend's friends-visible boards, read-only; Unfriend in the overflow menu |
 | Friend board | One of a friend's boards, read-only |
 
@@ -44,7 +45,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 | Boards | Your boards: Recent / Custom sort, Compact / Default / Wide |
 | Tags | Your private list of every Tag, with where each lives |
 | Board | One of your boards in view mode: layouts, visibility, Share, Add Tags |
-| Board edit | Reorder and remove Tags |
+| Board edit | Reorder and remove Tags, delete the board |
 | Name board sheet | Name a new board |
 | Add Tags picker | Pick from your Tags to add to a board |
 | Profile search | One search across your boards and Tags |
@@ -75,6 +76,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 |---|---|
 | Sources | The brand list: add, pause, import now |
 | Import health | Last runs, failures, validation rate |
+| Labeling | Products labeled and cost per month, how many are waiting, and why it stopped |
 | Label queue | Candidates to approve, reject or merge |
 | Labels | All labels, definitions, hidden → visible |
 | Onboarding list | Which visible labels onboarding shows, in order |

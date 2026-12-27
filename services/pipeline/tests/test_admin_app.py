@@ -11,13 +11,15 @@ from tag_pipeline.admin import bulk_add, sources
 from tag_pipeline.admin.main import APP_SCRIPT
 from tag_pipeline.admin.sources import NewSource
 
+pytestmark = pytest.mark.usefixtures("in_production")
+
 ADMIN = {"is_logged_in": True, "email": "admin@example.com", "email_verified": True}
 
 
 @pytest.fixture
 def db(conn: Connection, database_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[Connection]:
     conn.execute("truncate sources cascade")
-    for name in ("RAILWAY_ENVIRONMENT_ID", "RAILWAY_PUBLIC_DOMAIN", "ADMIN_DEV_EMAIL", "PORT"):
+    for name in ("RAILWAY_PUBLIC_DOMAIN", "ADMIN_DEV_EMAIL", "PORT"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setenv("ADMIN_ALLOWED_EMAILS", "admin@example.com, ops@example.com")
@@ -82,6 +84,7 @@ def test_allowlisted_admin_sees_sources(db: Connection) -> None:
 
 
 def test_dev_sign_in_skips_google_but_not_the_allowlist(db: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("RAILWAY_ENVIRONMENT_ID")
     monkeypatch.setenv("ADMIN_DEV_EMAIL", "admin@example.com")
     assert _run({"is_logged_in": False}).title[0].value == "Sources"
 
@@ -175,6 +178,57 @@ def test_actions_on_a_source_removed_elsewhere_explain_instead_of_failing(db: Co
     assert "No sources yet" in _texts(app)
 
 
+def _render_labeling() -> None:
+    from tag_pipeline.admin import labeling_page
+
+    labeling_page.render()
+
+
+def test_labeling_shows_the_month_the_backlog_and_a_stop(db: Connection) -> None:
+    db.execute("truncate label_batches")
+    db.execute(
+        """
+        with source as (
+          insert into sources (kind, name, domain) values ('shopify', 'Goods', 'goods.example.com') returning id
+        )
+        insert into products (source_id, external_id, title, url, currency, store_name, source_images,
+          text_imported_at)
+        select id, '1', 'Shirt', 'https://goods.example.com/1', 'USD', 'Goods', '[{"url": "https://e.com/1.jpg"}]',
+          now()
+        from source
+        """
+    )
+    db.execute(
+        """
+        insert into label_batches (label_version, items, product_count, estimated_cost_usd, status, labeled, cost_usd,
+          stop_reason, stopped_at, created_at)
+        values (1, '[]', 1900, 0.99, 'ended', 1850, 0.4321, null, null, now() - interval '1 second'),
+               (1, '[]', 1900, 0.99, 'refused', null, null, 'Your credit balance is too low', '2026-12-26 09:30+00',
+                now())
+        """
+    )
+
+    app = AppTest.from_function(_render_labeling, default_timeout=10).run()
+
+    assert not app.exception
+    metrics = {m.label: m.value for m in app.metric}
+    assert metrics["Labeled this month"] == "1,850"
+    assert metrics["Cost this month"] == "$0.43"
+    assert metrics["Waiting"] == "1"
+    assert "Your credit balance is too low" in _texts(app)
+    assert "Stopped 2026-12-26 09:30 UTC" in _texts(app)
+    assert "next nightly run" in _texts(app)
+
+
+def test_labeling_shows_no_stop_while_batches_go_through(db: Connection) -> None:
+    db.execute("truncate label_batches")
+
+    app = AppTest.from_function(_render_labeling, default_timeout=10).run()
+
+    assert not app.exception
+    assert not app.error
+
+
 def _render_import_health() -> None:
     from tag_pipeline.admin import import_health_page
 
@@ -261,3 +315,15 @@ def test_add_form_refuses_a_second_source_with_the_same_domain(db: Connection) -
 
     assert "brand.example.com is already a source" in _texts(app)
     assert [s.name for s in sources.list_sources(db)] == ["Brand"]
+
+
+def test_imports_are_off_outside_production(db: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_ID", "a-test-environment")
+    source = sources.add_source(db, NewSource(kind="shopify", name="Brand", domain="brand.example.com"))
+
+    app = _run(ADMIN)
+
+    assert "only work in production" in _texts(app)
+    assert app.button(key=f"import-{source.id}").disabled
+    assert _button(app, "Check and add").disabled
+    assert not _button(app, "Add source").disabled

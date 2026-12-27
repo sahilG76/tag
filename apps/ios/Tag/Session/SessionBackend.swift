@@ -66,7 +66,6 @@ enum SignInError: Error, Equatable {
 /// The live ``SessionBackend``: Better Auth's sign-in endpoint and `GET /v1/me` on the current ``APIStore`` environment.
 struct APISessionBackend: SessionBackend {
     let api: APIStore
-    var session: URLSession = .shared
 
     var tokens: any SessionTokenStore { api.tokens }
 
@@ -78,7 +77,7 @@ struct APISessionBackend: SessionBackend {
             request.setValue(version, forHTTPHeaderField: AppHeadersMiddleware.appVersionField.rawName)
         }
         request.httpBody = try JSONEncoder().encode(SocialSignInBody(credential))
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await TagAPI.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw SignInError.unexpectedResponse }
         guard http.statusCode == 200 else { throw SignInError.rejected(status: http.statusCode) }
         guard let token = http.value(forHTTPHeaderField: "set-auth-token"), !token.isEmpty else {
@@ -109,7 +108,7 @@ struct APISessionBackend: SessionBackend {
             request.setValue(version, forHTTPHeaderField: AppHeadersMiddleware.appVersionField.rawName)
         }
         request.httpBody = Data("{}".utf8)
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await TagAPI.session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SignInError.unexpectedResponse }
     }
 

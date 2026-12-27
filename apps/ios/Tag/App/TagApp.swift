@@ -9,6 +9,7 @@ struct TagApp: App {
         Monitoring.start()
         Analytics.start()
         let api = APIStore()
+        StoredCookies.removeAPICookies(for: api.environment)
         let session = SessionModel(backend: APISessionBackend(api: api))
         api.onTokenRejected = { [weak session] in session?.tokenRejected($0) }
         _api = State(initialValue: api)

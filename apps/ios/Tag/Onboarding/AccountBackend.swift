@@ -132,7 +132,6 @@ struct APIAccountBackend: AccountBackend {
     private static let log = Logger(subsystem: "com.sahbuilds.tag", category: "photo-upload")
 
     let api: APIStore
-    var session: URLSession = .shared
 
     func profile() async throws -> AccountProfile {
         guard case .ok(let ok) = try await api.client.getMe() else { throw AccountError.unexpectedResponse }
@@ -178,7 +177,7 @@ struct APIAccountBackend: AccountBackend {
             request.setValue(version, forHTTPHeaderField: AppHeadersMiddleware.appVersionField.rawName)
         }
         request.httpBody = try patch.jsonData()
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await TagAPI.session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode
         if status == 401, let token { api.onTokenRejected?(token) }
         guard status == 200 else { throw AccountError.unexpectedResponse }
@@ -194,7 +193,7 @@ struct APIAccountBackend: AccountBackend {
         for (field, value) in upload.headers.additionalProperties {
             request.setValue(value, forHTTPHeaderField: field)
         }
-        let (body, response) = try await session.upload(for: request, from: jpeg)
+        let (body, response) = try await TagAPI.session.upload(for: request, from: jpeg)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let code = Self.storageErrorCode(in: body) ?? "none"

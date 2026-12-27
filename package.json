@@ -13,6 +13,7 @@
     "format": "biome check --write"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11"
+    "@biomejs/biome": "2.6.11",
+    "playwright-core": "^1.66.1"
   }
 }

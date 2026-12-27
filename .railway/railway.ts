@@ -2,12 +2,6 @@ import { bucket, database, defineRailway, github, preserve, project, ref, servic
 
 const repo = github("sahilG76/tag", { branch: "main" });
 
-const placeholderBuild = (watchPatterns: string[]) => ({
-  builder: "DOCKERFILE" as const,
-  dockerfilePath: "/.railway/placeholder.Dockerfile",
-  watchPatterns: [...watchPatterns, "/.railway/placeholder.Dockerfile"],
-});
-
 const pipelineFiles = ["/services/pipeline/**"];
 
 const pipelineBuild = {
@@ -75,11 +69,22 @@ export default defineRailway(() => {
 
   const web = service("web", {
     source: repo,
-    build: placeholderBuild(["/apps/web/**", "/packages/**"]),
+    build: {
+      builder: "RAILPACK",
+      buildCommand: "pnpm --filter @tag/web build",
+      watchPatterns: ["/apps/web/**", "/packages/**", "/package.json", "/pnpm-lock.yaml", "/pnpm-workspace.yaml"],
+    },
+    start: "pnpm --filter @tag/web start",
     healthcheck: "/health",
     healthcheckTimeout: 60,
     deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 5 },
     replicas: { iad: 1 },
+    env: {
+      PORT: "8080",
+      VITE_SENTRY_DSN: preserve(),
+      VITE_SENTRY_ENVIRONMENT: "${{RAILWAY_ENVIRONMENT_NAME}}",
+      VITE_APP_STORE_URL: preserve(),
+    },
   });
 
   const pipelineWorker = service("pipeline-worker", {

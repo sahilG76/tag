@@ -29,13 +29,22 @@ final class APIStore {
     }
 
     private static func connect(to environment: APIEnvironment, rejections: TokenRejections) -> (any SessionTokenStore, Client) {
-        let tokens = KeychainTokenStore(origin: environment.baseURL)
+        let tokens = tokenStore(for: environment.baseURL)
         let client = TagAPI.client(
             serverURL: environment.baseURL,
             tokenProvider: { tokens.read() },
             onTokenRejected: { token in await rejections.reject(token) }
         )
         return (tokens, client)
+    }
+
+    private static func tokenStore(for origin: URL) -> any SessionTokenStore {
+        #if DEBUG && targetEnvironment(simulator)
+        if let launched = LaunchTokenStore(origin: origin) {
+            return launched
+        }
+        #endif
+        return KeychainTokenStore(origin: origin)
     }
 
     #if DEBUG

@@ -9,7 +9,8 @@ Builds the iOS app from this worktree, runs it in a simulator, opens a screen
 by deep link and saves a screenshot (and optionally a recording).
 
 Signed out, the app shows Welcome whatever the screen. Use --screen Welcome
-for it, or --signed-out-tabs to screenshot a tab without signing in.
+for it, --signed-in-as to open a screen signed in as a seeded person, or
+--signed-out-tabs to screenshot a tab without signing in.
 
   --screen <name>     Screen from docs/feature-map.md: Welcome, Friends, Explore
                       or Profile
@@ -19,6 +20,13 @@ for it, or --signed-out-tabs to screenshot a tab without signing in.
   --out <dir>         Where to save files. Default: .build/verify-ios/out
   --wait <seconds>    How long the screen settles before the screenshot. Default: 5
   --record            Also save a recording from launch to the screenshot
+  --signed-in-as <username>
+                      Debug builds only: open the screen signed in as a person
+                      from db/seed (ava, ben.k, cleo_m or dev), until the app
+                      quits. Works only with an API on this Mac: --api must be
+                      http://localhost:<port> or http://127.0.0.1:<port>, and
+                      DATABASE_URL and BETTER_AUTH_SECRET must be set to the
+                      values that API runs with
   --signed-out-tabs   Debug builds only: skip the sign-in gate so tabs show
                       while signed out, with their signed-out errors or empty
                       states
@@ -30,7 +38,7 @@ USAGE
 die() { echo "verify-ios: $*" >&2; exit 1; }
 
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-screen="" api="" device="iPhone 17 Pro" out="$repo/.build/verify-ios/out" settle=5 record=0 build=1 gate=1
+screen="" api="" device="iPhone 17 Pro" out="$repo/.build/verify-ios/out" settle=5 record=0 build=1 gate=1 person="" bearer=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -40,6 +48,7 @@ while [[ $# -gt 0 ]]; do
     --out) out=${2:?}; shift 2 ;;
     --wait) settle=${2:?}; shift 2 ;;
     --record) record=1; shift ;;
+    --signed-in-as) person=${2:?}; shift 2 ;;
     --signed-out-tabs) gate=0; shift ;;
     --skip-build) build=0; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -59,6 +68,52 @@ if [[ -z "$api" ]]; then
   api=$(sed -n 's/.*productionURL = URL(string: "\(.*\)")!.*/\1/p' "$repo/apps/ios/Tag/Networking/APIEnvironment.swift")
   [[ -n "$api" ]] || die "couldn't read the production URL from APIEnvironment.swift"
 fi
+
+require_local_sign_in() {
+  local local_api='^http://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?/?$'
+  local local_database='^postgres(ql)?://([^@/?#]*@)?(localhost|127\.0\.0\.1)(:[0-9]{1,5})?/[A-Za-z0-9_-]+(\?sslmode=disable)?$'
+  [[ "$api" =~ $local_api ]] \
+    || die "refusing --signed-in-as for $api: it works only with an API on this Mac, --api http://localhost:<port> or http://127.0.0.1:<port>"
+  [[ $gate -eq 1 ]] || die "use --signed-in-as or --signed-out-tabs, not both"
+  [[ "$route" != welcome ]] || die "Welcome shows only when signed out: leave out --signed-in-as"
+  [[ -n "${DATABASE_URL:-}" && -n "${BETTER_AUTH_SECRET:-}" ]] \
+    || die "--signed-in-as needs DATABASE_URL and BETTER_AUTH_SECRET, set to the values the API at $api runs with"
+  [[ "$DATABASE_URL" =~ $local_database ]] \
+    || die "refusing --signed-in-as: DATABASE_URL isn't a database on localhost or 127.0.0.1"
+  command -v psql >/dev/null || die "psql is missing: see Local setup in services/api/README.md"
+}
+
+local_sql() { env -i PATH="$PATH" HOME="$HOME" psql "$DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 "$@"; }
+
+start_session() {
+  local session status
+  session=$(local_sql -v username="$person" <<'SQL'
+insert into "session" ("token", "userId", "expiresAt", "updatedAt")
+select replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''), "user"."id", now() + interval '7 days', now()
+from "user" join profiles on profiles.user_id = "user"."id"
+where profiles.username = :'username' and "user"."email" like '%@fixtures.invalid'
+returning "token";
+SQL
+  ) || die "couldn't start a session in the database at DATABASE_URL"
+  [[ -n "$session" ]] || die "no seeded person '$person' in the database at DATABASE_URL: use ava, ben.k, cleo_m or dev, and see db/seed/README.md to seed it"
+  bearer=$(SESSION="$session" BETTER_AUTH_SECRET="$BETTER_AUTH_SECRET" python3 -c '
+import base64, hashlib, hmac, os, urllib.parse
+session = os.environ["SESSION"]
+digest = hmac.new(os.environ["BETTER_AUTH_SECRET"].encode(), session.encode(), hashlib.sha256).digest()
+print(urllib.parse.quote(f"{session}.{base64.b64encode(digest).decode()}", safe=""))
+')
+  status=$(curl -q -s --noproxy '*' --max-time 10 -o /dev/null -w '%{http_code}' -H @- "${api%/}/v1/me" <<<"Authorization: Bearer $bearer") || true
+  [[ "$status" != 200 ]] || return 0
+  local_sql <<<"delete from \"session\" where \"token\" = '$session'"
+  [[ "$status" != 000 ]] || die "no API is answering at $api"
+  die "the API at $api answered $status to the new session: DATABASE_URL and BETTER_AUTH_SECRET must be the values it runs with"
+}
+
+if [[ -n "$person" ]]; then
+  require_local_sign_in
+  start_session
+fi
+
 derived="$repo/.build/verify-ios/DerivedData"
 app="$derived/Build/Products/Debug-iphonesimulator/Tag.app"
 
@@ -117,6 +172,13 @@ fi
 echo "API: $api"
 launch_args=(-apiBaseURL "$api")
 [[ $gate -eq 1 ]] || launch_args+=(-skipSignInGate YES)
+handoff="$(xcrun simctl get_app_container "$udid" "$bundle_id" data)/tmp/verify-ios-session"
+rm -f "$handoff"
+if [[ -n "$person" ]]; then
+  echo "Signed in as: $person"
+  mkdir -p "$(dirname "$handoff")"
+  (umask 077 && printf '%s' "$bearer" >"$handoff")
+fi
 xcrun simctl launch "$udid" "$bundle_id" "${launch_args[@]}" >/dev/null
 sleep 2
 [[ "$route" == welcome ]] || xcrun simctl openurl "$udid" "tag://$route"

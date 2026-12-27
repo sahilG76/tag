@@ -195,6 +195,8 @@ final class SearchModel {
         return [
             "sort": filters.sort.rawValue,
             "departments": String(filters.narrowing.departments.count),
+            "colors": filters.narrowing.colors.isEmpty
+                ? "any" : filters.narrowing.colors.map(\.rawValue).sorted().joined(separator: ","),
             "price": price,
         ]
     }

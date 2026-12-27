@@ -12,6 +12,7 @@ import Observation
 /// save or removal bumps ``revision`` so Profile's screens refresh. Profile reports its own Tag changes through
 /// ``boardsWillChange(forProducts:)`` and ``boardsDidChange(forProducts:)``: from the start of such a change until the
 /// sheet fetches them again, a product's boards are unknown, so the sheet never saves a board list that may be old.
+/// A save that waited, or is retried, while one of its boards was deleted leaves that board out.
 @MainActor
 @Observable
 final class TagStore {
@@ -290,8 +291,7 @@ final class TagStore {
     /// - Parameter boards: The picked boards.
     func save(to boards: [BoardSummary]) {
         guard let request = close() else { return }
-        let message = Self.savedMessage(boards: boards.map(\.name), newBoard: false)
-        enqueueSave(request, boardIDs: boards.map(\.id), message: message) { nil }
+        enqueueSave(request, boards: boards) { nil }
     }
 
     /// Creates a private board and saves the open sheet's Tag onto it and the other picked boards.
@@ -303,13 +303,12 @@ final class TagStore {
         guard let request = close() else { return }
         let backend = backend
         var created: BoardSummary?
-        let message = Self.savedMessage(boards: boards.map(\.name) + [name], newBoard: true)
-        enqueueSave(request, boardIDs: boards.map(\.id), message: message) { [weak self] in
-            if let created { return created.id }
+        enqueueSave(request, boards: boards) { [weak self] in
+            if let created { return self?.boards.wasDeleted(created.id) == true ? nil : created }
             let board = try await backend.createBoard(name: name)
             created = board
             self?.boardCreated(board)
-            return board.id
+            return board
         }
     }
 
@@ -352,21 +351,21 @@ final class TagStore {
 
     private func enqueueSave(
         _ request: SheetRequest,
-        boardIDs: [String],
-        message: String,
-        newBoard: @escaping @MainActor () async throws -> String?
+        boards picked: [BoardSummary],
+        newBoard: @escaping @MainActor () async throws -> BoardSummary?
     ) {
         let productID = request.product.id
         let backend = backend
-        enqueue(productID, intent: Intent(tagged: true, boardIDs: boardIDs)) { [weak self] in
+        enqueue(productID, intent: Intent(tagged: true, boardIDs: picked.map(\.id))) { [weak self] in
             var startVersion = self?.boardsVersion(for: productID)
             let countsBefore = Dictionary(
                 (self?.boards.boards ?? []).map { ($0.id, $0.tagCount) }, uniquingKeysWith: { first, _ in first }
             )
-            var ids = boardIDs
-            if let boardID = try await newBoard() {
-                ids.append(boardID)
-                self?.newBoardJoinedSave(boardID, for: productID, boardIDs: ids)
+            let created = try await newBoard()
+            let remaining = picked.filter { self?.boards.wasDeleted($0.id) != true } + [created].compactMap(\.self)
+            let ids = remaining.map(\.id)
+            if let created {
+                self?.newBoardJoinedSave(created.id, for: productID, boardIDs: ids)
                 startVersion = self?.boardsVersion(for: productID)
             }
             let tagID = self?.entries[productID]?.confirmed?.tagID
@@ -388,13 +387,14 @@ final class TagStore {
             if request.mode == .new {
                 Analytics.capture(.tagSaved, properties: ["source": request.source.rawValue, "boards": ids.count])
             }
+            let message = Self.savedMessage(boards: remaining.map(\.name), newBoard: created != nil)
             show(Toast(message: message, kind: .success, retry: nil))
             revision += 1
             await boards.load()
             boardsLoaded(for: productID)
             await offerShare(boardIDs: ids, countsBefore: countsBefore)
         } retry: { [weak self] in
-            self?.enqueueSave(request, boardIDs: boardIDs, message: message, newBoard: newBoard)
+            self?.enqueueSave(request, boards: picked, newBoard: newBoard)
         }
     }
 

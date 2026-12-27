@@ -368,8 +368,8 @@ struct ProfileScreen: View {
     }
 }
 
-/// Board cards' shapes on `surface-raised` while the boards load.
-private struct BoardsPlaceholderGrid<Header: View>: View {
+/// Board cards' shapes on `surface-raised` while the boards load, under a header that scrolls with them.
+struct BoardsPlaceholderGrid<Header: View>: View {
     let layout: GridLayout
     @ViewBuilder let header: Header
 

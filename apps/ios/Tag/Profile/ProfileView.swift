@@ -36,6 +36,8 @@ struct ProfileScreen: View {
 
     let backend: any BoardsBackend
     let browseExplore: () -> Void
+    private let account: (any AccountBackend)?
+    private let editing: ProfileEditing?
 
     @Environment(APIStore.self) private var api
     @Environment(SessionModel.self) private var session
@@ -53,8 +55,18 @@ struct ProfileScreen: View {
     /// - Parameters:
     ///   - backend: The boards API.
     ///   - boards: The viewer's boards, shared with the save sheet.
+    ///   - account: Loads the profile in the header; the API's by default.
+    ///   - editing: Opens profile and taste editing, or `nil` to offer neither.
     ///   - browseExplore: Opens the Explore tab.
-    init(backend: any BoardsBackend, boards: BoardsModel, browseExplore: @escaping () -> Void) {
+    init(
+        backend: any BoardsBackend,
+        boards: BoardsModel,
+        account: (any AccountBackend)? = nil,
+        editing: ProfileEditing? = nil,
+        browseExplore: @escaping () -> Void
+    ) {
+        self.account = account
+        self.editing = editing
         self.backend = backend
         self.boards = boards
         self.browseExplore = browseExplore
@@ -104,7 +116,7 @@ struct ProfileScreen: View {
                 ReorderBoardsSheet(model: boards)
             }
         }
-        .task { profile = try? await APIAccountBackend(api: api).profile() }
+        .task { profile = try? await (account ?? APIAccountBackend(api: api)).profile() }
         .task { await boards.load() }
         .task { await tags.load() }
         .onChange(of: tagStore.revision) { Task { await tags.load() } }
@@ -122,22 +134,21 @@ struct ProfileScreen: View {
     private var header: some View {
         HStack(spacing: 14) {
             if let profile {
-                HStack(spacing: 14) {
-                    ProfileAvatar(name: profile.name, photoKey: profile.photoKey, size: 56)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(profile.name)
-                            .font(.custom(Theme.Typography.family, size: 20).weight(.bold))
-                            .foregroundStyle(Theme.colors.text)
-                        Text(subtitle(profile))
-                            .font(.custom(Theme.Typography.family, size: 13))
-                            .foregroundStyle(Theme.colors.muted)
+                if let editing, editing.entry == .profile {
+                    Button(action: editing.editProfile) {
+                        identity(profile) { EditBadge(size: 24) }
+                            .contentShape(.rect)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Edit profile")
+                } else {
+                    identity(profile) { EmptyView() }
+                        .accessibilityElement(children: .combine)
                 }
-                .accessibilityElement(children: .combine)
             }
             Spacer(minLength: 0)
             NavigationLink {
-                SettingsView()
+                SettingsView(profile: profile, editing: editing)
             } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: 20))
@@ -150,6 +161,21 @@ struct ProfileScreen: View {
         .frame(height: 56)
         .padding(.horizontal, Theme.Spacing.space6)
         .padding(.top, Theme.Spacing.space6)
+    }
+
+    private func identity(_ profile: AccountProfile, @ViewBuilder badge: () -> some View) -> some View {
+        HStack(spacing: 14) {
+            ProfileAvatar(name: profile.name, photoKey: profile.photoKey, size: 56)
+                .overlay(alignment: .bottomTrailing) { badge().offset(x: 4, y: 4) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(profile.name)
+                    .font(.custom(Theme.Typography.family, size: 20).weight(.bold))
+                    .foregroundStyle(Theme.colors.text)
+                Text(subtitle(profile))
+                    .font(.custom(Theme.Typography.family, size: 13))
+                    .foregroundStyle(Theme.colors.muted)
+            }
+        }
     }
 
     private func subtitle(_ profile: AccountProfile) -> String {

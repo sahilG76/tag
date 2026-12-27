@@ -73,7 +73,12 @@ final class MakeProfileModel {
     }
 
     /// The username as the API checks it: trimmed, a leading `@` dropped, lowercased.
-    var normalizedUsername: String {
+    var normalizedUsername: String { Self.normalized(username) }
+
+    /// A username as the API checks it: trimmed, a leading `@` dropped, lowercased.
+    ///
+    /// - Parameter username: The username as typed.
+    static func normalized(_ username: String) -> String {
         var value = username.trimmingCharacters(in: .whitespacesAndNewlines)
         if value.hasPrefix("@") { value.removeFirst() }
         return value.lowercased()

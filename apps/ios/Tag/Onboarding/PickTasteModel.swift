@@ -44,12 +44,18 @@ final class PickTasteModel {
 
     /// - Parameters:
     ///   - backend: The onboarding calls.
+    ///   - picked: The label ids picked before.
+    ///   - browse: The browse options picked before.
     ///   - capture: Sends an analytics event.
     init(
         backend: any AccountBackend,
+        picked: Set<String> = [],
+        browse: Set<BrowseOption> = [],
         capture: @escaping @MainActor (AnalyticsEvent, [String: String]) -> Void = { Analytics.capture($0, properties: $1) }
     ) {
         self.backend = backend
+        self.picked = picked
+        self.browse = browse
         self.capture = capture
     }
 

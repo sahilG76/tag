@@ -11,15 +11,16 @@ people on this Mac, and plays those people for you.
 It only ever uses its own Postgres in .build/friend-demo, on localhost.
 
 Set up
-  start             Start the database and the API, add the seeded people with
-                    their boards, and print what to run next. Safe to repeat:
-                    a first start that failed partway begins again
+  start             Start the database and the API, load the latest products,
+                    add the seeded people with their boards, and print what to
+                    run next. Safe to repeat: your account, Tags and boards
+                    stay, and a first start that failed partway begins again
   stop              Stop the API and the database
   reset             Stop both and delete the demo database
-  --fetch-products  Download 40 public products with photos from the
-                    production API into .build/friend-demo/products.json. Run
-                    it once, before the first start. Without it, products
-                    show placeholders instead of photos
+
+Products come from the daily copy of production's catalog, with real photos
+and store links. That needs a read-only key in ~/.config/tag/catalog-copy.env
+(see db/seed/README.md). Without it you get 12 made-up products, no photos.
 
 Play a person (after you signed in to the app and made your profile)
   befriend          You become friends at once, without a request
@@ -40,7 +41,7 @@ die() { echo "friend-demo: $*" >&2; exit 1; }
 
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 state="$repo/.build/friend-demo"
-products="$state/products.json"
+copy_key="$HOME/.config/tag/catalog-copy.env"
 port=3061
 api="http://localhost:$port"
 db=tag_friend_demo
@@ -54,7 +55,7 @@ while [[ $# -gt 0 ]]; do
     --as) person=${2:?}; shift 2 ;;
     --me) me=${2:?}; me=${me#@}; shift 2 ;;
     -h|--help) usage; exit 0 ;;
-    --fetch-products|start|stop|reset|befriend|request|accept|tag|share|hide|unfriend)
+    start|stop|reset|befriend|request|accept|tag|share|hide|unfriend)
       [[ -z "$command" ]] || die "give one command"
       command=$1; shift ;;
     *) usage >&2; die "unknown option: $1" ;;
@@ -105,30 +106,31 @@ start_database() {
     || { tail -20 "$state/setup.log" >&2; die "migrations failed"; }
 }
 
+load_products() {
+  local log="$state/seed.log" reason
+  if [[ -f "$copy_key" && $(stat -f %Lp "$copy_key") != [46]00 ]]; then
+    die "other people on this Mac can read $copy_key. Run: chmod 600 $copy_key"
+  fi
+  echo "Loading products…"
+  (cd "$repo" && env -u RAILWAY_ENVIRONMENT_ID DATABASE_URL="$database_url?sslmode=disable" pnpm --silent --filter @tag/db seed) >"$log" 2>&1 \
+    || { tail -20 "$log" >&2; die "loading products failed, full log: $log"; }
+  if grep -q '^seed: catalog copied' "$log"; then
+    echo "Loaded $(sql -c "select count(*) from products where listed") products from the daily copy of production."
+    return 0
+  fi
+  reason=$(sed -n 's/^seed: \(.*catalog copy.*\)/\1/p' "$log" | head -1)
+  if [[ -f "$seeded" ]]; then
+    echo "Kept the products from last time: $reason"
+  else
+    echo "Using 12 made-up products without photos: $reason"
+  fi
+  if [[ "$reason" == *missing* ]]; then
+    echo "For real products, set those in $copy_key (see db/seed/README.md), then run reset and start."
+  fi
+}
+
 add_people() {
   [[ ! -f "$seeded" ]] || return 0
-  if [[ -f "$products" ]]; then
-    sql -v items="$(cat "$products")" <<'SQL'
-with item as (
-  select * from json_to_recordset(:'items') as item (
-    title text, brand text, store_name text, price_cents integer, currency text, department text[],
-    image_key text, image_w integer, image_h integer, blurhash text
-  )
-), store as (
-  insert into sources (kind, name, domain)
-  select 'shopify', store_name, md5(store_name) || '.invalid' from item group by store_name
-  returning id, name
-)
-insert into products (source_id, external_id, title, brand, store_name, url, price_cents, currency, department, image_key, image_w, image_h, blurhash, refreshed_at)
-select store.id, item.image_key, item.title, item.brand, item.store_name, 'https://www.google.com/search?q=' || replace(item.store_name, ' ', '+'),
-  item.price_cents, item.currency, coalesce(item.department, '{}'), item.image_key, item.image_w, item.image_h, item.blurhash, now()
-from item join store on store.name = item.store_name;
-SQL
-  else
-    echo "No products with photos: run scripts/friend-demo --fetch-products, then reset and start, to see them."
-  fi
-  (cd "$repo" && DATABASE_URL="$database_url?sslmode=disable" pnpm --silent --filter @tag/db seed) >>"$state/setup.log" 2>&1 \
-    || { tail -20 "$state/setup.log" >&2; die "seeding failed"; }
   sql <<'SQL'
 update profiles set name = case username
   when 'ava' then 'Ava Chen' when 'ben.k' then 'Ben Kim' when 'cleo_m' then 'Cleo Marsh' else 'Dev Patel' end;
@@ -152,7 +154,7 @@ with owner as (
   from owner, products
   where products.listed
     and not exists (select from tags where tags.user_id = owner.user_id and tags.product_id = products.id)
-  order by random() limit :size
+  order by products.image_key is null, products.availability <> 'available', random() limit :size
   returning id
 ), board as (
   insert into boards (owner_id, name, visibility, position, shared_at)
@@ -204,45 +206,7 @@ as_them() {
   [[ -n "$result" ]] || die "$2"
 }
 
-fetch_products() {
-  local production
-  production=$(sed -n 's/.*productionURL = URL(string: "\(.*\)")!.*/\1/p' "$repo/apps/ios/Tag/Networking/APIEnvironment.swift")
-  [[ -n "$production" ]] || die "couldn't read the production URL from APIEnvironment.swift"
-  python3 - "$production" "$products" <<'PY'
-import collections, json, sys, time, urllib.request
-
-origin, path = sys.argv[1:]
-
-def get(route):
-    request = urllib.request.Request(origin + route, headers={"User-Agent": "tag-friend-demo"})
-    with urllib.request.urlopen(request, timeout=20) as response:
-        return json.load(response)
-
-stores = collections.defaultdict(list)
-for card in get("/v1/dev/products")["products"]:
-    if card["image"] and card["available"]:
-        stores[card["store"]].append(card)
-picked = []
-while len(picked) < 40 and any(stores.values()):
-    picked += [cards.pop(0) for cards in stores.values() if cards]
-products = []
-for card in picked[:40]:
-    time.sleep(1)
-    image = card["image"]
-    products.append({
-        "title": card["title"], "brand": card["brand"], "store_name": card["store"],
-        "price_cents": card["priceCents"], "currency": card["currency"],
-        "department": get(f"/v1/products/{card['id']}")["department"],
-        "image_key": image["key"], "image_w": image["width"], "image_h": image["height"], "blurhash": image["blurhash"],
-    })
-with open(path, "w") as file:
-    json.dump(products, file, indent=1)
-print(f"Saved {len(products)} products to {path}")
-PY
-}
-
 case "$command" in
-  --fetch-products) fetch_products ;;
   stop) stop_api; stop_database; echo "Stopped." ;;
   reset)
     stop_api
@@ -252,6 +216,7 @@ case "$command" in
     ;;
   start)
     start_database
+    load_products
     add_people
     start_api
     cat <<NEXT
@@ -305,7 +270,7 @@ NEXT
         insert into tags (user_id, product_id, source, price_cents_at_save)
         select owner_id, products.id, 'explore', price_cents from board, products
         where listed and not exists (select from tags where user_id = owner_id and product_id = products.id)
-        order by random() limit 1 returning id
+        order by image_key is null, availability <> 'available', random() limit 1 returning id
       ), item as (
         insert into board_items (board_id, tag_id, position)
         select board.id, tag.id, 'b' || to_char(clock_timestamp(), 'YYMMDDHH24MISS') || 'V' from board, tag

@@ -48,7 +48,9 @@ struct AppRouter: View {
         case .signedIn(onboardingStep: .done):
             RootView(initialTab: pendingTab.initialTab(or: .profile))
         case .signedIn(let step):
-            OnboardingStepView(step: step, backend: APIAccountBackend(api: api))
+            OnboardingStepView(
+                step: step, backend: APIAccountBackend(api: api), friends: APIFriendsBackend(client: api.client)
+            )
         }
     }
 }

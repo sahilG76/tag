@@ -9,6 +9,8 @@ import SwiftUI
 /// the product first in ``RecentlyViewed``, again with its fresh details once they load.
 struct TagDetailView: View {
     let product: ProductCard
+    /// The friend's board it was opened from, or `nil` outside the Friends tab.
+    var context: FriendContext?
 
     @Environment(APIStore.self) private var api
     @Environment(TagStore.self) private var tags
@@ -23,6 +25,9 @@ struct TagDetailView: View {
                     .overlay(alignment: .bottomTrailing) {
                         TagButton(product: card, size: .regular, source: .detail)
                             .padding(Theme.Spacing.space4)
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if let context { FriendContextChip(context: context) }
                     }
                 info
                     .padding(.horizontal, Theme.Spacing.space6)
@@ -150,6 +155,29 @@ struct TagDetailView: View {
         await model.load {
             try await ProductDetail(client.getProduct(path: .init(id: id)).ok.body.json)
         }
+    }
+}
+
+/// "From Maya's “Weekend market”" with the friend's photo, over the product's photo.
+private struct FriendContextChip: View {
+    let context: FriendContext
+
+    var body: some View {
+        HStack(spacing: Theme.Spacing.space2) {
+            ProfileAvatar(name: context.friend.name, photoKey: context.friend.photoKey, size: 24)
+            Text(context.label)
+                .font(.custom(Theme.Typography.family, size: 12).weight(.medium))
+                .foregroundStyle(Theme.colors.text)
+                .lineLimit(1)
+        }
+        .padding(.leading, 4)
+        .padding(.trailing, Theme.Spacing.space3)
+        .frame(height: 32)
+        .background(Theme.colors.surface, in: .capsule)
+        .padding(.leading, Theme.Spacing.space4)
+        .padding(.trailing, 66)
+        .padding(.bottom, Theme.Spacing.space4)
+        .accessibilityElement(children: .combine)
     }
 }
 

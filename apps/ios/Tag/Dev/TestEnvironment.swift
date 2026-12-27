@@ -137,7 +137,7 @@ private struct TestServerUnavailableView: View {
     private var message: String {
         status == .gone
             ? "Nothing is running at \(name) anymore. A PR's test server is deleted when the PR merges."
-            : "\(name) isn't answering. Check your connection and that the server is running."
+            : "There's no answer from \(name). Check your connection and that the server is running."
     }
 
     var body: some View {

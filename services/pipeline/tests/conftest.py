@@ -36,7 +36,7 @@ def _scratch_database() -> Iterator[str]:
 
 @pytest.fixture(autouse=True)
 def _no_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("RAILWAY_ENVIRONMENT_ID", "PRODUCTION_ENVIRONMENT_ID", "ANTHROPIC_API_KEY"):
+    for name in ("RAILWAY_ENVIRONMENT_ID", "PRODUCTION_ENVIRONMENT_ID", "ANTHROPIC_API_KEY", "RELABEL_TO_VERSION"):
         monkeypatch.delenv(name, raising=False)
     production._log_skipped.cache_clear()
 

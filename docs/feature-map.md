@@ -44,7 +44,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 | Boards | Your boards: Recent / Custom sort, Compact / Default / Wide |
 | Tags | Your private list of every Tag, with where each lives |
 | Board | One of your boards in view mode: layouts, visibility, Share, Add Tags |
-| Board edit | Reorder and remove Tags |
+| Board edit | Reorder and remove Tags, delete the board |
 | Name board sheet | Name a new board |
 | Add Tags picker | Pick from your Tags to add to a board |
 | Profile search | One search across your boards and Tags |

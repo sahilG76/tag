@@ -15,7 +15,8 @@ for it, or --signed-out-tabs to screenshot a tab without signing in.
                       or Profile
   --api <url>         API origin, e.g. https://api-tag-pr-12.up.railway.app or
                       http://localhost:3000, or "production" for the production
-                      API. Default: production
+                      API. Debug builds remember it, so the app stays on it
+                      when reopened from its icon. Default: production
   --device <name>     Simulator name. Default: iPhone 17 Pro
   --out <dir>         Where to save files. Default: .build/verify-ios/out
   --wait <seconds>    How long the screen settles before the screenshot. Default: 5

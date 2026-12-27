@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from tag_pipeline.admin.sources import IMPORT_JOB_KIND
 from tag_pipeline.jobs import PermanentJobError, enqueue, enqueue_unless_pending
+from tag_pipeline.production import require_production
 
 log = logging.getLogger(__name__)
 
@@ -209,7 +210,11 @@ def client_from_env(env: Mapping[str, str] = os.environ) -> Anthropic | None:
 
     Returns:
         The client, or None when `ANTHROPIC_API_KEY` is not set.
+
+    Raises:
+        NotProductionError: This is not the production environment, whatever keys it has.
     """
+    require_production("labeling", env)
     api_key = env.get("ANTHROPIC_API_KEY")
     return Anthropic(api_key=api_key) if api_key else None
 

@@ -10,6 +10,8 @@ from tag_pipeline import handlers, images, storage
 from tag_pipeline.jobs import PermanentJobError, enqueue
 from tag_pipeline.schema import Jobs
 
+pytestmark = pytest.mark.usefixtures("in_production")
+
 
 def job(conn: Connection, kind: str, payload: JsonValue) -> Jobs:
     job_id = enqueue(conn, kind, payload)

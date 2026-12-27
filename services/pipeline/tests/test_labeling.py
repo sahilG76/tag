@@ -20,6 +20,8 @@ from tag_pipeline.jobs import PermanentJobError, enqueue
 from tag_pipeline.labeling import PendingProduct
 from tag_pipeline.worker import run_once
 
+pytestmark = pytest.mark.usefixtures("in_production")
+
 RESULTS_FIXTURE = Path(__file__).parent / "fixtures" / "label_batch_results.jsonl"
 BATCH_ID = "msgbatch_01TagLabelTest"
 
@@ -610,8 +612,9 @@ def test_poll_job_with_a_bad_payload_fails_without_retrying(db: Connection, lock
 
 
 def test_client_from_env_needs_a_key() -> None:
-    assert labeling.client_from_env({}) is None
-    assert labeling.client_from_env({"ANTHROPIC_API_KEY": "sk-test"}) is not None
+    production = {"RAILWAY_ENVIRONMENT_ID": "production-id", "PRODUCTION_ENVIRONMENT_ID": "production-id"}
+    assert labeling.client_from_env(production) is None
+    assert labeling.client_from_env({**production, "ANTHROPIC_API_KEY": "sk-test"}) is not None
 
 
 def add_pending_batch(db: Connection, products: list[UUID], age: str) -> UUID:

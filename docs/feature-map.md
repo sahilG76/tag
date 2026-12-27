@@ -75,6 +75,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 |---|---|
 | Sources | The brand list: add, pause, import now |
 | Import health | Last runs, failures, validation rate |
+| Labeling | Products labeled and cost per month, how many are waiting, and why it stopped |
 | Label queue | Candidates to approve, reject or merge |
 | Labels | All labels, definitions, hidden → visible |
 | Onboarding list | Which visible labels onboarding shows, in order |

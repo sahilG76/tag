@@ -171,7 +171,7 @@ final class BoardModel {
                 } catch BoardsError.notFound {
                     break
                 } catch {
-                    guard !moveQueue.contains(tagID) else { break }
+                    guard !moveQueue.contains(tagID), !boards.wasDeleted(summary.id) else { break }
                     guard attempt < Self.reorderAttempts else {
                         toast = .failure("Couldn't save the new order — try again")
                         break

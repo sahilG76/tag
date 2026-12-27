@@ -11,6 +11,8 @@ import psycopg
 import pytest
 from psycopg import Connection, sql
 
+from tag_pipeline import production
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ADMIN_URL = os.environ.get("DATABASE_URL", "postgres://localhost:5432/tag_test?sslmode=disable")
 
@@ -30,6 +32,19 @@ def _scratch_database() -> Iterator[str]:
     finally:
         with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
             admin.execute(sql.SQL("drop database {} with (force)").format(sql.Identifier(name)))
+
+
+@pytest.fixture(autouse=True)
+def _no_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("RAILWAY_ENVIRONMENT_ID", "PRODUCTION_ENVIRONMENT_ID", "ANTHROPIC_API_KEY", "RELABEL_TO_VERSION"):
+        monkeypatch.delenv(name, raising=False)
+    production._log_skipped.cache_clear()
+
+
+@pytest.fixture
+def in_production(_no_environment: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("RAILWAY_ENVIRONMENT_ID", "PRODUCTION_ENVIRONMENT_ID"):
+        monkeypatch.setenv(name, "dfbdede9-683c-4a14-841c-b9f69ce80bf6")
 
 
 @pytest.fixture(scope="session")

@@ -112,7 +112,7 @@ export interface LabelBatches {
   items: Json;
   product_count: number;
   estimated_cost_usd: string;
-  status: Generated<"pending" | "submitted" | "ended" | "abandoned">;
+  status: Generated<"pending" | "submitted" | "ended" | "abandoned" | "refused">;
   labeled: number | null;
   failed: number | null;
   input_tokens: string | null;
@@ -120,6 +120,8 @@ export interface LabelBatches {
   cost_usd: string | null;
   created_at: Generated<Timestamp>;
   ended_at: Timestamp | null;
+  stop_reason: string | null;
+  stopped_at: Timestamp | null;
 }
 
 export interface LabelCandidates {
@@ -214,6 +216,7 @@ export interface Products {
   label_failed_at: Timestamp | null;
   text_imported_at: Timestamp | null;
   search_text: string | null;
+  colors: Generated<string[]>;
 }
 
 export interface Profiles {

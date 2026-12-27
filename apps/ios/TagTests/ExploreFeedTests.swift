@@ -34,12 +34,14 @@ private final class Gate: Sendable {
     }
 }
 
-/// Waits up to 10 seconds until `condition` holds.
+/// Checks `condition` up to 2,000 times, 5 ms apart, until it holds. Counting checks rather than time keeps a stalled
+/// main thread from using up the wait.
 @MainActor
 private func eventually(_ condition: () -> Bool) async {
-    let deadline = ContinuousClock.now + .seconds(10)
-    while !condition(), ContinuousClock.now < deadline {
+    var checks = 0
+    while !condition(), checks < 2000 {
         try? await Task.sleep(for: .milliseconds(5))
+        checks += 1
     }
     #expect(condition())
 }

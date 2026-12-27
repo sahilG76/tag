@@ -45,7 +45,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 | Boards | Your boards: Recent / Custom sort, Compact / Default / Wide |
 | Tags | Your private list of every Tag, with where each lives |
 | Board | One of your boards in view mode: layouts, visibility, Share, Add Tags |
-| Board edit | Reorder and remove Tags |
+| Board edit | Reorder and remove Tags, delete the board |
 | Name board sheet | Name a new board |
 | Add Tags picker | Pick from your Tags to add to a board |
 | Profile search | One search across your boards and Tags |
@@ -76,6 +76,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 |---|---|
 | Sources | The brand list: add, pause, import now |
 | Import health | Last runs, failures, validation rate |
+| Labeling | Products labeled and cost per month, how many are waiting, and why it stopped |
 | Label queue | Candidates to approve, reject or merge |
 | Labels | All labels, definitions, hidden → visible |
 | Onboarding list | Which visible labels onboarding shows, in order |

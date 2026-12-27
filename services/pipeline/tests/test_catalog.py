@@ -6,6 +6,7 @@ import pytest
 from psycopg import Connection
 from psycopg.rows import dict_row
 
+from tag_pipeline import labeling
 from tag_pipeline.catalog import EmptyFeedError, FeedImage, FeedProduct, SourceGoneError, write_feed
 
 
@@ -51,6 +52,10 @@ def rows(db: Connection) -> dict[str, dict[str, Any]]:
 
 def without_last_seen(products: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {key: {k: v for k, v in row.items() if k != "last_seen_at"} for key, row in products.items()}
+
+
+def test_the_content_hash_formula_is_pinned_because_changing_it_relabels_the_whole_catalog() -> None:
+    assert product("1").content_hash() == "564e51f5fabbc7168cd3329ad92dcd4917c0a756b5b875ac256e126fe8a0a5ae"
 
 
 def test_inserts_new_products(db: Connection, source_id: UUID) -> None:
@@ -103,6 +108,25 @@ def test_a_content_change_counts_as_changed(db: Connection, source_id: UUID, cha
     assert report is not None
     assert (report.inserted, report.changed) == (0, 1)
     assert rows(db)["1"]["content_hash"] == product("1", **change).content_hash()
+
+
+def test_colors_fill_in_without_relabeling_or_recopying(db: Connection, source_id: UUID) -> None:
+    write_feed(db, source_id, [product("1")])
+    db.execute(
+        "update products set label_version = %s, labeled_content_hash = content_hash, images_source = source_images",
+        (labeling.LABEL_VERSION,),
+    )
+    before = rows(db)["1"]
+
+    report = write_feed(db, source_id, [product("1", colors=["black", "white"])])
+
+    assert report is not None
+    assert report.changed == 0
+    stored = rows(db)["1"]
+    assert (before["colors"], stored["colors"]) == ([], ["black", "white"])
+    unchanged = before.keys() - {"colors", "last_seen_at"}
+    assert {key: stored[key] for key in unchanged} == {key: before[key] for key in unchanged}
+    assert labeling.pending_products(db, 10) == []
 
 
 def test_price_and_availability_update_without_counting_as_changed(db: Connection, source_id: UUID) -> None:

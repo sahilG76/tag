@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type pg from "pg";
 import { loadCatalogCopy } from "./catalog.js";
-import { insertLabels } from "./labels.js";
+import { LabelIdConflictError, syncLabels } from "./labels.js";
 
 /** Where the seeded catalog came from. */
 export type CatalogOrigin = "copied" | "fixtures" | "existing";
@@ -52,9 +52,12 @@ async function exists(client: pg.ClientBase, query: string, values: unknown[] = 
   return result.rows[0]?.found ?? false;
 }
 
+/** The database has import history, as production does, so the seed must not touch it. */
+export class ImportHistoryError extends Error {}
+
 async function refuseImportHistory(client: pg.ClientBase): Promise<void> {
   if (await exists(client, "select from import_runs"))
-    throw new Error(
+    throw new ImportHistoryError(
       "refusing to seed: the database has import history, as production does. " +
         "If it is your own local database, reset it (see db/seed/README.md)",
     );
@@ -64,9 +67,12 @@ async function tryLoadCopy(target: pg.ClientBase, copy: Buffer): Promise<Error |
   await target.query("savepoint catalog_copy");
   try {
     await loadCatalogCopy(target, copy);
+    await syncLabels(target);
     return null;
   } catch (error) {
     await target.query("rollback to savepoint catalog_copy");
+    if (error instanceof LabelIdConflictError)
+      return new Error(`production's labels disagree with labels.yaml: ${error.described}`);
     return error instanceof Error ? error : new Error(String(error));
   }
 }
@@ -79,16 +85,15 @@ async function productCount(client: pg.ClientBase): Promise<number> {
 }
 
 /**
- * Seeds a migrated database in one transaction: loads the catalog copy when given, adds any labels from the
- * pipeline's `labels.yaml` that are still missing (and the onboarding list when it is empty), falls back to
- * fixture catalog rows when the database still has no products, then adds fixture users, friendships, boards
+ * Seeds a migrated database in one transaction: loads the catalog copy when given, writes the pipeline's
+ * `labels.yaml` over the copied labels, falls back to fixture catalog rows when the database still has no products, then adds fixture users, friendships, boards
  * and Tags unless anyone else has signed in. Safe to rerun: people, Tags and boards are kept. A copy that
  * doesn't load is reported, and everything else is still seeded.
  *
  * @param target - A connection to the database to seed.
  * @param copy - The catalog copy, as `downloadCatalogCopy` returns it.
  * @returns What was seeded.
- * @throws Error when the database has import history, as production does; nothing is written then.
+ * @throws ImportHistoryError when the database has import history, as production does; nothing is written then.
  */
 export async function seed(target: pg.ClientBase, copy?: Buffer | null): Promise<SeedReport> {
   await target.query("begin");
@@ -96,7 +101,7 @@ export async function seed(target: pg.ClientBase, copy?: Buffer | null): Promise
     await refuseImportHistory(target);
     const copyError = copy ? await tryLoadCopy(target, copy) : null;
     let catalog: CatalogOrigin = copy && !copyError ? "copied" : "existing";
-    await insertLabels(target);
+    if (!copy || copyError) await syncLabels(target);
     if ((await productCount(target)) === 0) {
       await target.query(await fixture("catalog"));
       catalog = "fixtures";

@@ -4,11 +4,14 @@ import { join } from "node:path";
 import pg from "pg";
 import { downloadCatalogCopy } from "./catalog.js";
 import { catalogCopySettings, deploySeedDecision, requireDatabaseUrl } from "./env.js";
-import { seed } from "./seed.js";
+import { ImportHistoryError, seed } from "./seed.js";
 
 const localSettings = join(homedir(), ".config/tag/catalog-copy.env");
 
-if (process.argv.includes("--on-deploy") || process.env.RAILWAY_ENVIRONMENT_ID) {
+const onDeploy =
+  process.argv.includes("--on-deploy") || Boolean(process.env.RAILWAY_ENVIRONMENT_ID);
+
+if (onDeploy) {
   const decision = deploySeedDecision(process.env);
   if (!decision.seed) {
     console.log(`seed: skipped, ${decision.reason}`);
@@ -29,7 +32,7 @@ async function latestCopy(): Promise<Buffer | null> {
     if (!copy) console.log("seed: no catalog copy has been saved yet");
     return copy;
   } catch (error) {
-    console.error(`seed: the catalog copy didn't download: ${error}`);
+    console.warn(`seed: the catalog copy didn't download: ${error}`);
     return null;
   }
 }
@@ -39,11 +42,14 @@ await target.connect();
 try {
   const started = performance.now();
   const report = await seed(target, await latestCopy());
-  if (report.copyError) console.error(`seed: the catalog copy didn't load: ${report.copyError}`);
+  if (report.copyError) console.warn(`seed: the catalog copy didn't load: ${report.copyError}`);
   if (!report.people) console.log("seed: people have signed in, so no fixture people were added");
   console.log(`seed: catalog ${report.catalog}`);
   console.log(`seed: row counts ${JSON.stringify(report.counts)}`);
   console.log(`seed: took ${((performance.now() - started) / 1000).toFixed(1)} s`);
+} catch (error) {
+  if (!(onDeploy && error instanceof ImportHistoryError)) throw error;
+  console.warn(`seed: skipped, ${error.message}`);
 } finally {
   await target.end();
 }

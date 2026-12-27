@@ -1,8 +1,11 @@
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadCatalogCopy } from "../seed/catalog.js";
 import { LabelIdConflictError } from "../seed/labels.js";
-import { fixtureUserIds, seed } from "../seed/seed.js";
+import { fixtureUserIds, ImportHistoryError, seed } from "../seed/seed.js";
 import { count, migratedDatabase, type ScratchDatabase } from "./databases.js";
 
 const store = "01900000-0000-7000-8000-000000000001";
@@ -33,12 +36,14 @@ const copyColumns = {
   onboarding_labels: ["position", "label_id"],
 };
 
-function catalogCopy(products: string[] = productIds): Buffer {
+function catalogCopy(products: string[] = productIds, label: object = {}): Buffer {
   const rows: Record<keyof typeof copyColumns, object[]> = {
     sources: [
       { id: store, kind: "shopify", name: "Shop", domain: "shop.example.com", status: "active" },
     ],
-    labels: [{ id: minimal, slug: "minimal", name: "Minimal", kind: "style", status: "visible" }],
+    labels: [
+      { id: minimal, slug: "minimal", name: "Minimal", kind: "style", status: "visible", ...label },
+    ],
     products: products.map((id) => ({
       id,
       source_id: store,
@@ -100,7 +105,7 @@ describe("seed with a catalog copy", () => {
       products: 12,
       product_labels: 12,
       labels: 55,
-      onboarding_labels: 1,
+      onboarding_labels: 51,
       tags: 10,
       board_items: 9,
     });
@@ -124,6 +129,40 @@ describe("seed with a catalog copy", () => {
     expect(report).toMatchObject({ catalog: "copied", copyError: null, people: false });
     expect(await count(database().client, "user")).toBe(5);
     expect(report.counts).toMatchObject({ profiles: 4, tags: 10, board_items: 9 });
+  });
+
+  it("keeps the catalog when the copy would hide more than half of it", async () => {
+    const report = await seed(database().client, catalogCopy(productIds.slice(7)));
+
+    expect(report.catalog).toBe("existing");
+    expect(report.copyError?.message).toMatch("lists 5 products and this database lists 12");
+    expect(report.counts.products).toBe(12);
+  });
+
+  it("writes labels.yaml over the copied labels, and keeps their status", async () => {
+    await database().client.query("update labels set name = 'Old name' where slug = 'coastal'");
+    const copy = catalogCopy(productIds, { name: "Renamed in production", status: "hidden" });
+
+    expect((await seed(database().client, copy)).copyError).toBeNull();
+
+    const { rows } = await database().client.query(
+      "select slug, name, status from labels where slug in ('minimal', 'coastal') order by slug",
+    );
+    expect(rows).toEqual([
+      { slug: "coastal", name: "Coastal", status: "visible" },
+      { slug: "minimal", name: "Minimal", status: "hidden" },
+    ]);
+    expect(await count(database().client, "onboarding_labels")).toBe(50);
+  });
+
+  it("keeps the catalog when production has a labels.yaml slug under another id", async () => {
+    const copy = catalogCopy(productIds, { id: "01900000-0000-7000-8000-0000000000ff" });
+
+    const report = await seed(database().client, copy);
+
+    expect(report.catalog).toBe("existing");
+    expect(report.copyError?.message).toMatch("production's labels disagree with labels.yaml");
+    expect(report.counts).toMatchObject({ products: 12, labels: 55 });
   });
 
   it("reports a copy that doesn't load, and keeps the catalog", async () => {
@@ -264,7 +303,7 @@ describe("seed on a database with import history, as production has", () => {
        select id, now(), 1, 1, 1, 1, 1, 1 from source`,
     );
 
-    await expect(seed(database().client, catalogCopy())).rejects.toThrow("import history");
+    await expect(seed(database().client, catalogCopy())).rejects.toBeInstanceOf(ImportHistoryError);
     await expect(
       database()
         .client.query("begin")
@@ -273,6 +312,25 @@ describe("seed on a database with import history, as production has", () => {
     await database().client.query("rollback");
     for (const table of ["products", "labels", "user"])
       expect(await count(database().client, table)).toBe(0);
+  });
+
+  function runCli(env: NodeJS.ProcessEnv) {
+    return promisify(execFile)("pnpm", ["exec", "tsx", "seed/cli.ts", "--on-deploy"], {
+      cwd: fileURLToPath(new URL("..", import.meta.url)),
+      env: { ...process.env, DATABASE_URL: database().url, ...env },
+    });
+  }
+
+  it("doesn't fail a test environment's deploy", async () => {
+    const { stdout, stderr } = await runCli({
+      RAILWAY_ENVIRONMENT_ID: "test",
+      PRODUCTION_ENVIRONMENT_ID: "production",
+    });
+
+    expect(stdout + stderr).toMatch(
+      "seed: skipped, refusing to seed: the database has import history",
+    );
+    expect(await count(database().client, "products")).toBe(0);
   });
 });
 

@@ -32,6 +32,8 @@ All four build from [`Dockerfile`](Dockerfile) with the repo root as the build c
 
 Only the production environment asks stores, downloads photos or pays for labels ([`production.py`](src/tag_pipeline/production.py)). An environment is production when `RAILWAY_ENVIRONMENT_ID` and `PRODUCTION_ENVIRONMENT_ID` are both set and equal; a missing or different value, or running outside Railway, means it isn't.
 
+An environment with `RAILWAY_ENVIRONMENT_ID` but no `PRODUCTION_ENVIRONMENT_ID` is broken, and may be production: the skipped work logs an error and the nightly cron exits with code 1, so the run shows as failed.
+
 - **Clients:** `shopify.client`, `images.client` and `labeling.client_from_env` are the only ways out, and raise `NotProductionError` anywhere else. Tests pass a fake transport.
 - **Jobs:** `import_source`, `copy_images`, `label_products`, `poll_label_batch`, `refresh_product` and `save_catalog_copy` finish without doing anything. Opening a product answers with the stored data. Each kind of work logs once per process that it is off.
 - **Admin:** Import now and bulk add are disabled.
@@ -45,12 +47,12 @@ The `save_catalog_copy` job ([`catalog_copy.py`](src/tag_pipeline/catalog_copy.p
 - **What is in it:** only the tables and columns in `catalog_copy.COPIED`. A new column stays out until it is added there. Nothing about people, no permission notes, label costs, import runs or searches.
 - **Personal data:** the job refuses to run if a listed table has a chain of foreign keys to `"user"` or a column named after a user, owner, email or phone. Tests check the same, and that no value from any other table reaches the file.
 - **When:** after the imports, the store cap and photo copying. While any of those is queued or running it checks again every 10 minutes, for up to 6 hours. Labels that arrive later are in the next night's copy.
-- **Failures:** it is its own job, so it can't fail an import. A failed save, or a catalog with no listed products, leaves the last copy in place.
+- **Failures:** it is its own job, so it can't fail an import. A failed save, a catalog with no listed products, or one listing fewer than half the products of the last copy leaves the last copy in place, and the job fails with an error. If the catalog really shrank that much, run it by hand with the payload `{"allow_shrink": true}`.
 - **Format:** gzipped JSON lines. First `{"format": 1, "created_at": …, "tables": {table: [column]}}`, then `{"table": …, "rows": […]}` with up to 1,000 rows each, in foreign-key order.
 
 Run by hand in production with `insert into jobs (kind) values ('save_catalog_copy')`.
 
-**Loading:** test environments load the copy when they are created or redeployed (the [seed](../../db/seed/README.md)) and once a day after that (the `load_catalog_copy` job, [`catalog_load.py`](src/tag_pipeline/catalog_load.py)). Both run [`load_catalog_copy.sql`](src/tag_pipeline/load_catalog_copy.sql). The job runs only when both environment ids are set and differ, and the SQL refuses any database with import history.
+**Loading:** test environments load the copy when they are created or redeployed (the [seed](../../db/seed/README.md)) and once a day after that (the `load_catalog_copy` job, [`catalog_load.py`](src/tag_pipeline/catalog_load.py)). Both run [`load_catalog_copy.sql`](src/tag_pipeline/load_catalog_copy.sql). The job runs only when both environment ids are set and differ, and the SQL refuses any database with import history. A refused copy is a warning in the log, and what is there is kept.
 
 ## Shopify import
 
@@ -195,4 +197,4 @@ Run from `services/pipeline`:
 | `PRODUCTION_ENVIRONMENT_ID` | from `.railway/railway.ts` | Worker, cron and admin: the production environment's id |
 | `CATALOG_COPY_BUCKET`, `CATALOG_COPY_ENDPOINT`, `CATALOG_COPY_REGION`, `CATALOG_COPY_ACCESS_KEY_ID`, `CATALOG_COPY_SECRET_ACCESS_KEY` | from `.railway/railway.ts` | Worker: the `catalog-copy` bucket and its read-write key |
 | `CATALOG_COPY_READ_BUCKET`, `CATALOG_COPY_READ_ENDPOINT`, `CATALOG_COPY_READ_REGION`, `CATALOG_COPY_READ_ACCESS_KEY_ID`, `CATALOG_COPY_READ_SECRET_ACCESS_KEY` | none | Worker, in test environments: production's `catalog-copy` bucket and its read-only key. Without them `load_catalog_copy` does nothing |
-| `ANTHROPIC_API_KEY` | none | Worker: key from the Anthropic `tag-prod` or `tag-dev` workspace, for labeling. Without it, `label_products` does nothing |
+| `ANTHROPIC_API_KEY` | none | Worker: key from the Anthropic `tag-prod` workspace, for labeling in production. Without it, `label_products` does nothing |

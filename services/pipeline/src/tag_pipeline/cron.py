@@ -120,9 +120,15 @@ def enqueue_today(conn: Connection, today: date) -> list[UUID]:
 
 
 def main() -> None:
-    """Entry point for `pipeline-cron`: enqueue today's jobs and exit."""
+    """Entry point for `pipeline-cron`: enqueue today's jobs and exit.
+
+    Raises:
+        SystemExit: With code 1 when `PRODUCTION_ENVIRONMENT_ID` is missing on Railway, so the run shows as failed.
+    """
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = Settings.from_env()
     with psycopg.connect(settings.database_url, autocommit=True) as conn:
         enqueued = enqueue_today(conn, datetime.now(UTC).date())
     log.info("cron enqueued %d job(s)", len(enqueued))
+    if production.is_misconfigured():
+        raise SystemExit(1)

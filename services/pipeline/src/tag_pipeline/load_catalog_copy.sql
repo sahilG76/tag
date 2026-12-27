@@ -5,16 +5,20 @@ declare
   manifest json;
   copied_table text;
   copied_columns text;
+  shown_now bigint;
+  shown_in_copy bigint;
 begin
   perform pg_advisory_xact_lock(hashtext('load_catalog_copy'));
 
   if exists (select from import_runs) then
-    raise exception 'refusing to load the catalog copy: this database has import history, as production does';
+    raise exception 'refusing to load the catalog copy: this database has import history, as production does'
+      using errcode = 'TAG01';
   end if;
 
   select line into manifest from catalog_copy_lines where line -> 'tables' is not null;
   if manifest is null or manifest ->> 'format' <> '1' then
-    raise exception 'the catalog copy has no manifest, or a format this version cannot load';
+    raise exception 'refusing to load the catalog copy: it has no manifest, or a format this version cannot load'
+      using errcode = 'TAG01';
   end if;
 
   foreach copied_table in array copied_tables loop
@@ -25,9 +29,18 @@ begin
       'copied_' || copied_table, copied_table);
     execute format('analyze %I', 'copied_' || copied_table);
   end loop;
-  if not exists (select from copied_products where listed) then
-    raise exception 'refusing to load the catalog copy: it has no listed products';
+  select count(*) into shown_now from products where listed;
+  select count(*) into shown_in_copy from copied_products where listed;
+  if shown_in_copy = 0 then
+    raise exception 'refusing to load the catalog copy: it has no listed products' using errcode = 'TAG01';
   end if;
+  if shown_in_copy * 2 < shown_now then
+    raise exception 'refusing to load the catalog copy: it lists % products and this database lists %',
+      shown_in_copy, shown_now using errcode = 'TAG01';
+  end if;
+
+  update labels l set slug = 'replaced-' || l.id, status = 'retired'
+  from copied_labels c where c.slug = l.slug and c.id <> l.id;
 
   update sources s set domain = 'replaced-' || s.id || '.invalid', status = 'paused'
   from copied_sources c where lower(c.domain) = lower(s.domain) and c.id <> s.id;
@@ -56,7 +69,7 @@ begin
       (select string_agg(quote_ident(a.attname), ', ')
        from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any (i.indkey)
        where i.indrelid = format('public.%I', copied_table)::regclass and i.indisprimary),
-      case when copied_table in ('labels', 'onboarding_labels') then 'nothing'
+      case when copied_table = 'onboarding_labels' then 'nothing'
       else (
         select format(
           'update set (%1$s) = row(%2$s) where (%3$s) is distinct from (%2$s)',

@@ -168,7 +168,7 @@ struct FriendsScreen: View {
                     .containerRelativeFrame(.vertical)
                 } else {
                     VStack(spacing: 14) {
-                        QuietFeedCard(username: username)
+                        QuietFeedCard(username: username, backend: backend)
                         ForEach(requests.outgoing) { PendingRequestRow(user: $0.user) }
                     }
                     .padding(.bottom, 96)
@@ -226,11 +226,20 @@ struct FriendsScreen: View {
     }
 }
 
-/// The empty feed with no friends yet: "Your feed is quiet" and the viewer's username to pass on.
+/// The empty feed with no friends yet: "Your feed is quiet" with the viewer's username and invite link to pass on.
 private struct QuietFeedCard: View {
-    let username: String?
+    private let username: String?
 
+    @State private var share: InviteShareModel
     @State private var copied = false
+
+    /// - Parameters:
+    ///   - username: The viewer's username, once known.
+    ///   - backend: The invite API.
+    init(username: String?, backend: any FriendRequestsBackend) {
+        self.username = username
+        _share = State(initialValue: InviteShareModel(backend: backend))
+    }
 
     var body: some View {
         VStack(spacing: Theme.Spacing.space3) {
@@ -251,6 +260,7 @@ private struct QuietFeedCard: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 280)
             if let username { usernameRow(username) }
+            InviteShareButton(share: share, isProminent: true)
             NavigationLink(value: FriendsRoute.addFriends) {
                 Text("Find friends by username")
                     .font(.custom(Theme.Typography.family, size: 15).weight(.bold))

@@ -7,6 +7,7 @@ struct OnboardingStepView: View {
     let step: Components.Schemas.OnboardingStep
     let backend: any AccountBackend
     let friends: any FriendRequestsBackend
+    let invite: ReceivedInvite
 
     var body: some View {
         switch step {
@@ -15,7 +16,7 @@ struct OnboardingStepView: View {
         case .phone, .taste:
             PickTasteView(backend: backend)
         case .friends:
-            AddFriendsView(backend: backend, friends: friends)
+            AddFriendsView(backend: backend, friends: friends, invite: invite)
         case .done:
             EmptyView()
         }

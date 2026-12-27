@@ -25,6 +25,7 @@ import Testing
         ("https://api.tag.example/v1/usernames/a b?c/available", "https://api.tag.example/v1/usernames/{username}/available"),
         ("GET https://api.tag.example/v1/invites/Xy12", "GET https://api.tag.example/v1/invites/{code}"),
         ("https://tag.example/i/Xy12", "https://tag.example/i/{code}"),
+        ("Opened tag://i/Xy12", "Opened tag://i/{code}"),
         ("https://api.tag.example/v1/boards/b1/items", "https://api.tag.example/v1/boards/b1/items"),
         ("Is it linen? Yes", "Is it linen? Yes"),
     ])

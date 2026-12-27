@@ -45,6 +45,7 @@ private final class FakeRequests: FriendRequestsBackend {
     var write: () async throws -> Void = {}
     var friendList: () async throws -> [Friend] = { [] }
     var sendsNew = true
+    var inviterAnswer: () async throws -> Inviter = { Inviter(name: "Maya Chen", photoKey: nil) }
     var searches: [String: () async throws -> [Person]] = [:]
     private(set) var calls: [String] = []
 
@@ -57,6 +58,23 @@ private final class FakeRequests: FriendRequestsBackend {
         calls.append("send \(userID)")
         try await write()
         return SentRequest(id: "sent-\(userID)", isNew: sendsNew)
+    }
+
+    func sendRequest(inviteCode: String) async throws -> (user: Friend, request: SentRequest) {
+        calls.append("send by code \(inviteCode)")
+        try await write()
+        return (person("maya").user, SentRequest(id: "sent-maya", isNew: sendsNew))
+    }
+
+    func inviteCode() async throws -> String {
+        calls.append("code")
+        try await write()
+        return "Mine1"
+    }
+
+    func inviter(code: String) async throws -> Inviter {
+        calls.append("inviter \(code)")
+        return try await inviterAnswer()
     }
 
     func friends() async throws -> [Friend] { try await friendList() }
@@ -409,6 +427,128 @@ private final class FakeRequests: FriendRequestsBackend {
         await search.search()
         #expect(search.phase == .loaded)
         #expect(search.people.isEmpty)
+    }
+}
+
+@MainActor
+@Suite struct InviterModelTests {
+    private let backend = FakeRequests()
+    private let requests: FriendRequestsModel
+    private let invite: ReceivedInvite
+    private let model: InviterModel
+
+    init() throws {
+        let defaults = try #require(UserDefaults(suiteName: "InviterModelTests.\(UUID().uuidString)"))
+        requests = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
+        invite = ReceivedInvite(defaults: defaults, base: nil)
+        invite.receive(try #require(URL(string: "tag://i/Abc1")))
+        model = InviterModel(invite: invite, backend: backend, requests: requests)
+    }
+
+    @Test func showsNobodyWithoutAnInvite() async {
+        invite.clear()
+        await model.load()
+        #expect(model.inviter == nil)
+        #expect(backend.calls.isEmpty)
+    }
+
+    @Test func addsTheInviterByCodeThenFollowsTheirRequest() async {
+        await model.load()
+        #expect(model.inviter?.name == "Maya Chen")
+        #expect(model.connection == .none)
+
+        await model.act()
+        #expect(model.connection == .requested(requestID: "sent-maya"))
+        #expect(requests.outgoing.map(\.id) == ["maya"])
+
+        await model.act()
+        #expect(model.connection == .none)
+        await model.act()
+        #expect(backend.calls == ["inviter Abc1", "send by code Abc1", "cancel sent-maya", "send maya"])
+    }
+
+    @Test func comingBackToTheStepStillShowsRequested() async {
+        await model.load()
+        await model.act()
+        backend.lists = { FriendRequestLists(incoming: [], outgoing: [person("maya", .requested(requestID: "sent-maya"))]) }
+
+        let newRequests = FriendRequestsModel(backend: backend, tapPause: .zero) { _ in }
+        let again = InviterModel(invite: invite, backend: backend, requests: newRequests)
+        await newRequests.load()
+        await again.load()
+
+        #expect(again.connection == .requested(requestID: "sent-maya"))
+    }
+
+    @Test func anInviterWhoAskedFirstShowsAccept() async {
+        await model.load()
+        backend.lists = { FriendRequestLists(incoming: [person("maya", .incoming(requestID: "r1"))], outgoing: []) }
+        backend.write = { throw FriendRequestFailure.alreadyAsked(requestID: "r1") }
+        await model.act()
+        #expect(model.connection == .incoming(requestID: "r1"))
+        #expect(requests.toast == nil)
+    }
+
+    @Test func anInviterWhoIsAFriendSaysSo() async {
+        await model.load()
+        backend.write = { throw FriendRequestFailure.alreadyFriends }
+        await model.act()
+        #expect(model.connection == .friend)
+        #expect(requests.hasFriends)
+    }
+
+    @Test func aFailedRequestKeepsAddAndSaysWhy() async {
+        await model.load()
+        backend.write = { throw Failed() }
+        await model.act()
+        #expect(model.connection == .none)
+        #expect(!model.isBusy)
+        #expect(requests.toast?.message == FriendRequestsModel.sendFailedMessage)
+    }
+
+    @Test func aCodeThatDoesNotWorkIsForgotten() async {
+        backend.inviterAnswer = { throw FriendRequestFailure.personNotFound }
+        await model.load()
+        #expect(model.inviter == nil)
+        #expect(invite.code == nil)
+    }
+
+    @Test func aFailedLookupKeepsTheInviteForLater() async {
+        backend.inviterAnswer = { throw Failed() }
+        await model.load()
+        #expect(model.inviter == nil)
+        #expect(invite.code == "Abc1")
+    }
+}
+
+@MainActor
+@Suite struct InviteShareModelTests {
+    private let backend = FakeRequests()
+
+    @Test func sharesTheWebLinkAndReadsItOnce() async throws {
+        let base = try #require(URL(string: "https://tag.example"))
+        let share = InviteShareModel(backend: backend, base: base)
+        await share.load()
+        await share.load()
+        #expect(share.phase == .ready(try #require(URL(string: "https://tag.example/i/Mine1"))))
+        #expect(backend.calls == ["code"])
+    }
+
+    @Test func isHiddenAndAsksNothingWithoutAWebAddress() async {
+        let share = InviteShareModel(backend: backend, base: nil)
+        await share.load()
+        #expect(!share.isAvailable)
+        #expect(backend.calls.isEmpty)
+    }
+
+    @Test func aFailureCanBeRetried() async throws {
+        let share = InviteShareModel(backend: backend, base: try #require(URL(string: "https://tag.example")))
+        backend.write = { throw Failed() }
+        await share.load()
+        #expect(share.phase == .failed)
+        backend.write = {}
+        await share.load()
+        #expect(share.phase != .failed)
     }
 }
 

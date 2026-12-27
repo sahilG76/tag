@@ -32,7 +32,13 @@ struct SentRequest: Equatable, Sendable {
     let isNew: Bool
 }
 
-/// Why a friend request or username search call failed.
+/// Whoever shared an invite, as anyone with its code may see them.
+struct Inviter: Equatable, Sendable {
+    let name: String
+    let photoKey: String?
+}
+
+/// Why a friend request, invite or username search call failed.
 enum FriendRequestFailure: Error, Equatable {
     /// The request was already answered or cancelled; the API doesn't say which.
     case requestGone
@@ -45,7 +51,7 @@ enum FriendRequestFailure: Error, Equatable {
     case unexpectedResponse
 }
 
-/// The API calls Friend requests, Add friends and username search make.
+/// The API calls Friend requests, Add friends, invites and username search make.
 protocol FriendRequestsBackend: Sendable {
     /// Every open request, both ways.
     func friendRequests() async throws -> FriendRequestLists
@@ -54,6 +60,17 @@ protocol FriendRequestsBackend: Sendable {
     /// - Throws: ``FriendRequestFailure`` when they're already friends, asked first, can't be found, or there were too
     ///   many requests.
     func sendRequest(toUserID userID: String) async throws -> SentRequest
+    /// Asks whoever shared an invite to be friends.
+    ///
+    /// - Returns: Who they are, and the open request.
+    /// - Throws: ``FriendRequestFailure``, as when asking by user id.
+    func sendRequest(inviteCode: String) async throws -> (user: Friend, request: SentRequest)
+    /// The viewer's own invite code, always the same one.
+    func inviteCode() async throws -> String
+    /// Who an invite is from.
+    ///
+    /// - Throws: ``FriendRequestFailure/personNotFound`` when the code doesn't work.
+    func inviter(code: String) async throws -> Inviter
     /// Takes back a request the viewer sent.
     func cancelRequest(_ requestID: String) async throws
     /// Accepts a request sent to the viewer.
@@ -77,9 +94,40 @@ extension APIFriendsBackend: FriendRequestsBackend {
     }
 
     func sendRequest(toUserID userID: String) async throws -> SentRequest {
-        switch try await client.postFriendRequest(body: .json(.init(userId: userID))) {
-        case .ok(let ok): return SentRequest(id: try ok.body.json.id, isNew: false)
-        case .created(let created): return SentRequest(id: try created.body.json.id, isNew: true)
+        try await send(.init(userId: userID)).request
+    }
+
+    func sendRequest(inviteCode: String) async throws -> (user: Friend, request: SentRequest) {
+        try await send(.init(inviteCode: inviteCode))
+    }
+
+    func inviteCode() async throws -> String {
+        switch try await client.postInvite() {
+        case .ok(let ok): return try ok.body.json.code
+        case .tooManyRequests: throw FriendRequestFailure.rateLimited
+        default: throw FriendRequestFailure.unexpectedResponse
+        }
+    }
+
+    func inviter(code: String) async throws -> Inviter {
+        switch try await client.getInvite(path: .init(code: code)) {
+        case .ok(let ok):
+            let inviter = try ok.body.json
+            return Inviter(name: inviter.name, photoKey: inviter.photoKey)
+        case .notFound: throw FriendRequestFailure.personNotFound
+        case .tooManyRequests: throw FriendRequestFailure.rateLimited
+        default: throw FriendRequestFailure.unexpectedResponse
+        }
+    }
+
+    private func send(_ target: Components.Schemas.PostFriendRequest) async throws -> (user: Friend, request: SentRequest) {
+        switch try await client.postFriendRequest(body: .json(target)) {
+        case .ok(let ok):
+            let request = try ok.body.json
+            return (Friend(request.user.value1), SentRequest(id: request.id, isNew: false))
+        case .created(let created):
+            let request = try created.body.json
+            return (Friend(request.user.value1), SentRequest(id: request.id, isNew: true))
         case .notFound: throw FriendRequestFailure.personNotFound
         case .tooManyRequests: throw FriendRequestFailure.rateLimited
         case .conflict(let conflict):

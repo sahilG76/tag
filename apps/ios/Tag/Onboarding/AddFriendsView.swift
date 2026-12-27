@@ -1,21 +1,26 @@
 import DesignTokens
 import SwiftUI
 
-/// Add friends (4 of 4): username search, then Continue with or without requests sent.
+/// Add friends (4 of 4): whoever invited the viewer, username search and the invite link, then Continue with or without requests sent.
 struct AddFriendsView: View {
     @Environment(SessionModel.self) private var session
     @State private var model: AddFriendsModel
     @State private var requests: FriendRequestsModel
     @State private var search: PeopleSearchModel
+    @State private var inviter: InviterModel
+    private let friends: any FriendRequestsBackend
 
     /// - Parameters:
     ///   - backend: The onboarding calls.
-    ///   - friends: The friend request API.
-    init(backend: any AccountBackend, friends: any FriendRequestsBackend) {
+    ///   - friends: The friend request and invite API.
+    ///   - invite: The invite the app was opened with.
+    init(backend: any AccountBackend, friends: any FriendRequestsBackend, invite: ReceivedInvite) {
+        self.friends = friends
         let requests = FriendRequestsModel(backend: friends)
         _model = State(initialValue: AddFriendsModel(backend: backend))
         _requests = State(initialValue: requests)
         _search = State(initialValue: PeopleSearchModel(backend: friends, requests: requests))
+        _inviter = State(initialValue: InviterModel(invite: invite, backend: friends, requests: requests))
     }
 
     var body: some View {
@@ -29,7 +34,16 @@ struct AddFriendsView: View {
                 ) {
                     session.showOnboardingStep(.taste)
                 }
-                PeopleSearchView(search: search, requests: requests)
+                if let person = inviter.inviter {
+                    PersonRow(name: person.name, photoKey: person.photoKey, detail: "Invited you") {
+                        ConnectionButton(name: person.name, connection: inviter.connection, isBusy: inviter.isBusy) {
+                            Task { await inviter.act() }
+                        }
+                    }
+                    .padding(.horizontal, Theme.Spacing.space6)
+                    .padding(.top, Theme.Spacing.space4)
+                }
+                PeopleSearchView(search: search, requests: requests, backend: friends)
                 VStack(spacing: Theme.Spacing.space2) {
                     if requests.outgoing.isEmpty, !requests.hasFriends {
                         Text("Your Friends feed stays empty until someone accepts.")
@@ -55,6 +69,7 @@ struct AddFriendsView: View {
         }
         .task { await requests.load(quietly: true) }
         .task { await requests.checkFriends() }
+        .task(id: inviter.code) { await inviter.load() }
         .onChange(of: requests.toast) { _, toast in model.requestsChanged(toast) }
     }
 }

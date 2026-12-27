@@ -1,15 +1,17 @@
 import DesignTokens
 import SwiftUI
 
-/// Add friends, from the Friends tab: username search. Contacts and the invite link join it once invites exist.
+/// Add friends, from the Friends tab: username search and the invite link.
 struct FindFriendsView: View {
+    private let backend: any FriendRequestsBackend
     private let requests: FriendRequestsModel
     @State private var search: PeopleSearchModel
 
     /// - Parameters:
-    ///   - backend: The username search API.
+    ///   - backend: The username search and invite API.
     ///   - requests: The viewer's requests.
     init(backend: any FriendRequestsBackend, requests: FriendRequestsModel) {
+        self.backend = backend
         self.requests = requests
         _search = State(initialValue: PeopleSearchModel(backend: backend, requests: requests))
     }
@@ -17,7 +19,7 @@ struct FindFriendsView: View {
     var body: some View {
         ZStack {
             Theme.colors.ground.ignoresSafeArea()
-            PeopleSearchView(search: search, requests: requests, startsTyping: true)
+            PeopleSearchView(search: search, requests: requests, backend: backend, startsTyping: true)
         }
         .navigationTitle("Add friends")
         .navigationBarTitleDisplayMode(.inline)
@@ -28,10 +30,22 @@ struct FindFriendsView: View {
 struct PeopleSearchView: View {
     @Bindable var search: PeopleSearchModel
     let requests: FriendRequestsModel
-    /// Whether the keyboard comes up with the screen.
-    var startsTyping = false
+    private let startsTyping: Bool
 
+    @State private var share: InviteShareModel
     @FocusState private var typing: Bool
+
+    /// - Parameters:
+    ///   - search: The search.
+    ///   - requests: The viewer's requests, which decide each person's button.
+    ///   - backend: The invite API, for Share invite link.
+    ///   - startsTyping: Whether the keyboard comes up with the screen.
+    init(search: PeopleSearchModel, requests: FriendRequestsModel, backend: any FriendRequestsBackend, startsTyping: Bool = false) {
+        self.search = search
+        self.requests = requests
+        self.startsTyping = startsTyping
+        _share = State(initialValue: InviteShareModel(backend: backend))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -78,7 +92,11 @@ struct PeopleSearchView: View {
     @ViewBuilder private var results: some View {
         switch search.phase {
         case .start:
-            note("Find friends by their Tag username.")
+            VStack(spacing: Theme.Spacing.space4) {
+                note("Find friends by their Tag username.")
+                InviteShareButton(share: share)
+                    .padding(.horizontal, Theme.Spacing.space6)
+            }
         case .searching:
             ProgressView()
                 .tint(Theme.colors.muted)
@@ -108,7 +126,7 @@ struct PeopleSearchView: View {
                 LazyVStack(spacing: Theme.Spacing.space1) {
                     ForEach(search.people) { person in
                         PersonRow(user: person.user) {
-                            ConnectionButton(person: person, isBusy: requests.isBusy(person)) {
+                            ConnectionButton(name: person.user.name, connection: person.connection, isBusy: requests.isBusy(person)) {
                                 Task {
                                     if await !requests.act(on: person) { await search.search() }
                                 }
@@ -134,20 +152,43 @@ struct PeopleSearchView: View {
     }
 }
 
-/// Someone's photo, name and username, with their buttons at the end.
+/// Someone's photo, name and a line about them, with their buttons at the end.
 struct PersonRow<Actions: View>: View {
-    let user: Friend
-    @ViewBuilder let actions: Actions
+    private let name: String
+    private let photoKey: String?
+    private let detail: String
+    private let actions: Actions
+
+    /// - Parameters:
+    ///   - name: Their name.
+    ///   - photoKey: Their photo's key.
+    ///   - detail: The line under the name.
+    ///   - actions: Their buttons.
+    init(name: String, photoKey: String?, detail: String, @ViewBuilder actions: () -> Actions) {
+        self.name = name
+        self.photoKey = photoKey
+        self.detail = detail
+        self.actions = actions()
+    }
+
+    /// Shows someone with their username.
+    ///
+    /// - Parameters:
+    ///   - user: The person.
+    ///   - actions: Their buttons.
+    init(user: Friend, @ViewBuilder actions: () -> Actions) {
+        self.init(name: user.name, photoKey: user.photoKey, detail: "@\(user.username)", actions: actions)
+    }
 
     var body: some View {
         HStack(spacing: Theme.Spacing.space3) {
             HStack(spacing: Theme.Spacing.space3) {
-                ProfileAvatar(name: user.name, photoKey: user.photoKey, size: 40)
+                ProfileAvatar(name: name, photoKey: photoKey, size: 40)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(user.name)
+                    Text(name)
                         .font(.custom(Theme.Typography.family, size: 15).weight(.bold))
                         .foregroundStyle(Theme.colors.text)
-                    Text("@\(user.username)")
+                    Text(detail)
                         .font(.custom(Theme.Typography.family, size: 13))
                         .foregroundStyle(Theme.colors.muted)
                 }
@@ -162,25 +203,26 @@ struct PersonRow<Actions: View>: View {
 }
 
 /// Add, Requested, Accept, or "Friends" for someone who already is one.
-private struct ConnectionButton: View {
-    let person: Person
+struct ConnectionButton: View {
+    let name: String
+    let connection: FriendConnection
     let isBusy: Bool
     let action: () -> Void
 
     var body: some View {
-        switch person.connection {
+        switch connection {
         case .none:
             PillButton(title: "Add", isProminent: true, action: action)
-                .accessibilityLabel("Add \(person.user.name)")
+                .accessibilityLabel("Add \(name)")
                 .disabled(isBusy)
         case .requested:
             PillButton(title: "Requested", isProminent: false, action: action)
-                .accessibilityLabel("Requested, \(person.user.name)")
+                .accessibilityLabel("Requested, \(name)")
                 .accessibilityHint("Cancels the request")
                 .disabled(isBusy)
         case .incoming:
             PillButton(title: "Accept", isProminent: true, action: action)
-                .accessibilityLabel("Accept \(person.user.name)")
+                .accessibilityLabel("Accept \(name)")
                 .disabled(isBusy)
         case .friend:
             Text("Friends")

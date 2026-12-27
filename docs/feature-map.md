@@ -15,7 +15,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 | Phone | Step 2 of 4, optional: enter a number or skip |
 | Verify code | Step 2 of 4: the SMS code |
 | Pick your taste | Step 3 of 4: 5+ style and category picks, optional browse lean |
-| Add friends | Step 4 of 4: username search, contacts, invite link |
+| Add friends | Step 4 of 4: whoever invited you first, username search, contacts, invite link |
 | Empty profile | First landing after onboarding: start a board or browse Explore |
 
 ### Friends tab (spec §4.6)
@@ -25,7 +25,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 | Friends feed | One card per friend (their latest 3 Tags across boards) plus "shared a new board" cards |
 | Empty feed | No friends, or friends with no activity |
 | Friend requests | Incoming requests: Accept / Decline |
-| Add friends | Username search: Add, Requested (tap to cancel) or Accept. Opens from the header and the empty feed; also onboarding's step 4 |
+| Add friends | Username search: Add, Requested (tap to cancel) or Accept; Share invite link. Opens from the header and the empty feed; also onboarding's step 4 |
 | Friend profile | A friend's friends-visible boards, read-only; Unfriend in the overflow menu |
 | Friend board | One of a friend's boards, read-only |
 

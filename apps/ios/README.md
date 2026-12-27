@@ -44,7 +44,9 @@ Signed out, the app shows Welcome; Continue with Google runs the [GoogleSignIn](
 
 A profile or board the viewer can no longer see turns into one calm state that never says why, and its cards leave the feed at once, as does the "From …" label on Tag detail. A friend who changed username is found again by id. Tagging sends the `feed` source from a card and `friend_board` from a board. Layouts are remembered under `layout.friendBoards` and `layout.friendBoard`.
 
-Friend requests, Add friends and the empty feed's pending rows all read from one `FriendRequestsModel` (`/v1/friend-requests`), so they can't disagree. A change shows at once and outranks any list or search asked for before it was confirmed. Username search (`/v1/users/search`) runs 0.3 s after typing stops, and only the latest text's answer shows. A request that is gone reads the same whatever happened to it. Contacts and the invite link aren't there yet.
+Friend requests, Add friends and the empty feed's pending rows all read from one `FriendRequestsModel` (`/v1/friend-requests`), so they can't disagree. A change shows at once and outranks any list or search asked for before it was confirmed. Username search (`/v1/users/search`) runs 0.3 s after typing stops, and only the latest text's answer shows. A request that is gone reads the same whatever happened to it.
+
+**Invites:** "Share invite link" on the empty feed and Add friends shares `<TAG_WEB_BASE_URL>/i/<code>`, with the code from `POST /v1/invites`, and stays hidden while that build setting is empty. Opening an invite (that link, or `tag://i/<code>`) before onboarding is done keeps its code on the device (`invite.received`) through sign-in and relaunches. Onboarding's Add friends then shows the inviter first, from the public `GET /v1/invites/{code}`. That gives a name and photo only, so Add sends the first request by code, and its answer says who they are. Finishing onboarding forgets the code, and an invite opened after that does nothing yet. The web link opens the app only once universal links exist (SAH-66).
 
 To try it alone, [`scripts/friend-demo`](../../scripts/friend-demo) runs a local API with seeded people and plays them for you: they befriend you, tag, share or hide a board, and unfriend you. See `--help`.
 
@@ -56,7 +58,7 @@ Profile search opens from the bar on either tab, over `GET /v1/me/search`: Your 
 
 ## Deep links
 
-`tag://friends`, `tag://explore` and `tag://profile` open a tab; one opened before the tabs appear (signed out, onboarding, or while the session loads) is kept and shown when they do, e.g. `xcrun simctl openurl booted tag://profile`. Debug builds launched with `-skipSignInGate YES` show the tabs while signed out (`scripts/verify-ios --signed-out-tabs`). [`scripts/verify-ios`](../../scripts/verify-ios) uses them to screenshot a screen.
+`tag://friends`, `tag://explore` and `tag://profile` open a tab; one opened before the tabs appear (signed out, onboarding, or while the session loads) is kept and shown when they do. `tag://i/<code>` opens an invite (see Friends). E.g. `xcrun simctl openurl booted tag://profile`. Debug builds launched with `-skipSignInGate YES` show the tabs while signed out (`scripts/verify-ios --signed-out-tabs`). [`scripts/verify-ios`](../../scripts/verify-ios) uses them to screenshot a screen.
 
 ## Explore
 

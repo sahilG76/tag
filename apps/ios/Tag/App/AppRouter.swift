@@ -7,13 +7,22 @@ struct AppRouter: View {
     @Environment(APIStore.self) private var api
     @Environment(SessionModel.self) private var session
     @State private var pendingTab = PendingTab()
+    @State private var invite = ReceivedInvite()
 
     var body: some View {
         content
             .preferredColorScheme(.dark)
             .task(id: api.environment) { await session.restore() }
-            .onOpenURL { pendingTab.receive($0) }
+            .onOpenURL { url in
+                pendingTab.receive(url)
+                if !isOnboarded { invite.receive(url) }
+            }
+            .onChange(of: isOnboarded, initial: true) { _, onboarded in
+                if onboarded { invite.clear() }
+            }
     }
+
+    private var isOnboarded: Bool { session.phase == .signedIn(onboardingStep: .done) }
 
     @ViewBuilder private var content: some View {
         #if DEBUG
@@ -49,7 +58,7 @@ struct AppRouter: View {
             RootView(initialTab: pendingTab.initialTab(or: .profile))
         case .signedIn(let step):
             OnboardingStepView(
-                step: step, backend: APIAccountBackend(api: api), friends: APIFriendsBackend(client: api.client)
+                step: step, backend: APIAccountBackend(api: api), friends: APIFriendsBackend(client: api.client), invite: invite
             )
         }
     }

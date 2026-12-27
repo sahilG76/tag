@@ -17,6 +17,7 @@ final class FriendRequestsModel {
 
     static let goneMessage = "This request is no longer available"
     static let personNotFoundMessage = "This person isn't available"
+    static let sendFailedMessage = "Couldn't send the request — try again"
     static let rateLimitedMessage = "Too many requests for now. Try again later."
 
     private(set) var phase: Phase = .loading
@@ -25,6 +26,16 @@ final class FriendRequestsModel {
     /// Whether the viewer is known to have a friend.
     private(set) var hasFriends = false
     private(set) var toast: TagStore.Toast?
+
+    /// What asking the owner of an invite code led to.
+    enum InviteAnswer: Equatable {
+        /// A request is open between them, either way.
+        case open(Friend)
+        case alreadyFriends
+        /// The code doesn't work.
+        case notFound
+        case failed
+    }
 
     private enum Outcome {
         case saved
@@ -175,6 +186,39 @@ final class FriendRequestsModel {
         await change(person, to: .none, failure: "Couldn't decline — try again") { try await $0.declineRequest(id) }
     }
 
+    /// Asks whoever shared an invite, before the viewer knows their account.
+    ///
+    /// - Parameter code: The invite's code.
+    /// - Returns: Who they are once a request is open, or why there is none.
+    func ask(inviteCode code: String) async -> InviteAnswer {
+        toast = nil
+        do {
+            let (user, request) = try await backend.sendRequest(inviteCode: code)
+            settle(Person(user: user, connection: .none), .requested(requestID: request.id))
+            if request.isNew { capture(.friendRequestSent) }
+            return .open(user)
+        } catch FriendRequestFailure.alreadyFriends {
+            friendshipCount += 1
+            hasFriends = true
+            return .alreadyFriends
+        } catch FriendRequestFailure.personNotFound {
+            toast = .failure(Self.personNotFoundMessage)
+            return .notFound
+        } catch FriendRequestFailure.alreadyAsked(let requestID) {
+            await load(quietly: true)
+            if let sender = incoming.first(where: { $0.connection == .incoming(requestID: requestID) }) { return .open(sender.user) }
+            toast = .failure(Self.sendFailedMessage)
+            return .failed
+        } catch {
+            toast = .failure(Self.message(forSending: error))
+            return .failed
+        }
+    }
+
+    private static func message(forSending error: any Error) -> String {
+        error as? FriendRequestFailure == .rateLimited ? rateLimitedMessage : sendFailedMessage
+    }
+
     private func accept(_ person: Person, requestID: String) async -> Outcome {
         let outcome = await change(person, to: .friend, failure: "Couldn't accept — try again") { try await $0.acceptRequest(requestID) }
         if outcome == .saved {
@@ -206,10 +250,7 @@ final class FriendRequestsModel {
             await load(quietly: true)
         } catch {
             record(person, person.connection)
-            toast = .failure(
-                error as? FriendRequestFailure == .rateLimited
-                    ? Self.rateLimitedMessage : "Couldn't send the request — try again"
-            )
+            toast = .failure(Self.message(forSending: error))
         }
     }
 

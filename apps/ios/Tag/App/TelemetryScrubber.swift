@@ -67,7 +67,7 @@ enum TelemetryScrubber {
             .replacing(/(\/v\d+\/usernames\/).+?(?=\/available)/) { "\($0.1){username}" }
             .replacing(/(\/v\d+\/usernames\/)(?!\{username\})[^\/?#\s]+/) { "\($0.1){username}" }
             .replacing(/(\/v\d+\/users\/)(?!search(?:[\/?#\s]|$))[^\/?#\s]+/) { "\($0.1){username}" }
-            .replacing(/(\/v\d+\/invites\/|:\/\/[^\/?#\s]+\/i\/)[^\/?#\s]+/) { "\($0.1){code}" }
+            .replacing(/(\/v\d+\/invites\/|:\/\/[^\/?#\s]+\/i\/|tag:\/\/i\/)[^\/?#\s]+/) { "\($0.1){code}" }
             .replacing(/((?:[A-Za-z][A-Za-z0-9+.\-]*:\/\/|\/v\d+\/)[^?#\s]*)[?#]\S*/) { "\($0.1)" }
     }
 

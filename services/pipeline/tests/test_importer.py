@@ -16,6 +16,8 @@ from tag_pipeline.handlers import HANDLERS
 from tag_pipeline.jobs import PermanentJobError, enqueue
 from tag_pipeline.worker import run_once
 
+pytestmark = pytest.mark.usefixtures("in_production")
+
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "shopify_products.json").read_text())
 
 

@@ -2,13 +2,25 @@
 
 import logging
 from collections.abc import Callable, Mapping
+from datetime import datetime
+from functools import wraps
 from uuid import UUID
 
 import httpx
 from psycopg import Connection
 from pydantic import TypeAdapter, ValidationError
 
-from tag_pipeline import images, importer, labeling, labels, profile_photos, refresh, store_cap
+from tag_pipeline import (
+    catalog_copy,
+    images,
+    importer,
+    labeling,
+    labels,
+    production,
+    profile_photos,
+    refresh,
+    store_cap,
+)
 from tag_pipeline.admin.sources import IMPORT_JOB_KIND
 from tag_pipeline.jobs import PermanentJobError, enqueue
 from tag_pipeline.schema import Jobs
@@ -17,6 +29,15 @@ from tag_pipeline.storage import BucketSettings, S3Store
 log = logging.getLogger(__name__)
 
 Handler = Callable[[Connection, Jobs], None]
+
+
+def _production_only(handler: Handler) -> Handler:
+    @wraps(handler)
+    def run(conn: Connection, job: Jobs) -> None:
+        if not production.skips(job.kind):
+            handler(conn, job)
+
+    return run
 
 
 def heartbeat(conn: Connection, job: Jobs) -> None:
@@ -201,17 +222,51 @@ def refresh_product(conn: Connection, job: Jobs) -> None:
     log.info("product %s refresh: %s", product_id, result.value)
 
 
+_WAITING_SINCE = TypeAdapter(datetime)
+
+
+def save_catalog_copy(conn: Connection, job: Jobs) -> None:
+    """Save the catalog copy that test environments load, once imports, the store cap and photos are done.
+
+    While they aren't, the job queues itself again for `catalog_copy.RECHECK_AFTER` later.
+
+    Args:
+        conn: Database connection.
+        job: The claimed job. The payload's `waiting_since` is when the copy first became due.
+
+    Raises:
+        PermanentJobError: The payload's `waiting_since` isn't a time, a copied table holds personal data, or no
+            product is listed. The last copy is kept.
+    """
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    try:
+        since = _WAITING_SINCE.validate_python(payload.get("waiting_since", job.created_at))
+    except ValidationError as error:
+        raise PermanentJobError(f"payload has an invalid waiting_since: {job.payload!r}") from error
+    if catalog_copy.should_wait(conn, since):
+        row = conn.execute("select now() + %s", (catalog_copy.RECHECK_AFTER,)).fetchone()
+        assert row is not None
+        enqueue(conn, catalog_copy.JOB_KIND, {"waiting_since": since.isoformat()}, run_after=row[0])
+        log.info("catalog copy: imports or photos are still going; checking again at %s", row[0])
+        return
+    store = S3Store(BucketSettings.from_env(prefix="CATALOG_COPY"))
+    copy = catalog_copy.build(conn)
+    store.put(catalog_copy.FILE_KEY, copy.body, content_type="application/gzip", cache_control="no-store")
+    log.info("catalog copy saved: %d bytes, rows %s", len(copy.body), copy.rows)
+
+
 HANDLERS: Mapping[str, Handler] = {
     "heartbeat": heartbeat,
     "sync_labels": sync_labels,
-    IMPORT_JOB_KIND: import_source,
+    IMPORT_JOB_KIND: _production_only(import_source),
     store_cap.JOB_KIND: apply_store_cap,
-    labeling.LABEL_JOB_KIND: label_products,
-    labeling.POLL_JOB_KIND: poll_label_batch,
-    images.COPY_JOB_KIND: copy_images,
+    labeling.LABEL_JOB_KIND: _production_only(label_products),
+    labeling.POLL_JOB_KIND: _production_only(poll_label_batch),
+    images.COPY_JOB_KIND: _production_only(copy_images),
     images.PRUNE_JOB_KIND: prune_images,
     profile_photos.JOB_KIND: resize_profile_photo,
-    refresh.JOB_KIND: refresh_product,
+    refresh.JOB_KIND: _production_only(refresh_product),
+    catalog_copy.JOB_KIND: _production_only(save_catalog_copy),
 }
 
 FIRST_KINDS: tuple[str, ...] = (profile_photos.JOB_KIND, refresh.JOB_KIND)

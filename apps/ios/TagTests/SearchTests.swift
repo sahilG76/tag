@@ -344,7 +344,18 @@ private let mens = SearchFilters(narrowing: .init(departments: [.men]))
         #expect(filters.departmentTitle == nil)
         filters.narrowing = .init(departments: [.women, .men], price: .range(min: nil, max: 80))
         #expect(filters.departmentTitle == "Men's +1")
+        #expect(filters.colorTitle == nil)
         #expect(filters.narrowing.price?.title == "Up to $80")
         #expect(filters.activeCount == 3)
+    }
+
+    @Test func colorsNarrowAndTitleTheirChip() {
+        var filters = SearchFilters()
+        filters.narrowing.colors = [.white]
+        #expect(filters.colorTitle == "White")
+        filters.narrowing.colors.insert(.black)
+        #expect(filters.colorTitle == "Black +1")
+        #expect(filters.activeCount == 1)
+        #expect(!filters.narrowing.isEmpty)
     }
 }

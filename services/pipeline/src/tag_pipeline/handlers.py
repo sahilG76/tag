@@ -12,6 +12,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from tag_pipeline import (
     catalog_copy,
+    catalog_load,
     images,
     importer,
     labeling,
@@ -22,6 +23,7 @@ from tag_pipeline import (
     store_cap,
 )
 from tag_pipeline.admin.sources import IMPORT_JOB_KIND
+from tag_pipeline.config import MissingSettingError
 from tag_pipeline.jobs import PermanentJobError, enqueue
 from tag_pipeline.schema import Jobs
 from tag_pipeline.storage import BucketSettings, S3Store
@@ -255,6 +257,30 @@ def save_catalog_copy(conn: Connection, job: Jobs) -> None:
     log.info("catalog copy saved: %d bytes, rows %s", len(copy.body), copy.rows)
 
 
+def load_catalog_copy(conn: Connection, job: Jobs) -> None:
+    """Load the latest catalog copy, only in an environment known not to be production.
+
+    Skipped, with a warning, while the copy's read-only credentials aren't set or no copy has been saved.
+
+    Args:
+        conn: Database connection.
+        job: The claimed job.
+    """
+    if not production.is_test_environment():
+        log.warning("catalog copy not loaded: this is not known to be a test environment")
+        return
+    try:
+        settings = BucketSettings.from_env(prefix="CATALOG_COPY_READ")
+    except MissingSettingError as error:
+        log.warning("catalog copy not loaded: %s", error)
+        return
+    body = S3Store(settings).get(catalog_copy.FILE_KEY)
+    if body is None:
+        log.warning("catalog copy not loaded: none has been saved yet")
+        return
+    log.info("catalog copy loaded: %d products listed", catalog_load.load(conn, body))
+
+
 HANDLERS: Mapping[str, Handler] = {
     "heartbeat": heartbeat,
     "sync_labels": sync_labels,
@@ -267,6 +293,7 @@ HANDLERS: Mapping[str, Handler] = {
     profile_photos.JOB_KIND: resize_profile_photo,
     refresh.JOB_KIND: _production_only(refresh_product),
     catalog_copy.JOB_KIND: _production_only(save_catalog_copy),
+    catalog_load.JOB_KIND: load_catalog_copy,
 }
 
 FIRST_KINDS: tuple[str, ...] = (profile_photos.JOB_KIND, refresh.JOB_KIND)

@@ -9,7 +9,7 @@ from uuid import UUID
 import psycopg
 from psycopg import Connection
 
-from tag_pipeline import catalog_copy, production, store_cap
+from tag_pipeline import catalog_copy, catalog_load, production, store_cap
 from tag_pipeline.admin import sources
 from tag_pipeline.config import Settings
 from tag_pipeline.images import COPY_JOB_KIND, PRUNE_JOB_KIND
@@ -41,7 +41,7 @@ AFTER_IMPORTS: tuple[Schedule, ...] = (
     Schedule(LABEL_JOB_KIND),
     Schedule(catalog_copy.JOB_KIND),
 )
-OUTSIDE_PRODUCTION: tuple[Schedule, ...] = (Schedule("heartbeat"),)
+OUTSIDE_PRODUCTION: tuple[Schedule, ...] = (Schedule("heartbeat"), Schedule(catalog_load.JOB_KIND))
 
 
 def due(schedules: Iterable[Schedule], today: date) -> list[Schedule]:

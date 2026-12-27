@@ -32,6 +32,21 @@ def is_production(env: Mapping[str, str] = os.environ) -> bool:
     return bool(current) and current == env.get("PRODUCTION_ENVIRONMENT_ID")
 
 
+def is_test_environment(env: Mapping[str, str] = os.environ) -> bool:
+    """Whether this process runs in a Railway environment known not to be production.
+
+    It fails closed the other way from `is_production`: with an id missing, both answer False.
+
+    Args:
+        env: The environment to read, `os.environ` by default.
+
+    Returns:
+        True when `RAILWAY_ENVIRONMENT_ID` and `PRODUCTION_ENVIRONMENT_ID` are both set and differ.
+    """
+    current, production = env.get("RAILWAY_ENVIRONMENT_ID"), env.get("PRODUCTION_ENVIRONMENT_ID")
+    return bool(current) and bool(production) and current != production
+
+
 def require_production(work: str, env: Mapping[str, str] = os.environ) -> None:
     """Stop work that only production may do.
 

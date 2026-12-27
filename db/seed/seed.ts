@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type pg from "pg";
-import { type CopyReport, copyCatalog } from "./catalog.js";
+import { loadCatalogCopy } from "./catalog.js";
 import { insertLabels } from "./labels.js";
 
 /** Where the seeded catalog came from. */
@@ -8,10 +8,12 @@ export type CatalogOrigin = "copied" | "fixtures" | "existing";
 
 /** What {@link seed} did. */
 export interface SeedReport {
-  /** `copied` from the catalog source, `fixtures` when no catalog rows were available, or `existing` rows kept. */
+  /** `copied` from the catalog copy, `fixtures` when there were no products at all, or `existing` rows kept. */
   catalog: CatalogOrigin;
-  /** Rows inserted per catalog table, or `null` when there was no catalog source. */
-  copied: CopyReport | null;
+  /** Why the catalog copy didn't load, or `null` when it loaded or none was given. */
+  copyError: Error | null;
+  /** Whether the fixture people were added. They are left out once anyone else has signed in. */
+  people: boolean;
   /** Row counts after seeding, per seeded table. */
   counts: Record<string, number>;
 }
@@ -42,14 +44,31 @@ async function fixture(name: string): Promise<string> {
   return readFile(new URL(`fixtures/${name}.sql`, import.meta.url), "utf8");
 }
 
-async function refuseRealUsers(client: pg.ClientBase): Promise<void> {
-  const result = await client.query<{ count: number }>(
-    'select count(*)::int as count from "user" where "id" <> all ($1::uuid[])',
-    [fixtureUserIds],
+async function exists(client: pg.ClientBase, query: string, values: unknown[] = []) {
+  const result = await client.query<{ found: boolean }>(
+    `select exists (${query}) as found`,
+    values,
   );
-  const count = result.rows[0]?.count ?? 0;
-  if (count > 0)
-    throw new Error(`refusing to seed: the database has ${count} users the seed did not create`);
+  return result.rows[0]?.found ?? false;
+}
+
+async function refuseImportHistory(client: pg.ClientBase): Promise<void> {
+  if (await exists(client, "select from import_runs"))
+    throw new Error(
+      "refusing to seed: the database has import history, as production does. " +
+        "If it is your own local database, reset it (see db/seed/README.md)",
+    );
+}
+
+async function tryLoadCopy(target: pg.ClientBase, copy: Buffer): Promise<Error | null> {
+  await target.query("savepoint catalog_copy");
+  try {
+    await loadCatalogCopy(target, copy);
+    return null;
+  } catch (error) {
+    await target.query("rollback to savepoint catalog_copy");
+    return error instanceof Error ? error : new Error(String(error));
+  }
 }
 
 async function productCount(client: pg.ClientBase): Promise<number> {
@@ -60,31 +79,32 @@ async function productCount(client: pg.ClientBase): Promise<number> {
 }
 
 /**
- * Seeds a migrated database in one transaction: copies the catalog from `catalogSource` when given,
- * adds any labels from the pipeline's `labels.yaml` that are still missing (and the onboarding list when
- * it is empty), falls back to fixture catalog rows when the database still has no products, then adds
- * fixture users, friendships, boards and Tags. Safe to rerun: existing rows are kept.
+ * Seeds a migrated database in one transaction: loads the catalog copy when given, adds any labels from the
+ * pipeline's `labels.yaml` that are still missing (and the onboarding list when it is empty), falls back to
+ * fixture catalog rows when the database still has no products, then adds fixture users, friendships, boards
+ * and Tags unless anyone else has signed in. Safe to rerun: people, Tags and boards are kept. A copy that
+ * doesn't load is reported, and everything else is still seeded.
  *
  * @param target - A connection to the database to seed.
- * @param catalogSource - A connection to copy catalog tables from, usually production.
+ * @param copy - The catalog copy, as `downloadCatalogCopy` returns it.
  * @returns What was seeded.
- * @throws Error when the database has users other than the fixture ones, signed up or not; nothing is written then.
+ * @throws Error when the database has import history, as production does; nothing is written then.
  */
-export async function seed(
-  target: pg.ClientBase,
-  catalogSource?: pg.ClientBase,
-): Promise<SeedReport> {
+export async function seed(target: pg.ClientBase, copy?: Buffer | null): Promise<SeedReport> {
   await target.query("begin");
   try {
-    await refuseRealUsers(target);
-    const copied = catalogSource ? await copyCatalog(catalogSource, target) : null;
-    let catalog: CatalogOrigin = copied && copied.products > 0 ? "copied" : "existing";
+    await refuseImportHistory(target);
+    const copyError = copy ? await tryLoadCopy(target, copy) : null;
+    let catalog: CatalogOrigin = copy && !copyError ? "copied" : "existing";
     await insertLabels(target);
     if ((await productCount(target)) === 0) {
       await target.query(await fixture("catalog"));
       catalog = "fixtures";
     }
-    await target.query(await fixture("users"));
+    const people = !(await exists(target, 'select from "user" where "id" <> all ($1::uuid[])', [
+      fixtureUserIds,
+    ]));
+    if (people) await target.query(await fixture("users"));
     const counts: Record<string, number> = {};
     for (const table of reportedTables) {
       const result = await target.query<{ count: number }>(
@@ -93,7 +113,7 @@ export async function seed(
       counts[table] = result.rows[0]?.count ?? 0;
     }
     await target.query("commit");
-    return { catalog, copied, counts };
+    return { catalog, copyError, people, counts };
   } catch (error) {
     await target.query("rollback");
     throw error;

@@ -112,12 +112,13 @@ def test_tests_can_use_a_fake_transport_anywhere() -> None:
     images.client(transport).close()
 
 
-def test_the_cron_queues_only_the_heartbeat_outside_production(
+def test_the_cron_queues_only_the_heartbeat_and_the_load_outside_production(
     conn: Connection, product_id: UUID, outside_production: dict[str, str]
 ) -> None:
     enqueue_today(conn, TODAY)
 
-    assert conn.execute("select kind from jobs").fetchall() == [("heartbeat",)]
+    kinds = conn.execute("select kind from jobs order by run_after").fetchall()
+    assert kinds == [("heartbeat",), ("load_catalog_copy",)]
 
 
 def test_the_cron_queues_everything_in_production(conn: Connection, product_id: UUID, in_production: None) -> None:

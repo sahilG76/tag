@@ -331,3 +331,46 @@ struct KeychainTokenStoreTests {
         #expect(other.read() == nil)
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+struct LaunchTokenStoreTests {
+    private func file(_ contents: String) throws -> URL {
+        let file = URL.temporaryDirectory.appending(path: "LaunchTokenStoreTests-\(UUID().uuidString)")
+        try Data(contents.utf8).write(to: file)
+        return file
+    }
+
+    @Test(arguments: ["http://localhost:3000", "http://127.0.0.1:3000"])
+    func signsInToAnAPIOnThisMacWithoutTheKeychain(origin: String) throws {
+        let origin = try #require(URL(string: origin))
+        let stored = KeychainTokenStore(origin: origin).read()
+        let file = try file("token")
+        let store = try #require(LaunchTokenStore(origin: origin, file: file))
+        #expect(store.read() == "token")
+        #expect(LaunchTokenStore(origin: origin, file: file) == nil)
+        store.delete()
+        #expect(store.read() == nil)
+        store.save("next")
+        #expect(store.read() == "next")
+        #expect(KeychainTokenStore(origin: origin).read() == stored)
+    }
+
+    @Test(arguments: [
+        "https://api-production-b876792d.up.railway.app",
+        "https://api-tag-pr-12.up.railway.app",
+        "http://localhost.example.com",
+        "http://localhost@example.com",
+    ])
+    func deletesTheTokenUnusedForAnyOtherAPI(origin: String) throws {
+        let origin = try #require(URL(string: origin))
+        let file = try file("token")
+        #expect(LaunchTokenStore(origin: origin, file: file) == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.path()))
+    }
+
+    @Test func needsAToken() throws {
+        let origin = try #require(URL(string: "http://localhost:3000"))
+        #expect(LaunchTokenStore(origin: origin, file: try file("")) == nil)
+    }
+}
+#endif

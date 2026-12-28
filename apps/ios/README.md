@@ -5,7 +5,7 @@ SwiftUI, iOS 26+, with Observation. See [MVP Tech Spec §7](https://linear.app/s
 | Path | What |
 |---|---|
 | `Tag.xcodeproj` | The app (`Tag`) and its unit tests (`TagTests`), scheme `Tag`. Folders are synchronized: add files on disk, not in the project |
-| `Tag/` | App sources: `App/` (entry, floating tab bar), one folder per tab, `Shared/` (product card, masonry grid, Tag detail), `Networking/` (API environment and client), `Dev/` (the debug-only API environment sheet) |
+| `Tag/` | App sources: `App/` (entry, floating tab bar), one folder per tab, `Shared/` (product card, masonry grid, Tag detail), `Networking/` (API environment and client), `Dev/` (debug only: the API environment sheet, the TEST badge and the unavailable-server screen) |
 | `TagTests/` | Swift Testing unit tests |
 | [`Packages/APIClient`](Packages/APIClient) | Client generated from `packages/contract/openapi.yaml` |
 | `Packages/DesignTokens` | The generated `Theme` from `packages/tokens` (symlinked) |
@@ -25,10 +25,12 @@ xcodebuild test -project Tag.xcodeproj -scheme Tag \
 
 ## API environment
 
-Release builds always use production. Debug builds use production unless told otherwise:
+Release builds always use production. Debug builds keep the environment they were last started with or switched to, until it changes. The first launch uses production.
 
-- In the app: Profile → Settings → API environment (debug) → paste a PR environment's `api` URL (from the PR's Railway deployment) → Use this PR environment. It is remembered until you choose Use production.
-- At launch: pass `-apiBaseURL <url>`, e.g. `xcrun simctl launch booted com.sahbuilds.tag -apiBaseURL http://localhost:3000`.
+- At launch: pass `-apiBaseURL <url>`, e.g. `xcrun simctl launch <simulator> com.sahbuilds.tag -apiBaseURL http://localhost:3000`, or run `scripts/verify-ios --api <url>`. It wins over the remembered environment and replaces it. `scripts/verify-ios --api production` goes back to production, and so does leaving `--api` out.
+- In the app: tap the TEST badge, or Profile → Settings → API environment (debug). Paste a PR environment's `api` URL (from the PR's Railway deployment) → Use this PR environment, or choose Use production.
+
+Away from production, a TEST badge above every screen names the environment, e.g. `TEST · PR 76` or `TEST · this Mac`. It has its own strip under the status bar, so it covers nothing. When the test server doesn't answer `GET /v1/health` at launch, after a switch or on returning to the app, a screen says so and offers Switch to production. Each API address keeps its own session, so switching back finds its account still signed in.
 
 ## Sign-in
 

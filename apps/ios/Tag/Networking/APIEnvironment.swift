@@ -62,7 +62,7 @@ enum APIEnvironment: Equatable, Sendable {
     /// The test environment's short name: `PR 76`, `this Mac`, or its host. `nil` for production.
     var testName: String? {
         guard case .custom(let url) = self, let host = url.host() else { return nil }
-        if let match = host.wholeMatch(of: /api-tag-pr-(\d+)\.up\.railway\.app/) { return "PR \(match.1)" }
+        if let match = host.wholeMatch(of: /api-(?:tag-pr|pr-[0-9a-z]+)-(\d+)\.up\.railway\.app/) { return "PR \(match.1)" }
         return ["localhost", "127.0.0.1", "::1"].contains(host) ? "this Mac" : host
     }
     #endif

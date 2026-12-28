@@ -64,7 +64,7 @@ struct FriendsListView: View {
         }
         .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
         .scrollDismissesKeyboard(.immediately)
-        .refreshable {
+        .tagRefreshable {
             await Task {
                 async let lists: Void = requests.load(quietly: true)
                 await friends.load()

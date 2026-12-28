@@ -77,6 +77,11 @@ final class FriendRequestsModel {
         }
     }
 
+    /// How many requests wait on the viewer: `1 friend request` or `2 friend requests`.
+    var incomingLabel: String {
+        incoming.count == 1 ? "1 friend request" : "\(incoming.count) friend requests"
+    }
+
     /// Requests the viewer sent that show as Requested, newest first.
     var outgoing: [Person] {
         let listed = Set(lists.outgoing.map(\.id))

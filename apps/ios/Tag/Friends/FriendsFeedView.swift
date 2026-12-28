@@ -13,6 +13,7 @@ struct FriendsFeedView: View {
 
 /// What the Friends tab opens over the feed.
 enum FriendsRoute: Hashable {
+    case friends
     case profile(Friend)
     case board(FriendBoardName, owner: Friend)
     case product(ProductCard, from: FriendContext)
@@ -32,6 +33,7 @@ struct FriendsScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var feed: FriendsFeedModel
     @State private var requests: FriendRequestsModel
+    @State private var friends: FriendsListModel
     @State private var path = NavigationPath()
     @State private var isTabShowing = false
     @State private var username: String?
@@ -43,6 +45,7 @@ struct FriendsScreen: View {
         self.backend = backend
         _feed = State(initialValue: FriendsFeedModel(backend: backend))
         _requests = State(initialValue: FriendRequestsModel(backend: backend))
+        _friends = State(initialValue: FriendsListModel(backend: backend))
     }
 
     var body: some View {
@@ -58,6 +61,7 @@ struct FriendsScreen: View {
             .navigationDestination(for: FriendsRoute.self, destination: destination)
         }
         .task { await requests.load(quietly: true) }
+        .task { await friends.load(quietly: true) }
         .task { if feed.phase != .loaded { await feed.refresh(quietly: true) } }
         .task(id: seenKey) { await feed.markSeen(asOf: seenKey) }
         .task { if let profile = try? await APIAccountBackend(api: api).profile() { username = profile.username } }
@@ -69,8 +73,12 @@ struct FriendsScreen: View {
         .onReturnFromBackground {
             Task { await feed.refresh(quietly: true) }
             Task { await requests.load(quietly: true) }
+            Task { await friends.load(quietly: true) }
         }
-        .onChange(of: requests.friendshipCount) { Task { await feed.refresh(quietly: true) } }
+        .onChange(of: requests.friendshipCount) {
+            Task { await feed.refresh(quietly: true) }
+            Task { await friends.load(quietly: true) }
+        }
         .postingToasts(feed.toast, to: tags)
         .postingToasts(requests.toast, to: tags)
     }
@@ -82,10 +90,14 @@ struct FriendsScreen: View {
 
     @ViewBuilder private func destination(_ route: FriendsRoute) -> some View {
         switch route {
-        case .profile(let friend):
-            FriendProfileView(friend: friend, backend: backend) {
-                Task { await feed.forget(friendID: friend.id) }
+        case .friends:
+            FriendsListView(friends: friends, requests: requests, backend: backend) {
+                path.append(FriendsRoute.profile($0))
+            } unfriended: {
+                forget($0)
             }
+        case .profile(let friend):
+            FriendProfileView(friend: friend, backend: backend) { forget(friend) }
         case .board(let board, let owner):
             FriendBoardView(board: board, owner: owner, backend: backend) {
                 Task { await feed.forget(boardID: board.id) }
@@ -101,6 +113,12 @@ struct FriendsScreen: View {
         }
     }
 
+    /// Takes someone who is no longer a friend out of the feed, the friends list and its count at once.
+    private func forget(_ friend: Friend) {
+        Task { await feed.forget(friendID: friend.id) }
+        Task { await friends.forget(friendID: friend.id) }
+    }
+
     private var header: some View {
         HStack(spacing: Theme.Spacing.space2) {
             Text("Friends")
@@ -108,43 +126,52 @@ struct FriendsScreen: View {
                 .foregroundStyle(Theme.colors.text)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
-            if !requests.incoming.isEmpty { requestsPill }
-            NavigationLink(value: FriendsRoute.addFriends) {
-                Image(systemName: "person.badge.plus")
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(Theme.colors.text)
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Add friends")
+            friendsButton
         }
         .frame(minHeight: 44)
         .padding(.leading, FeedLayout.margin)
-        .padding(.trailing, Theme.Spacing.space4)
-        .padding(.top, Theme.Spacing.space6)
-        .padding(.bottom, Theme.Spacing.space4)
+        .padding(.trailing, Theme.Spacing.space3)
+        .padding(.top, 20)
+        .padding(.bottom, 10)
     }
 
-    private var requestsPill: some View {
-        NavigationLink(value: FriendsRoute.requests) {
-            HStack(spacing: Theme.Spacing.space2) {
-                Circle()
-                    .fill(Theme.colors.oliveText)
-                    .frame(width: 8, height: 8)
-                    .accessibilityHidden(true)
-                Text(requests.incoming.count == 1 ? "1 request" : "\(requests.incoming.count) requests")
-                    .font(.custom(Theme.Typography.family, size: 13).weight(.bold))
-                    .foregroundStyle(Theme.colors.text)
+    /// Opens the friends list: the friends icon with a dot while requests wait, and how many friends there are.
+    private var friendsButton: some View {
+        NavigationLink(value: FriendsRoute.friends) {
+            HStack(spacing: 7) {
+                Image(systemName: "person.2")
+                    .font(.system(size: 19, weight: .medium))
+                    .overlay(alignment: .topTrailing) {
+                        if !requests.incoming.isEmpty {
+                            Circle()
+                                .fill(Theme.colors.oliveText)
+                                .frame(width: 9, height: 9)
+                                .padding(2)
+                                .background(Theme.colors.ground, in: .circle)
+                                .offset(x: 5, y: -5)
+                        }
+                    }
+                if !friends.friends.isEmpty {
+                    Text("\(friends.friends.count)")
+                        .font(.custom(Theme.Typography.family, size: 15).weight(.bold))
+                }
             }
-            .padding(.horizontal, 14)
-            .frame(height: 36)
-            .background(Theme.colors.surface, in: .capsule)
-            .overlay { Capsule().strokeBorder(Theme.colors.lineStrong) }
-            .frame(minHeight: 44)
+            .foregroundStyle(Theme.colors.text)
+            .padding(.horizontal, Theme.Spacing.space2)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(
+            [
+                "Your friends",
+                friends.friends.isEmpty ? nil : "\(friends.friends.count)",
+                requests.incoming.isEmpty ? nil : requests.incomingLabel,
+            ]
+            .compactMap(\.self).joined(separator: ", ")
+        )
     }
 
     @ViewBuilder private var content: some View {
@@ -187,7 +214,9 @@ struct FriendsScreen: View {
             .refreshable {
                 await Task {
                     async let lists: Void = requests.load(quietly: true)
+                    async let everyone: Void = friends.load(quietly: true)
                     await feed.refresh()
+                    await everyone
                     await lists
                 }.value
             }

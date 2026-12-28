@@ -72,6 +72,8 @@ private final class FakeFriends: FriendsBackend {
     var profiles: [() async throws -> FriendProfile] = []
     var boards: [() async throws -> BoardContents] = []
     var friendList: [Friend] = []
+    var friendLists: [() async throws -> [Friend]] = []
+    private(set) var friendsCalls = 0
     var seenFails = false
     var unfriendFails = false
     private(set) var cursors: [String?] = []
@@ -90,7 +92,11 @@ private final class FakeFriends: FriendsBackend {
         if seenFails { throw Failed() }
     }
 
-    func friends() async throws -> [Friend] { friendList }
+    func friends() async throws -> [Friend] {
+        friendsCalls += 1
+        guard !friendLists.isEmpty else { return friendList }
+        return try await friendLists.removeFirst()()
+    }
 
     func profile(username: String) async throws -> FriendProfile {
         usernames.append(username)
@@ -352,6 +358,74 @@ private final class FakeFriends: FriendsBackend {
         await model.markSeen(asOf: model.asOf)
 
         #expect(backend.seen.map(\.timeIntervalSince1970) == [100, 200, 200])
+    }
+}
+
+@MainActor
+@Suite struct FriendsListModelTests {
+    private let backend = FakeFriends()
+    private let people = [
+        friend("1", username: "ana.r", name: "Ana Ruiz"), friend("2", username: "bencole", name: "Ben Cole"),
+        friend("3", username: "zoe", name: "Zoé Bell"),
+    ]
+
+    private func loaded(_ friends: [Friend]) async -> FriendsListModel {
+        backend.friendList = friends
+        let model = FriendsListModel(backend: backend)
+        await model.load()
+        return model
+    }
+
+    @Test func theTitleCountsFriends() async {
+        #expect(await loaded([]).title == "Friends")
+        #expect(await loaded([people[0]]).title == "1 friend")
+        #expect(await loaded(people).title == "3 friends")
+    }
+
+    @Test(arguments: [
+        ("", ["1", "2", "3"]), ("  ", ["1", "2", "3"]), ("ben", ["2"]), ("COLE", ["2"]), ("@ana", ["1"]), (" zoe b", ["3"]),
+        ("be", ["2", "3"]), ("zed", []),
+    ])
+    func searchFindsNamesAndUsernames(text: String, expected: [String]) async {
+        #expect(await loaded(people).matching(text).map(\.id) == expected)
+    }
+
+    @Test func unfriendingTakesThemOutEvenOfflineAndOfAnOlderAnswer() async {
+        let model = await loaded(people)
+        let gate = Gate()
+        let everyone = people
+        backend.friendLists = [{ await gate.wait(); return everyone }, { throw Failed() }]
+        let older = Task { await model.load() }
+        await eventually { backend.friendsCalls == 2 }
+
+        await model.forget(friendID: "2")
+        gate.open()
+        await older.value
+
+        #expect(model.friends.map(\.id) == ["1", "3"])
+        #expect(model.title == "2 friends")
+        #expect(model.toast == nil)
+    }
+
+    @Test func aFailedRefreshKeepsTheListAndSaysSoOnlyWhenAsked() async {
+        let model = await loaded(people)
+        backend.friendLists = [{ throw Failed() }, { throw Failed() }]
+        await model.load(quietly: true)
+        #expect(model.toast == nil)
+        await model.load()
+        #expect(model.toast != nil)
+        #expect(model.phase == .loaded)
+        #expect(model.friends.count == 3)
+    }
+
+    @Test func aFailedFirstLoadCanBeRetried() async {
+        backend.friendLists = [{ throw Failed() }]
+        backend.friendList = people
+        let model = FriendsListModel(backend: backend)
+        await model.load(quietly: true)
+        #expect(model.phase == .failed)
+        await model.load()
+        #expect(model.phase == .loaded)
     }
 }
 

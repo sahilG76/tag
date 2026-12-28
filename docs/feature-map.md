@@ -23,9 +23,10 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 | Screen | What it is |
 |---|---|
 | Friends feed | One card per friend (their latest 5 Tags across boards) plus "shared a new board" cards, each a row of Tags to swipe through |
+| Friends list | How many friends you have, with search by name or username, rows for Add friends and Friend requests, and everyone by name: open their profile, or Unfriend from the … button. Opens from the button beside the Friends feed's title |
 | Empty feed | No friends, or friends with no activity |
-| Friend requests | Incoming requests: Accept / Decline |
-| Add friends | Username search: Add, Requested (tap to cancel) or Accept. Opens from the header and the empty feed; also onboarding's step 4 |
+| Friend requests | Incoming requests: Accept / Decline. Opens from the Friends list; a dot on the Friends feed's button says some are waiting |
+| Add friends | Username search: Add, Requested (tap to cancel) or Accept. Opens from the Friends list and the empty feed; also onboarding's step 4 |
 | Friend profile | A friend's friends-visible boards, read-only; Unfriend in the overflow menu |
 | Friend board | One of a friend's boards, read-only |
 

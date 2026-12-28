@@ -1109,7 +1109,8 @@ export interface components {
         PlaceAfter: {
             /**
              * Format: uuid
-             * @description The sibling to place it right after, or null to place it first.
+             * @description The sibling to place it right after. Null or left out places it first.
+             * @default null
              */
             after: string | null;
         };

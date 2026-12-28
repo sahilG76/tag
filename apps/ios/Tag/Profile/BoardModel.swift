@@ -43,7 +43,8 @@ final class BoardModel {
     @ObservationIgnored private var itemsVersion = 0
     @ObservationIgnored private var itemWritesInFlight = 0
     @ObservationIgnored private var reloadWhenIdle = false
-    @ObservationIgnored private var moveQueue: [String] = []
+    @ObservationIgnored private var moveQueue: [Move] = []
+    @ObservationIgnored private var held: Move?
     @ObservationIgnored private var sendingMoves = false
 
     /// - Parameters:
@@ -134,45 +135,106 @@ final class BoardModel {
 
     // MARK: - Tags
 
-    /// Moves a dragged Tag to where another Tag is, at once, then saves the move.
+    /// Where a Tag was before it moved, to put it back if the move can't be saved.
+    private struct Move {
+        let tagID: String
+        let previousNeighbor: String?
+        let previousIndex: Int
+    }
+
+    /// Picks a Tag up to drag it. Until ``drop()`` or ``cancelDrag()``, nothing is saved and a refresh waits.
     ///
-    /// Dragged forward, it lands right after the target; dragged back, right before it. Moves are sent one at a
-    /// time, each placed after the nearest Tag above it that isn't itself waiting to move. A failed move is retried
-    /// unless a later move of the same Tag replaced it, and the failure toast shows only after ``reorderAttempts``
-    /// tries; the new order stays.
+    /// - Parameter tagID: The Tag to drag.
+    /// - Returns: Whether it was picked up: it is on the board and no other Tag is being dragged.
+    @discardableResult
+    func pickUp(_ tagID: String) -> Bool {
+        guard held == nil, let index = items.firstIndex(where: { $0.id == tagID }) else { return false }
+        held = Move(tagID: tagID, previousNeighbor: index > 0 ? items[index - 1].id : nil, previousIndex: index)
+        itemWritesInFlight += 1
+        return true
+    }
+
+    /// Moves the picked up Tag to where another Tag is, on screen only.
+    ///
+    /// Dragged forward, it lands right after the target; dragged back, right before it.
+    ///
+    /// - Parameter targetID: The Tag it was dragged over.
+    func drag(onto targetID: String) {
+        guard let held, held.tagID != targetID,
+              let from = items.firstIndex(where: { $0.id == held.tagID }),
+              let target = items.firstIndex(where: { $0.id == targetID }) else { return }
+        items.insert(items.remove(at: from), at: target)
+        itemsVersion += 1
+    }
+
+    /// Drops the picked up Tag where it is now, then saves the move if it went anywhere.
+    ///
+    /// Moves are sent one at a time while nothing is picked up, each placed after the nearest Tag above it that isn't
+    /// itself waiting to move. A failed move is retried unless a later move of the same Tag replaced it. After ``reorderAttempts`` tries the Tag
+    /// goes back where it was, a failure toast shows, and the board is read again.
+    func drop() async {
+        guard let held else { return }
+        self.held = nil
+        if let index = items.firstIndex(where: { $0.id == held.tagID }), index != held.previousIndex {
+            moveQueue.removeAll { $0.tagID == held.tagID }
+            moveQueue.append(held)
+        }
+        await sendMoves()
+        await finishItemWrite()
+    }
+
+    /// Puts the picked up Tag back where it was, when the drag is interrupted.
+    func cancelDrag() async {
+        guard let held else { return }
+        self.held = nil
+        putBack(held)
+        await sendMoves()
+        await finishItemWrite()
+    }
+
+    /// Moves a Tag to where another Tag is, at once, then saves the move, as dragging it there does.
     ///
     /// - Parameters:
-    ///   - tagID: The dragged Tag.
-    ///   - targetID: The Tag it was dropped on.
+    ///   - tagID: The Tag to move.
+    ///   - targetID: The Tag whose place it takes.
     func move(_ tagID: String, onto targetID: String) async {
-        guard tagID != targetID,
-              let from = items.firstIndex(where: { $0.id == tagID }),
-              let target = items.firstIndex(where: { $0.id == targetID }) else { return }
-        let moved = items.remove(at: from)
-        items.insert(moved, at: target)
+        guard pickUp(tagID) else { return }
+        drag(onto: targetID)
+        await drop()
+    }
+
+    private func putBack(_ move: Move) {
+        guard let from = items.firstIndex(where: { $0.id == move.tagID }) else { return }
+        let item = items.remove(at: from)
+        let afterNeighbor = move.previousNeighbor.flatMap { id in items.firstIndex { $0.id == id } }.map { $0 + 1 }
+        items.insert(item, at: afterNeighbor ?? min(move.previousIndex, items.count))
         itemsVersion += 1
-        moveQueue.removeAll { $0 == tagID }
-        moveQueue.append(tagID)
-        await sendMoves()
     }
 
     private func sendMoves() async {
         guard !sendingMoves else { return }
         sendingMoves = true
         itemWritesInFlight += 1
-        while !moveQueue.isEmpty {
-            let tagID = moveQueue.removeFirst()
+        while held == nil, !moveQueue.isEmpty {
+            let move = moveQueue.removeFirst()
             for attempt in 1...Self.reorderAttempts {
-                guard items.contains(where: { $0.id == tagID }) else { break }
-                let after = BoardsModel.settledNeighbor(before: tagID, in: items.map(\.id), skipping: Set(moveQueue))
+                guard items.contains(where: { $0.id == move.tagID }) else { break }
+                guard held == nil else {
+                    moveQueue.insert(move, at: 0)
+                    break
+                }
+                let waiting = Set(moveQueue.map(\.tagID))
+                let after = BoardsModel.settledNeighbor(before: move.tagID, in: items.map(\.id), skipping: waiting)
                 do {
-                    try await backend.moveTag(tagID, on: summary.id, after: after)
+                    try await backend.moveTag(move.tagID, on: summary.id, after: after)
                     break
                 } catch BoardsError.notFound {
                     break
                 } catch {
-                    guard !moveQueue.contains(tagID), !boards.wasDeleted(summary.id) else { break }
+                    guard !moveQueue.contains(where: { $0.tagID == move.tagID }), !boards.wasDeleted(summary.id) else { break }
                     guard attempt < Self.reorderAttempts else {
+                        putBack(move)
+                        reloadWhenIdle = true
                         toast = .failure("Couldn't save the new order — try again")
                         break
                     }
@@ -200,7 +262,7 @@ final class BoardModel {
     func remove(_ tagID: String) async {
         guard let index = items.firstIndex(where: { $0.id == tagID }) else { return }
         let removed = items.remove(at: index)
-        moveQueue.removeAll { $0 == tagID }
+        moveQueue.removeAll { $0.tagID == tagID }
         summary.tagCount -= 1
         itemsVersion += 1
         itemWritesInFlight += 1

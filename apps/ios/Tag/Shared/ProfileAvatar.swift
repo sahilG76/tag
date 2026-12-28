@@ -45,6 +45,18 @@ struct ProfileAvatar: View {
         }
     }
 
+    /// Shows a photo picked on this device under its key at once, while the pipeline is still making its sizes.
+    ///
+    /// - Parameters:
+    ///   - image: The picked photo.
+    ///   - photoKey: The key it was saved under.
+    static func remember(_ image: UIImage, photoKey: String) {
+        for width in [PhotoWidth.small, .medium] {
+            guard let request = imageRequest(photoKey: photoKey, width: width) else { continue }
+            ImagePipeline.shared.cache.storeCachedImage(ImageContainer(image: image), for: request, caches: [.memory])
+        }
+    }
+
     var body: some View {
         initials
             .overlay {

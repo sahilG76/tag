@@ -49,7 +49,9 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 | Name board sheet | Name a new board |
 | Add Tags picker | Pick from your Tags to add to a board |
 | Profile search | One search across your boards and Tags |
-| Settings | Sign out, delete account (more after the G1 design) |
+| Edit profile | Opened by your photo and name: photo, name, username, pronouns |
+| Settings | Your style, sign out, delete account |
+| Your style | Your picks from Pick your taste, to change later |
 
 ### Shared across tabs
 

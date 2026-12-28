@@ -140,6 +140,7 @@ Per [Tech Spec §6.1](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968
 - **Rows:** `user_taste` has one per person per `dim` and `dim_id`. For `label`, `dim_id` is the label's id. For `brand`, it is `products.brand` trimmed and lowercased (`brandDimId`), so ` Acne Studios` and `ACNE STUDIOS` are both `acne studios`. A product with no brand moves labels only.
 - **Events:** a new Tag adds `w_event × product_labels.weight` per label and `0.5 × w_event` for the brand, in the Tag's own transaction. `w_event` is 0.8 when `source` is `friend_board`, whether or not a board was picked; otherwise 1.0 with a board and 0.6 for Skip. Deleting a Tag is −0.5. A repeated `POST /v1/tags` (`409 already_tagged`) and moving an existing Tag between boards change nothing.
 - **Decay:** `score` is as of `updated_at`. Read it through `decayedScore()`; each event decays the stored score to now before adding.
+- **Picks:** `PUT /v1/me/taste` (`replaceTastePicks`) adds `seedScore` as of now for a new pick, on top of the decayed score. A dropped pick takes off only what is left of its own seed, decayed from `taste_picks.created_at`, so what Tags added stays. A kept pick changes nothing. `GET /v1/me/taste` returns the picks still on the onboarding list, and the lean.
 - **Locks:** `recordTasteEvent` and `PUT /v1/me/taste` take `lockTaste`, one advisory lock per person, always after board and Tag locks.
 - **Reads:** `topTaste` returns the strongest labels or brands, and `browseLeanMultiplier` the browse-lean weight. The search tie-break uses labels only.
 

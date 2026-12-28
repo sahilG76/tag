@@ -27,14 +27,13 @@ enum FriendsRoute: Hashable {
 struct FriendsScreen: View {
     private let backend: any FriendsBackend & FriendRequestsBackend
 
-    @Environment(APIStore.self) private var api
     @Environment(TagStore.self) private var tags
+    @Environment(AccountStore.self) private var account
     @Environment(\.scenePhase) private var scenePhase
     @State private var feed: FriendsFeedModel
     @State private var requests: FriendRequestsModel
     @State private var path = NavigationPath()
     @State private var isTabShowing = false
-    @State private var username: String?
     @State private var position = ScrollPosition(idType: String.self)
     @State private var isAtTop = true
 
@@ -60,7 +59,7 @@ struct FriendsScreen: View {
         .task { await requests.load(quietly: true) }
         .task { if feed.phase != .loaded { await feed.refresh(quietly: true) } }
         .task(id: seenKey) { await feed.markSeen(asOf: seenKey) }
-        .task { if let profile = try? await APIAccountBackend(api: api).profile() { username = profile.username } }
+        .task { if account.profile == nil { await account.load() } }
         .onAppear {
             isTabShowing = true
             Analytics.capture(.feedOpened)
@@ -168,7 +167,7 @@ struct FriendsScreen: View {
                     .containerRelativeFrame(.vertical)
                 } else {
                     VStack(spacing: 14) {
-                        QuietFeedCard(username: username)
+                        QuietFeedCard(username: account.profile?.username)
                         ForEach(requests.outgoing) { PendingRequestRow(user: $0.user) }
                     }
                     .padding(.bottom, 96)
@@ -372,6 +371,7 @@ private struct FeedPlaceholder: View {
     let tags = TagStore.live(api: api, accountID: nil)
     FriendsFeedView()
         .environment(api)
+        .environment(AccountStore(backend: APIAccountBackend(api: api)))
         .environment(tags)
         .preferredColorScheme(.dark)
 }

@@ -49,12 +49,22 @@ export function brandKey(): RawBuilder<string> {
 }
 
 /**
+ * How much of a score set at some time is left now, with the configured half-life.
+ *
+ * @param since - When the score was set.
+ * @returns The expression: 1 at that time, 0.5 one half-life later.
+ */
+function decay(since: Expression<Date>): RawBuilder<number> {
+  return sql<number>`power(0.5, extract(epoch from now() - ${since})::float8 / 86400 / ${sql.lit(taste.halfLifeDays)})`;
+}
+
+/**
  * A `user_taste` row's score decayed to now, with the configured half-life.
  *
  * @returns The expression, for queries that read `user_taste` under its own name.
  */
 export function decayedScore(): RawBuilder<number> {
-  return sql<number>`(user_taste.score * power(0.5, extract(epoch from now() - user_taste.updated_at)::float8 / 86400 / ${sql.lit(taste.halfLifeDays)}))`;
+  return sql<number>`(user_taste.score * ${decay(sql.ref("user_taste.updated_at"))})`;
 }
 
 /**
@@ -139,6 +149,50 @@ export async function recordTasteEvent(
     select ${userId}::uuid, 'brand', ${brandDimId(sql.ref("brand"))}, ${weight} * ${sql.lit(taste.brandFactor)}
     from products
     where id = ${productId} and ${brandDimId(sql.ref("brand"))} is not null
+    on conflict (user_id, dim, dim_id) do update
+    set score = ${decayedScore()} + excluded.score, updated_at = now()
+  `.execute(trx);
+}
+
+/**
+ * Replaces a person's onboarding picks and moves their taste to match. A new pick adds a full seed
+ * as of now, a dropped one takes off what is left of its own seed, and a kept one changes nothing,
+ * so what Tags have taught stays.
+ *
+ * @param trx - The open transaction.
+ * @param userId - The person.
+ * @param labelIds - Every label they now pick, distinct and not empty.
+ */
+export async function replaceTastePicks(
+  trx: Kysely<Database>,
+  userId: string,
+  labelIds: string[],
+): Promise<void> {
+  const seed = sql.lit(taste.seedScore);
+  await lockTaste(trx, userId);
+  await sql`
+    with dropped as (
+      delete from taste_picks
+      where user_id = ${userId} and label_id not in (${sql.join(labelIds)})
+      returning label_id, created_at
+    )
+    update user_taste
+    set score = ${decayedScore()} - ${seed} * ${decay(sql.ref("dropped.created_at"))},
+      updated_at = now()
+    from dropped
+    where user_taste.user_id = ${userId}
+      and user_taste.dim = 'label'
+      and user_taste.dim_id = dropped.label_id::text
+  `.execute(trx);
+  await sql`
+    with added as (
+      insert into taste_picks (user_id, label_id)
+      values ${sql.join(labelIds.map((id) => sql`(${userId}::uuid, ${id}::uuid)`))}
+      on conflict (user_id, label_id) do nothing
+      returning label_id
+    )
+    insert into user_taste (user_id, dim, dim_id, score)
+    select ${userId}::uuid, 'label', label_id::text, ${seed} from added
     on conflict (user_id, dim, dim_id) do update
     set score = ${decayedScore()} + excluded.score, updated_at = now()
   `.execute(trx);

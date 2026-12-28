@@ -1,10 +1,18 @@
 import Foundation
 import Observation
 
-/// Pick your taste: 5+ picks with at least one style and one category, and an optional browse lean.
+/// Pick your taste, and Your style later: 5+ picks with at least one style and one category, and an optional browse lean.
 @MainActor
 @Observable
 final class PickTasteModel {
+    /// Where the picks are made.
+    enum Purpose {
+        /// Pick your taste, starting from nothing and moving onboarding on.
+        case onboarding
+        /// Your style, starting from the saved picks.
+        case editing
+    }
+
     /// A choice under "What do you usually browse?".
     enum BrowseOption: String, CaseIterable, Identifiable {
         case menswear = "Menswear"
@@ -39,17 +47,24 @@ final class PickTasteModel {
     private(set) var isSaving = false
     private(set) var saveError: String?
 
+    private var savedPicks: Set<String> = []
+    private var savedLean: [Department]?
+
     @ObservationIgnored private let backend: any AccountBackend
+    @ObservationIgnored private let purpose: Purpose
     @ObservationIgnored private let capture: @MainActor (AnalyticsEvent, [String: String]) -> Void
 
     /// - Parameters:
     ///   - backend: The onboarding calls.
+    ///   - purpose: Whether this is onboarding or a later edit.
     ///   - capture: Sends an analytics event.
     init(
         backend: any AccountBackend,
+        purpose: Purpose = .onboarding,
         capture: @escaping @MainActor (AnalyticsEvent, [String: String]) -> Void = { Analytics.capture($0, properties: $1) }
     ) {
         self.backend = backend
+        self.purpose = purpose
         self.capture = capture
     }
 
@@ -64,7 +79,11 @@ final class PickTasteModel {
         return chosen.count >= Self.minimumPicks && chosen.contains { $0.kind == .style } && chosen.contains { $0.kind == .category }
     }
 
-    var canContinue: Bool { isValid && !isSaving }
+    /// The picks or the lean differ from the saved ones. No choice and Everything are the same lean.
+    var hasChanges: Bool { picked != savedPicks || browseLean != savedLean }
+
+    /// Continue, or Save when editing, is enabled. Editing also needs a change.
+    var canContinue: Bool { isValid && !isSaving && (purpose == .onboarding || hasChanges) }
 
     /// The counter above Continue.
     var counterText: String {
@@ -77,12 +96,21 @@ final class PickTasteModel {
         return "\(chosen.count) picked — nice."
     }
 
-    /// Loads the labels to pick from.
+    /// Loads the labels to pick from and, when editing, the saved picks. With no lean saved, Everything is on.
     func load() async {
         isLoading = true
         loadError = nil
         do {
             labels = try await backend.onboardingLabels()
+            if purpose == .editing {
+                let saved = try await backend.savedTaste()
+                savedPicks = Set(saved.labelIDs).intersection(labels.map(\.id))
+                picked = savedPicks
+                browse = saved.browseLean.map { lean in
+                    Set(BrowseOption.allCases.filter { $0.department.map(lean.contains) ?? false })
+                } ?? [.everything]
+                savedLean = browseLean
+            }
             isLoading = false
         } catch {
             guard !Task.isCancelled else { return }
@@ -112,7 +140,7 @@ final class PickTasteModel {
         return departments.isEmpty ? nil : departments
     }
 
-    /// Saves the picks and moves onboarding on to Add friends.
+    /// Saves the picks. In onboarding, that also moves on to Add friends.
     ///
     /// - Returns: `true` when saved; otherwise the screen shows why.
     func save() async -> Bool {
@@ -122,13 +150,13 @@ final class PickTasteModel {
         defer { isSaving = false }
         do {
             try await backend.saveTaste(labelIDs: pickedLabels.map(\.id), browseLean: browseLean)
-            try await backend.setOnboardingStep(.friends)
+            if purpose == .onboarding { try await backend.setOnboardingStep(.friends) }
         } catch {
             if !Task.isCancelled { saveError = Self.saveFailedMessage }
             return false
         }
         capture(.tasteSaved, ["picks": String(picked.count)])
-        capture(.onboardingStepCompleted, ["step": "taste"])
+        if purpose == .onboarding { capture(.onboardingStepCompleted, ["step": "taste"]) }
         return true
     }
 }

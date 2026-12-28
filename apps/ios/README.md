@@ -48,7 +48,7 @@ A profile or board the viewer can no longer see turns into one calm state that n
 
 Friend requests, Add friends and the empty feed's pending rows all read from one `FriendRequestsModel` (`/v1/friend-requests`), so they can't disagree. A change shows at once and outranks any list or search asked for before it was confirmed. Username search (`/v1/users/search`) runs 0.3 s after typing stops, and only the latest text's answer shows. A request that is gone reads the same whatever happened to it. Contacts and the invite link aren't there yet.
 
-To try it alone, [`scripts/friend-demo`](../../scripts/friend-demo) runs a local API with seeded people and plays them for you: they befriend you, tag, share or hide a board, and unfriend you. See `--help`.
+To try it alone, [`scripts/friend-demo`](../../scripts/friend-demo) runs a local API with seeded people and production's products, and plays them for you: they befriend you, tag, share or hide a board, and unfriend you. Real products need the [catalog copy's key](../../db/seed/README.md#run-it). See `--help`.
 
 ## Profile
 

@@ -4,7 +4,7 @@ import SwiftUI
 /// Profile search: one search across your boards and Tags, from either Profile tab. Recently viewed products show before
 /// typing, and below the results.
 struct ProfileSearchView: View {
-    /// The search bar's placeholder, on Profile and here.
+    /// The search bar's placeholder, and what Profile's search button is called.
     static let prompt = "Search your boards and Tags"
 
     @Environment(\.dismiss) private var dismiss

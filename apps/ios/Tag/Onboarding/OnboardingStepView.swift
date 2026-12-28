@@ -2,21 +2,21 @@ import APIClient
 import DesignTokens
 import SwiftUI
 
-/// The onboarding step the session is on. Phone has no screen yet, so it shows Pick your taste, the next required step.
+/// The screen for the onboarding step the session is on.
 struct OnboardingStepView: View {
     let step: Components.Schemas.OnboardingStep
     let backend: any AccountBackend
     let friends: any FriendRequestsBackend
 
     var body: some View {
-        switch step {
-        case .profile:
+        switch OnboardingScreen(step: step) {
+        case .makeProfile:
             MakeProfileView(backend: backend)
-        case .phone, .taste:
+        case .pickTaste:
             PickTasteView(backend: backend)
-        case .friends:
+        case .addFriends:
             AddFriendsView(backend: backend, friends: friends)
-        case .done:
+        case nil:
             EmptyView()
         }
     }
@@ -33,22 +33,40 @@ extension Components.Schemas.OnboardingStep {
         case .done: "Empty profile"
         }
     }
-
-    /// The step's place in "N of 4", or `nil` once onboarding is done.
-    var position: Int? {
-        switch self {
-        case .profile: 1
-        case .phone: 2
-        case .taste: 3
-        case .friends: 4
-        case .done: nil
-        }
-    }
 }
 
-/// The top of every onboarding step: Back, the progress bar and "N of 4", then the title and its line.
+/// The onboarding screens a person goes through, in order. The header's "N of M" counts these.
+enum OnboardingScreen: CaseIterable {
+    case makeProfile
+    case pickTaste
+    case addFriends
+
+    /// The screen that shows a step, or `nil` once onboarding is done.
+    ///
+    /// Phone has no screen yet, so it shows Pick your taste, the next required step.
+    /// - Parameter step: The step the account is on.
+    init?(step: Components.Schemas.OnboardingStep) {
+        switch step {
+        case .profile: self = .makeProfile
+        case .phone, .taste: self = .pickTaste
+        case .friends: self = .addFriends
+        case .done: return nil
+        }
+    }
+
+    /// How many screens there are.
+    static var total: Int { allCases.count }
+
+    /// The screen's place in `allCases`, starting at 1.
+    var position: Int { Self.allCases.prefix { $0 != self }.count + 1 }
+
+    /// The header's counter, e.g. "1 of 3".
+    var counterText: String { "\(position) of \(Self.total)" }
+}
+
+/// The top of every onboarding step: Back, the progress bar and "N of M", then the title and its line.
 struct OnboardingHeader: View {
-    let position: Int
+    let screen: OnboardingScreen
     let title: String
     let message: String
     var back: (() -> Void)?
@@ -68,9 +86,9 @@ struct OnboardingHeader: View {
                     .padding(.leading, -12)
                     .accessibilityLabel("Back")
                 }
-                ProgressView(value: Double(position), total: 4)
+                ProgressView(value: Double(screen.position), total: Double(OnboardingScreen.total))
                     .progressViewStyle(OnboardingProgressStyle())
-                Text("\(position) of 4")
+                Text(screen.counterText)
                     .font(Theme.Typography.caption.font)
                     .foregroundStyle(Theme.colors.muted)
             }
@@ -144,6 +162,6 @@ struct InlineError: View {
 }
 
 #Preview {
-    OnboardingHeader(position: 1, title: "Make your profile", message: "This is how friends will find and recognize you.")
+    OnboardingHeader(screen: .makeProfile, title: "Make your profile", message: "This is how friends will find and recognize you.")
         .background(Theme.colors.ground)
 }

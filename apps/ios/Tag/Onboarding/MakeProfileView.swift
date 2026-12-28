@@ -2,11 +2,12 @@ import DesignTokens
 import PhotosUI
 import SwiftUI
 
-/// Make your profile (1 of 4): photo, name, username with a live check, and pronouns.
+/// Make your profile: photo, name, username with a live check, and pronouns.
 struct MakeProfileView: View {
     @Environment(SessionModel.self) private var session
     @State private var model: MakeProfileModel
     @State private var photoItem: PhotosPickerItem?
+    @FocusState private var editingUsername: Bool
 
     init(backend: any AccountBackend) {
         _model = State(initialValue: MakeProfileModel(backend: backend))
@@ -41,19 +42,26 @@ struct MakeProfileView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Spacing.space4) {
                     OnboardingHeader(
-                        position: 1,
+                        screen: .makeProfile,
                         title: "Make your profile",
                         message: "This is how friends will find and recognize you."
                     )
                     VStack(alignment: .leading, spacing: Theme.Spacing.space4) {
                         photoPicker
-                        field("Name", error: model.nameTooLong ? MakeProfileModel.nameTooLongMessage : nil) {
+                        ProfileField("Name", error: model.nameTooLong ? MakeProfileModel.nameTooLongMessage : nil) {
                             TextField("", text: $model.name, prompt: Text("Your name").foregroundStyle(Theme.colors.muted))
                                 .textContentType(.name)
                                 .textInputAutocapitalization(.words)
                         }
-                        usernameField
-                        field(
+                        UsernameField(
+                            username: $model.username,
+                            isFocused: $editingUsername,
+                            status: model.usernameStatus,
+                            handle: model.normalizedUsername
+                        ) { suggestion in
+                            Task { await model.useSuggestion(suggestion) }
+                        }
+                        ProfileField(
                             "Pronouns",
                             optional: true,
                             footnote: "Shown on your profile. Never used for what you see.",
@@ -76,6 +84,7 @@ struct MakeProfileView: View {
                 .padding(.bottom, Theme.Spacing.space4)
             }
             .scrollDismissesKeyboard(.interactively)
+            .keepsUsernameVisible(status: model.usernameStatus, isFocused: editingUsername)
             VStack(spacing: Theme.Spacing.space2) {
                 if let error = model.saveError { InlineError(message: error) }
                 OnboardingPrimaryButton(title: "Continue", isEnabled: model.canContinue, isWorking: model.isSaving) {
@@ -129,108 +138,6 @@ struct MakeProfileView: View {
             }
         }
         .frame(width: 80, height: 80)
-    }
-
-    private var usernameField: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            fieldLabel("Username", optional: false)
-            fieldBox {
-                Text("@").foregroundStyle(Theme.colors.muted)
-                TextField("", text: $model.username, prompt: Text("username").foregroundStyle(Theme.colors.muted))
-                    .textContentType(.username)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-            }
-            usernameStatus
-        }
-    }
-
-    @ViewBuilder private var usernameStatus: some View {
-        let handle = "@\(model.normalizedUsername)"
-        switch model.usernameStatus {
-        case .empty:
-            EmptyView()
-        case .checking:
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.mini).tint(Theme.colors.muted)
-                Text("Checking \(handle)…")
-            }
-            .font(Theme.Typography.label.font)
-            .foregroundStyle(Theme.colors.muted)
-        case .available:
-            Label("\(handle) is available", systemImage: "checkmark")
-                .font(Theme.Typography.label.font)
-                .foregroundStyle(Theme.colors.oliveText)
-        case .taken(let suggestions):
-            VStack(alignment: .leading, spacing: Theme.Spacing.space2) {
-                Text("\(handle) is taken")
-                    .font(Theme.Typography.label.font)
-                    .foregroundStyle(Theme.colors.redText)
-                if !suggestions.isEmpty {
-                    FlowLayout(spacing: Theme.Spacing.space2) {
-                        ForEach(suggestions, id: \.self) { suggestion in
-                            Button("@\(suggestion)") { Task { await model.useSuggestion(suggestion) } }
-                                .buttonStyle(ChipButtonStyle(isOn: false, height: 36))
-                        }
-                    }
-                }
-            }
-        case .invalid:
-            Text("Use 3–20 letters, numbers, dots or underscores.")
-                .font(Theme.Typography.label.font)
-                .foregroundStyle(Theme.colors.redText)
-        case .rateLimited:
-            Text("Too many checks. Wait a moment and keep typing.")
-                .font(Theme.Typography.label.font)
-                .foregroundStyle(Theme.colors.redText)
-        case .checkFailed:
-            Text("Couldn't check \(handle). Keep typing to try again.")
-                .font(Theme.Typography.label.font)
-                .foregroundStyle(Theme.colors.redText)
-        }
-    }
-
-    private func field(
-        _ title: String,
-        optional: Bool = false,
-        footnote: String? = nil,
-        error: String? = nil,
-        @ViewBuilder input: () -> some View
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            fieldLabel(title, optional: optional)
-            fieldBox(input)
-            if let error {
-                Text(error)
-                    .font(Theme.Typography.label.font)
-                    .foregroundStyle(Theme.colors.redText)
-            }
-            if let footnote {
-                Text(footnote)
-                    .font(Theme.Typography.caption.font)
-                    .foregroundStyle(Theme.colors.muted)
-            }
-        }
-    }
-
-    private func fieldLabel(_ title: String, optional: Bool) -> some View {
-        HStack(spacing: 0) {
-            Text(title).font(Theme.Typography.label.font).foregroundStyle(Theme.colors.text)
-            if optional {
-                Text(" · optional").font(Theme.Typography.caption.font).foregroundStyle(Theme.colors.muted)
-            }
-        }
-    }
-
-    private func fieldBox(@ViewBuilder _ content: () -> some View) -> some View {
-        HStack(spacing: Theme.Spacing.space2) { content() }
-            .font(.custom(Theme.Typography.family, size: 16))
-            .foregroundStyle(Theme.colors.text)
-            .tint(Theme.colors.lavender)
-            .padding(.horizontal, 14)
-            .frame(height: 52)
-            .background(Theme.colors.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.colors.lineStrong))
     }
 }
 

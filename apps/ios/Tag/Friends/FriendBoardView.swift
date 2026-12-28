@@ -86,7 +86,7 @@ struct FriendBoardView: View {
                 )
                 .containerRelativeFrame(.vertical)
             }
-            .refreshable { await reload() }
+            .tagRefreshable { await reload() }
         case .loaded:
             ProductResultsGrid(
                 products: model.products, layout: layout, source: .friendBoard,
@@ -101,7 +101,7 @@ struct FriendBoardView: View {
                 }
                 .padding(.bottom, Theme.Spacing.space3)
             }
-            .refreshable { await reload() }
+            .tagRefreshable { await reload() }
         }
     }
 

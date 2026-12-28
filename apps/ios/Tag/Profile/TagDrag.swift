@@ -34,8 +34,9 @@ final class TagDrag {
 
     /// The part of the screen the board scrolls in, between its bars, in global coordinates.
     @ObservationIgnored var viewport: ClosedRange<CGFloat> = 0...0
+    /// Reads where the grid is drawn right now, in global coordinates.
+    @ObservationIgnored var gridOrigin: () -> CGPoint = { .zero }
 
-    @ObservationIgnored private var gridOrigin: CGPoint = .zero
     @ObservationIgnored private var frames: [String: CGRect] = [:]
     @ObservationIgnored private var finger: CGPoint = .zero
     @ObservationIgnored private var grip: CGSize = .zero
@@ -47,9 +48,8 @@ final class TagDrag {
         frames[id] = frame
     }
 
-    /// Records where the grid is on screen. It moves as the board scrolls.
-    func setGridOrigin(_ origin: CGPoint) {
-        gridOrigin = origin
+    /// Keeps the held Tag under the finger when the grid moves, as it does while the board scrolls.
+    func gridMoved() {
         if heldID != nil { follow() }
     }
 
@@ -143,7 +143,8 @@ final class TagDrag {
     }
 
     private func inGrid(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: point.x - gridOrigin.x, y: point.y - gridOrigin.y)
+        let origin = gridOrigin()
+        return CGPoint(x: point.x - origin.x, y: point.y - origin.y)
     }
 
     private func isBelowItsColumn(_ point: CGPoint) -> Bool {
@@ -151,6 +152,22 @@ final class TagDrag {
         guard let bottom = column.map(\.maxY).max() else { return false }
         return point.y > bottom
     }
+}
+
+/// Tells a drag where the grid it sits behind is drawn.
+///
+/// It asks UIKit, because SwiftUI's global frames leave out the space a scroll view holds open while it refreshes.
+struct GridOriginReader: UIViewRepresentable {
+    let drag: TagDrag
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        drag.gridOrigin = { [weak view] in view?.convert(.zero, to: nil) ?? .zero }
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
 }
 
 /// Picks a Tag up the moment its handle is pressed. A touch anywhere else is left to scrolling and buttons.

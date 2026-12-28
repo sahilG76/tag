@@ -82,7 +82,7 @@ struct FriendProfileView: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .loading, .notAvailable:
-            BoardsPlaceholderGrid(layout: layout) { EmptyView() }
+            BoardsPlaceholderGrid(layout: layout, controlsHeight: 62)
         case .failed:
             ProfileMessage(title: "Couldn't load this profile", message: "Check your connection and try again.", actionTitle: "Retry") {
                 Task { await model.load() }
@@ -106,7 +106,7 @@ struct FriendProfileView: View {
                 }
             }
             .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
-            .refreshable { await Task { await model.load() }.value }
+            .tagRefreshable { await Task { await model.load() }.value }
         }
     }
 
@@ -128,7 +128,7 @@ struct FriendProfileView: View {
 }
 
 /// The confirm for Unfriend (Q7). It stays up while the call runs, and shows a failure in the app's toast.
-private struct UnfriendSheet: View {
+struct UnfriendSheet: View {
     let model: FriendProfileModel
     /// Kept from when the sheet opened, since the profile forgets who it was of once they're unfriended.
     @State var firstName: String

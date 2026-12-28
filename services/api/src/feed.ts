@@ -4,7 +4,7 @@ import { byteOrder } from "./board-items.js";
 import type { Db } from "./db.js";
 
 /** Most products one card in the Friends feed shows (Q4, Q5). */
-export const FEED_CARD_PRODUCTS = 3;
+export const FEED_CARD_PRODUCTS = 5;
 
 const SETTLED_AFTER_MS = 10_000;
 

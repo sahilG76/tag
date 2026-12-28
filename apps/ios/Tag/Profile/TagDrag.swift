@@ -16,6 +16,8 @@ final class TagDrag {
     static let settling: Duration = .milliseconds(250)
     /// How close to the top or bottom edge the finger scrolls the board.
     static let edge: CGFloat = 90
+    /// The widest a held card is drawn, so a Wide one doesn't hide the others making room.
+    static let widestHeld: CGFloat = 200
     /// The fastest the board scrolls at an edge, in points per frame.
     static let topSpeed: CGFloat = 12
 
@@ -24,6 +26,9 @@ final class TagDrag {
     /// The held card's center in the grid's coordinate space, and its size.
     private(set) var center: CGPoint = .zero
     private(set) var size: CGSize = .zero
+    /// How large the held card is drawn, and the point in it that stays under the finger.
+    private(set) var scale: CGFloat = 1
+    private(set) var anchor: UnitPoint = .center
     /// How fast to scroll, in points per frame: up when negative, 0 away from the edges.
     private(set) var scrollSpeed: CGFloat = 0
 
@@ -69,6 +74,8 @@ final class TagDrag {
         finger = point
         grip = CGSize(width: frame.midX - start.x, height: frame.midY - start.y)
         size = frame.size
+        scale = min(1.04, Self.widestHeld / max(frame.width, 1))
+        anchor = UnitPoint(x: (start.x - frame.minX) / max(frame.width, 1), y: (start.y - frame.minY) / max(frame.height, 1))
         lastTarget = nil
         lastMove = nil
         heldID = id
@@ -112,6 +119,7 @@ final class TagDrag {
         scrollSpeed = 0
         guard let heldID, let frame = frames[heldID] else { return }
         center = CGPoint(x: frame.midX, y: frame.midY)
+        scale = 1
     }
 
     /// Lets go of the held Tag.

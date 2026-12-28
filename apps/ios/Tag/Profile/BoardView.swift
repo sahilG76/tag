@@ -299,7 +299,7 @@ private struct HeldTag: View {
             SavedTagCardView(product: item.product, layout: layout, caption: item.product.priceAndStore, showsPhotoChips: false)
                 .frame(width: drag.size.width)
                 .shadow(color: .black.opacity(0.5), radius: 16, y: 8)
-                .scaleEffect(1.04)
+                .scaleEffect(drag.scale, anchor: drag.anchor)
                 .position(drag.center)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)

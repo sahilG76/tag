@@ -60,7 +60,6 @@ struct BoardView: View {
         .toolbar { toolbar }
         .postingToasts(model.toast, to: tags)
         .task { await model.load() }
-        .refreshable { await model.load() }
         .onChange(of: model.board) { _, board in changed(board) }
         .onChange(of: tags.revision) { Task { await model.load() } }
         .sheet(isPresented: $addingTags) {
@@ -168,6 +167,7 @@ struct BoardView: View {
         }
         .contentMargins(.horizontal, Theme.Spacing.space3, for: .scrollContent)
         .modifier(EdgeScrolling(drag: drag, position: $scroll))
+        .tagRefreshable { await model.load() }
         .animation(.snappy, value: model.items)
     }
 

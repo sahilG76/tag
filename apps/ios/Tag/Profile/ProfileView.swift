@@ -264,7 +264,7 @@ struct ProfileScreen: View {
                 .padding(.bottom, 96)
             }
             .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
-            .refreshable { await boards.load() }
+            .tagRefreshable { await boards.load() }
         }
     }
 
@@ -368,7 +368,7 @@ struct ProfileScreen: View {
                 .padding(.bottom, 96)
             }
             .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
-            .refreshable { await tags.load() }
+            .tagRefreshable { await tags.load() }
         }
     }
 

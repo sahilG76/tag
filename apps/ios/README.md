@@ -5,7 +5,7 @@ SwiftUI, iOS 26+, with Observation. See [MVP Tech Spec §7](https://linear.app/s
 | Path | What |
 |---|---|
 | `Tag.xcodeproj` | The app (`Tag`) and its unit tests (`TagTests`), scheme `Tag`. Folders are synchronized: add files on disk, not in the project |
-| `Tag/` | App sources: `App/` (entry, floating tab bar), one folder per tab, `Shared/` (product card, masonry grid, Tag detail), `Networking/` (API environment and client), `Dev/` (debug only: the API environment sheet, the TEST badge and the unavailable-server screen) |
+| `Tag/` | App sources: `App/` (entry, floating tab bar), one folder per tab, `Shared/` (product card, masonry grid, Tag detail, and `tagRefreshable`, the pull to refresh every page uses), `Networking/` (API environment and client), `Dev/` (debug only: the API environment sheet, the TEST badge and the unavailable-server screen) |
 | `TagTests/` | Swift Testing unit tests |
 | [`Packages/APIClient`](Packages/APIClient) | Client generated from `packages/contract/openapi.yaml` |
 | `Packages/DesignTokens` | The generated `Theme` from `packages/tokens` (symlinked) |

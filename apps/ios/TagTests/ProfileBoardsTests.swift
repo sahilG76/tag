@@ -323,7 +323,7 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
         #expect(model.toast == nil)
     }
 
-    @Test func repeatedMoveFailuresKeepTheLocalOrderAndShowAToast() async {
+    @Test func repeatedMoveFailuresPutTheTagBackAndShowAToast() async {
         let backend = FakeBackend()
         let model = await loadedModel(backend, items: ["a", "b"])
         backend.onMoveTag = { _, _ in throw Failed() }
@@ -331,8 +331,78 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
         await model.move("a", onto: "b")
 
         #expect(backend.calls("moveTag").count == BoardModel.reorderAttempts)
-        #expect(model.items.map(\.id) == ["b", "a"])
+        #expect(model.items.map(\.id) == ["a", "b"])
         #expect(model.toast?.kind == .failure)
+    }
+
+    @Test func aFailedMovePutsOnlyThatTagBack() async {
+        let backend = FakeBackend()
+        let model = await loadedModel(backend, items: ["a", "b", "c", "d"])
+        backend.onBoard = { throw Failed() }
+        backend.onMoveTag = { id, _ in if id == "a" { throw Failed() } }
+
+        let failing = Task { await model.move("a", onto: "b") }
+        await eventually { backend.calls("moveTag").count == 1 }
+        await model.move("d", onto: "c")
+        await failing.value
+
+        #expect(model.items.map(\.id) == ["a", "b", "d", "c"])
+        #expect(model.toast?.kind == .failure)
+    }
+
+    @Test func draggingShowsEachPlaceAndSavesOnlyTheDrop() async {
+        let backend = FakeBackend()
+        let model = await loadedModel(backend, items: ["a", "b", "c", "d"])
+
+        #expect(model.pickUp("a"))
+        model.drag(onto: "b")
+        #expect(model.items.map(\.id) == ["b", "a", "c", "d"])
+        model.drag(onto: "d")
+        #expect(backend.calls("moveTag").isEmpty)
+        await model.drop()
+
+        #expect(model.items.map(\.id) == ["b", "c", "d", "a"])
+        #expect(backend.calls("moveTag") == ["moveTag a after d"])
+    }
+
+    @Test func aTagDroppedWhereItWasSavesNothing() async {
+        let backend = FakeBackend()
+        let model = await loadedModel(backend, items: ["a", "b"])
+
+        model.pickUp("a")
+        model.drag(onto: "b")
+        model.drag(onto: "b")
+        await model.drop()
+
+        #expect(model.items.map(\.id) == ["a", "b"])
+        #expect(backend.calls("moveTag").isEmpty)
+    }
+
+    @Test func anInterruptedDragPutsTheTagBack() async {
+        let backend = FakeBackend()
+        let model = await loadedModel(backend, items: ["a", "b", "c"])
+
+        model.pickUp("b")
+        model.drag(onto: "c")
+        await model.cancelDrag()
+
+        #expect(model.items.map(\.id) == ["a", "b", "c"])
+        #expect(backend.calls("moveTag").isEmpty)
+    }
+
+    @Test func aRefreshDuringADragWaitsForTheDrop() async {
+        let backend = FakeBackend()
+        let model = await loadedModel(backend, items: ["a", "b", "c"])
+
+        model.pickUp("a")
+        model.drag(onto: "c")
+        await model.load()
+        #expect(model.items.map(\.id) == ["b", "c", "a"])
+
+        backend.onBoard = { BoardContents(board: summary(count: 3), items: items(["b", "c", "a"])) }
+        await model.drop()
+        #expect(model.items.map(\.id) == ["b", "c", "a"])
+        #expect(backend.calls("board").count == 3)
     }
 
     @Test func aRefreshNeverOverwritesAMoveBeingSaved() async {
@@ -1344,5 +1414,81 @@ private final class OrderedServer {
         RecentlyViewed.forget(accountID: deleted.uuidString, defaults: defaults)
         #expect(RecentlyViewed(accountID: deleted.uuidString.lowercased(), defaults: defaults).products.isEmpty)
         #expect(RecentlyViewed(accountID: "b", defaults: defaults).products == [product("2")])
+    }
+}
+
+// MARK: - Dragging a Tag
+
+@MainActor
+@Suite struct TagDragTests {
+    private let start = ContinuousClock.now
+
+    private func twoColumns() -> TagDrag {
+        let drag = TagDrag()
+        drag.viewport = 100...800
+        drag.setGridOrigin(CGPoint(x: 10, y: 100))
+        for (index, id) in ["a", "b", "c", "d"].enumerated() {
+            drag.setFrame(CGRect(x: CGFloat(index % 2) * 200, y: CGFloat(index / 2) * 250, width: 190, height: 240), of: id)
+        }
+        return drag
+    }
+
+    @Test func onlyACardsTopLeadingCornerPicksItUp() {
+        let drag = twoColumns()
+
+        #expect(drag.handle(at: CGPoint(x: 30, y: 120)) == "a")
+        #expect(drag.handle(at: CGPoint(x: 230, y: 370)) == "d")
+        #expect(drag.handle(at: CGPoint(x: 100, y: 220)) == nil)
+        #expect(drag.handle(at: CGPoint(x: 180, y: 120)) == nil)
+    }
+
+    @Test func theHeldTagTakesAPlaceOnceUntilTheFingerMovesOn() {
+        let drag = twoColumns()
+        drag.pickUp("a", at: CGPoint(x: 30, y: 120))
+
+        drag.move(to: CGPoint(x: 300, y: 200))
+        #expect(drag.target(lastID: "d", now: start) == "b")
+        drag.move(to: CGPoint(x: 300, y: 230))
+        #expect(drag.target(lastID: "d", now: start + .seconds(1)) == nil)
+        drag.move(to: CGPoint(x: 300, y: 450))
+        #expect(drag.target(lastID: "d", now: start + .seconds(1)) == "d")
+    }
+
+    @Test func aStillFingerNeverMovesTheTagTwice() {
+        let drag = twoColumns()
+        drag.pickUp("a", at: CGPoint(x: 30, y: 120))
+        drag.move(to: CGPoint(x: 300, y: 200))
+        #expect(drag.target(lastID: "d", now: start) == "b")
+
+        drag.setFrame(CGRect(x: 200, y: 0, width: 190, height: 240), of: "c")
+        drag.setFrame(CGRect(x: 0, y: 0, width: 190, height: 240), of: "b")
+
+        #expect(drag.target(lastID: "d", now: start + .seconds(1)) == nil)
+    }
+
+    @Test func belowTheLastCardIsTheEndOfTheBoard() {
+        let drag = twoColumns()
+        drag.pickUp("a", at: CGPoint(x: 30, y: 120))
+
+        drag.move(to: CGPoint(x: 100, y: 700))
+
+        #expect(drag.target(lastID: "d", now: start) == "d")
+    }
+
+    @Test func theHeldTagStaysUnderTheFingerWhileTheBoardScrolls() {
+        let drag = twoColumns()
+        drag.pickUp("a", at: CGPoint(x: 30, y: 120))
+        let before = drag.center
+
+        drag.setGridOrigin(CGPoint(x: 10, y: 40))
+
+        #expect(drag.center == CGPoint(x: before.x, y: before.y + 60))
+    }
+
+    @Test func onlyTheEdgesScroll() {
+        #expect(TagDrag.scrollSpeed(at: 450, in: 100...800) == 0)
+        #expect(TagDrag.scrollSpeed(at: 100, in: 100...800) == -TagDrag.topSpeed)
+        #expect(TagDrag.scrollSpeed(at: 800, in: 100...800) == TagDrag.topSpeed)
+        #expect(TagDrag.scrollSpeed(at: 755, in: 100...800) == TagDrag.topSpeed / 2)
     }
 }

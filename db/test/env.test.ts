@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deploySeedDecision, requireDatabaseUrl } from "../seed/env.js";
+import { catalogCopySettings, deploySeedDecision, requireDatabaseUrl } from "../seed/env.js";
 
 const production = "dfbdede9-683c-4a14-841c-b9f69ce80bf6";
 const preview = "ba8e5f05-2add-46a7-beb3-31a73b9d6976";
@@ -42,5 +42,37 @@ describe("deploySeedDecision", () => {
 describe("requireDatabaseUrl", () => {
   it("throws when DATABASE_URL is missing", () => {
     expect(() => requireDatabaseUrl({})).toThrow("DATABASE_URL is not set");
+  });
+});
+
+describe("catalogCopySettings", () => {
+  const env = {
+    CATALOG_COPY_READ_BUCKET: "catalog-copy-abc123",
+    CATALOG_COPY_READ_ENDPOINT: "https://storage.example.com",
+    CATALOG_COPY_READ_REGION: "auto",
+    CATALOG_COPY_READ_ACCESS_KEY_ID: "id",
+    CATALOG_COPY_READ_SECRET_ACCESS_KEY: "secret",
+  };
+
+  it("reads the read-only key", () => {
+    expect(catalogCopySettings(env)).toEqual({
+      settings: {
+        bucket: "catalog-copy-abc123",
+        endpoint: "https://storage.example.com",
+        region: "auto",
+        accessKeyId: "id",
+        secretAccessKey: "secret",
+      },
+    });
+  });
+
+  it("names every variable that is missing", () => {
+    expect(
+      catalogCopySettings({
+        ...env,
+        CATALOG_COPY_READ_REGION: "",
+        CATALOG_COPY_READ_BUCKET: undefined,
+      }),
+    ).toEqual({ missing: ["CATALOG_COPY_READ_BUCKET", "CATALOG_COPY_READ_REGION"] });
   });
 });

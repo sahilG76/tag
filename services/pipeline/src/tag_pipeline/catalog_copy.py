@@ -8,6 +8,7 @@ later line is `{"table", "rows"}` with up to `ROWS_PER_LINE` rows, in foreign-ke
 import gzip
 import json
 import logging
+import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -75,6 +76,10 @@ class EmptyCatalogError(PermanentJobError):
     """The catalog shows no products, so it must not replace the last good copy."""
 
 
+class ShrunkCatalogError(PermanentJobError):
+    """The shown catalog lost more than half its products, so it must not replace the last good copy."""
+
+
 @dataclass(frozen=True)
 class CatalogCopy:
     """A finished copy, ready to upload.
@@ -82,10 +87,12 @@ class CatalogCopy:
     Attributes:
         body: The gzipped file.
         rows: How many rows of each table it holds.
+        listed: How many of its products are listed.
     """
 
     body: bytes
     rows: dict[str, int]
+    listed: int
 
 
 def personal_tables(conn: Connection) -> set[str]:
@@ -135,17 +142,45 @@ def build(conn: Connection, copied: Mapping[str, tuple[str, ...]] = COPIED) -> C
         personal = personal_tables(conn) & set(copied)
         if personal:
             raise PersonalDataError(f"refusing to copy tables with personal data: {', '.join(sorted(personal))}")
-        row = conn.execute("select now(), exists (select from products where listed)").fetchone()
+        row = conn.execute("select now(), (select count(*) from products where listed)").fetchone()
         assert row is not None
-        created_at, has_listed = row
-        if not has_listed:
+        created_at, listed = row
+        if not listed:
             raise EmptyCatalogError("no product is listed; the last copy is kept")
         with gzip.GzipFile(fileobj=buffer, mode="wb") as file:
             manifest = {"format": FORMAT, "created_at": created_at.isoformat(), "tables": copied}
             file.write(json.dumps(manifest).encode() + b"\n")
             for table, columns in copied.items():
                 counts[table] = _write_table(conn, file, table, columns)
-    return CatalogCopy(body=buffer.getvalue(), rows=counts)
+    return CatalogCopy(body=buffer.getvalue(), rows=counts, listed=listed)
+
+
+def refuse_shrunk(copy: CatalogCopy, previous: bytes | None) -> None:
+    """Refuse a copy that lists fewer than half the products of the last one.
+
+    Args:
+        copy: The new copy.
+        previous: The last saved file, or None when there is none. One that can't be read is not compared.
+
+    Raises:
+        ShrunkCatalogError: The shown catalog shrank by more than half.
+    """
+    if previous is None:
+        return
+    try:
+        listed_before = _listed(previous)
+    except (OSError, EOFError, zlib.error, ValueError, KeyError) as error:
+        log.warning("the last catalog copy can't be read, so the new one replaces it: %r", error)
+        return
+    if copy.listed * 2 < listed_before:
+        raise ShrunkCatalogError(
+            f"the catalog lists {copy.listed} products and the last copy {listed_before}; the last copy is kept"
+        )
+
+
+def _listed(body: bytes) -> int:
+    lines = (json.loads(line) for line in gzip.decompress(body).splitlines()[1:])
+    return sum(row["listed"] for line in lines if line["table"] == "products" for row in line["rows"])
 
 
 def _write_table(conn: Connection, file: gzip.GzipFile, table: str, columns: tuple[str, ...]) -> int:

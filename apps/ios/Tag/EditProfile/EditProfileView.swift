@@ -122,6 +122,7 @@ struct EditProfileView: View {
                     .scaledToFill()
                     .frame(width: 96, height: 96)
                     .clipShape(Circle())
+                    .contentShape(.circle)
             } else {
                 ProfileAvatar(name: model.fields.name, photoKey: model.fields.photo?.key, size: 96)
             }

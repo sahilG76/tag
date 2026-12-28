@@ -593,3 +593,27 @@ struct StorageErrorCodeTests {
         #expect(APIAccountBackend.storageErrorCode(in: Data(body.utf8)) == nil)
     }
 }
+
+struct OnboardingScreenTests {
+    @Test func countsOnlyTheScreensThatExist() {
+        #expect(OnboardingScreen.allCases.map(\.counterText) == ["1 of 3", "2 of 3", "3 of 3"])
+    }
+
+    @Test(arguments: [
+        (Components.Schemas.OnboardingStep.profile, "1 of 3"),
+        (.phone, "2 of 3"),
+        (.taste, "2 of 3"),
+        (.friends, "3 of 3"),
+    ])
+    func countsEachStep(step: Components.Schemas.OnboardingStep, counter: String) {
+        #expect(OnboardingScreen(step: step)?.counterText == counter)
+    }
+
+    @Test func showsPickYourTasteForThePhoneStep() {
+        #expect(OnboardingScreen(step: .phone) == .pickTaste)
+    }
+
+    @Test func countsNothingOnceOnboardingIsDone() {
+        #expect(OnboardingScreen(step: .done) == nil)
+    }
+}

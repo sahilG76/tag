@@ -1,7 +1,7 @@
 import DesignTokens
 import SwiftUI
 
-/// Pick your taste (3 of 4): styles, an optional browse lean, and categories, with a 5+ counter.
+/// Pick your taste: styles, an optional browse lean, and categories, with a 5+ counter.
 struct PickTasteView: View {
     @Environment(SessionModel.self) private var session
     @State private var model: PickTasteModel
@@ -15,7 +15,7 @@ struct PickTasteView: View {
             Theme.colors.ground.ignoresSafeArea()
             VStack(spacing: 0) {
                 OnboardingHeader(
-                    position: 3,
+                    screen: .pickTaste,
                     title: "What's your style?",
                     message: "Pick 5 or more — scroll for lots more. This shapes Explore, and it keeps learning from what you save."
                 ) {

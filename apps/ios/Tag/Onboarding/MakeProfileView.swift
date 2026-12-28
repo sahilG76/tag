@@ -2,7 +2,7 @@ import DesignTokens
 import PhotosUI
 import SwiftUI
 
-/// Make your profile (1 of 4): photo, name, username with a live check, and pronouns.
+/// Make your profile: photo, name, username with a live check, and pronouns.
 struct MakeProfileView: View {
     @Environment(SessionModel.self) private var session
     @State private var model: MakeProfileModel
@@ -41,7 +41,7 @@ struct MakeProfileView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Spacing.space4) {
                     OnboardingHeader(
-                        position: 1,
+                        screen: .makeProfile,
                         title: "Make your profile",
                         message: "This is how friends will find and recognize you."
                     )

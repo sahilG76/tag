@@ -1,7 +1,7 @@
 import DesignTokens
 import SwiftUI
 
-/// Add friends (4 of 4): username search, then Continue with or without requests sent.
+/// Add friends: username search, then Continue with or without requests sent.
 struct AddFriendsView: View {
     @Environment(SessionModel.self) private var session
     @State private var model: AddFriendsModel
@@ -23,7 +23,7 @@ struct AddFriendsView: View {
             Theme.colors.ground.ignoresSafeArea()
             VStack(spacing: 0) {
                 OnboardingHeader(
-                    position: 4,
+                    screen: .addFriends,
                     title: "Bring your people",
                     message: "Tag is friends-only. You'll see each other's boards once you both accept."
                 ) {

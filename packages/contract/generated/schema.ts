@@ -490,10 +490,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Read your taste picks and browse lean */
+        get: operations["getTaste"];
         /**
          * Save taste picks and the browse lean
-         * @description Saves Pick your taste. Each newly picked label adds 1 to its score in the taste vector, and each label no longer picked loses 1; labels picked both times keep their score.
+         * @description Saves the picks and the lean, in onboarding or later. Each newly picked label adds 1 to its score in the taste vector, each label no longer picked loses what is left of the 1 it added, and labels picked both times keep their score. What Tags have added stays.
          */
         put: operations["putTaste"];
         post?: never;
@@ -1251,6 +1252,12 @@ export interface components {
             error: "rate_limited";
             /** @description Seconds until checks work again. */
             retryAfter: number;
+        };
+        SavedTaste: {
+            /** @description The departments leaned toward, null for no lean. */
+            browseLean: ("men" | "women" | "unisex")[] | null;
+            /** @description The picked label ids, in the order of `GET /v1/onboarding/labels`. Picks that are no longer on that list are left out, so there can be fewer than were saved. Empty before the first save. */
+            labelIds: string[];
         };
         SearchCount: {
             /**
@@ -3091,6 +3098,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TagsPage"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    getTaste: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current picks and lean. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedTaste"];
                 };
             };
             /** @description A malformed X-App-Version header, or a request that fails the route's schema. */

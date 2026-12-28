@@ -1,124 +1,207 @@
-import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { catalogTables, copyCatalog } from "../seed/catalog.js";
-import { insertLabels, LabelIdConflictError } from "../seed/labels.js";
-import { fixtureUserIds, seed } from "../seed/seed.js";
+import { loadCatalogCopy } from "../seed/catalog.js";
+import { LabelIdConflictError } from "../seed/labels.js";
+import { fixtureUserIds, ImportHistoryError, seed } from "../seed/seed.js";
 import { count, migratedDatabase, type ScratchDatabase } from "./databases.js";
 
-const userTables = [
-  "profiles",
-  "friendships",
-  "friend_requests",
-  "boards",
-  "tags",
-  "board_items",
-  "taste_picks",
-];
+const store = "01900000-0000-7000-8000-000000000001";
+const minimal = "01a271f5-da85-75dd-a0ec-82e487872b5a";
+const productIds = Array.from(
+  { length: 12 },
+  (_, n) => `01900000-0000-7000-8000-0000000001${String(n + 10)}`,
+);
 
-async function fixture(name: string): Promise<string> {
-  return readFile(new URL(`../seed/fixtures/${name}.sql`, import.meta.url), "utf8");
+const copyColumns = {
+  sources: ["id", "kind", "name", "domain", "status"],
+  labels: ["id", "slug", "name", "kind", "status"],
+  products: [
+    "id",
+    "source_id",
+    "external_id",
+    "title",
+    "store_name",
+    "url",
+    "price_cents",
+    "currency",
+    "listed",
+    "image_key",
+    "label_ids",
+  ],
+  product_images: ["product_id", "position", "key", "w", "h"],
+  product_labels: ["product_id", "label_id", "weight", "label_version"],
+  onboarding_labels: ["position", "label_id"],
+};
+
+function catalogCopy(products: string[] = productIds, label: object = {}): Buffer {
+  const rows: Record<keyof typeof copyColumns, object[]> = {
+    sources: [
+      { id: store, kind: "shopify", name: "Shop", domain: "shop.example.com", status: "active" },
+    ],
+    labels: [
+      { id: minimal, slug: "minimal", name: "Minimal", kind: "style", status: "visible", ...label },
+    ],
+    products: products.map((id) => ({
+      id,
+      source_id: store,
+      external_id: id,
+      title: `Linen "shirt" é ${id}`,
+      store_name: "Shop",
+      url: "https://shop.example.com/products/shirt",
+      price_cents: 1000,
+      currency: "USD",
+      listed: true,
+      image_key: `p/${id}`,
+      label_ids: [minimal],
+    })),
+    product_images: products.map((id) => ({ product_id: id, position: 1, key: "p/x", w: 1, h: 2 })),
+    product_labels: products.map((id) => ({
+      product_id: id,
+      label_id: minimal,
+      weight: 0.7,
+      label_version: 1,
+    })),
+    onboarding_labels: [{ position: 1, label_id: minimal }],
+  };
+  const lines = [
+    { format: 1, created_at: "2026-12-26T08:00:00Z", tables: copyColumns },
+    ...Object.entries(rows).map(([table, tableRows]) => ({ table, rows: tableRows })),
+  ];
+  return gzipSync(lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
 }
 
-describe("copyCatalog", () => {
-  let production: ScratchDatabase;
-  let preview: ScratchDatabase;
-
+function scratch(): () => ScratchDatabase {
+  let database: ScratchDatabase | undefined;
   beforeAll(async () => {
-    [production, preview] = await Promise.all([migratedDatabase(), migratedDatabase()]);
-    await insertLabels(production.client);
-    await production.client.query(await fixture("catalog"));
-    await production.client.query("begin");
-    await production.client.query(await fixture("users"));
-    await production.client.query("commit");
-    await production.client.query(
-      `insert into label_suggestions (product_id, text) select id, 'quiet luxury' from products limit 1`,
-    );
+    database = await migratedDatabase();
   });
-
   afterAll(async () => {
-    await Promise.all([production?.drop(), preview?.drop()]);
+    await database?.drop();
+  });
+  return () => {
+    if (!database) throw new Error("the scratch database is not ready");
+    return database;
+  };
+}
+
+async function signIn(database: ScratchDatabase): Promise<void> {
+  await database.client.query(
+    `insert into "user" ("name", "email", "emailVerified") values ('Tester', 'tester@example.com', true)`,
+  );
+}
+
+describe("seed with a catalog copy", () => {
+  const database = scratch();
+
+  it("loads the copy, and puts the fixture people's Tags on its products", async () => {
+    const report = await seed(database().client, catalogCopy());
+
+    expect(report).toMatchObject({ catalog: "copied", copyError: null, people: true });
+    expect(report.counts).toMatchObject({
+      sources: 1,
+      products: 12,
+      product_labels: 12,
+      labels: 55,
+      onboarding_labels: 51,
+      tags: 10,
+      board_items: 9,
+    });
   });
 
-  it("copies every catalog table and nothing else", async () => {
-    const report = await copyCatalog(production.client, preview.client, 5);
+  it("adds no Tags or board items when a later copy has other products", async () => {
+    const report = await seed(database().client, catalogCopy(productIds.slice(6)));
 
-    for (const table of catalogTables) {
-      expect(report[table]).toBe(await count(production.client, table));
-      expect(await count(preview.client, table)).toBe(await count(production.client, table));
-    }
-    for (const table of [...userTables, "label_suggestions"]) {
-      expect(await count(production.client, table)).toBeGreaterThan(0);
-      expect(await count(preview.client, table)).toBe(0);
-    }
-  });
-
-  it("copies column values exactly, arrays and tsvectors included", async () => {
-    const query =
-      "select id, department, label_ids, search::text, price_cents, first_seen_at from products order by id";
-    expect((await preview.client.query(query)).rows).toEqual(
-      (await production.client.query(query)).rows,
+    expect(report.counts).toMatchObject({ tags: 10, board_items: 9 });
+    const { rows } = await database().client.query<{ listed: number }>(
+      "select count(*)::int as listed from products where listed",
     );
+    expect(rows[0]?.listed).toBe(6);
   });
 
-  it("keeps rows that are already there when run again", async () => {
-    const report = await copyCatalog(production.client, preview.client);
+  it("keeps loading, and keeps everyone, once a tester has signed in", async () => {
+    await signIn(database());
 
-    expect(Object.values(report).every((inserted) => inserted === 0)).toBe(true);
-    expect(await count(preview.client, "products")).toBe(
-      await count(production.client, "products"),
+    const report = await seed(database().client, catalogCopy());
+
+    expect(report).toMatchObject({ catalog: "copied", copyError: null, people: false });
+    expect(await count(database().client, "user")).toBe(5);
+    expect(report.counts).toMatchObject({ profiles: 4, tags: 10, board_items: 9 });
+  });
+
+  it("keeps the catalog when the copy would hide more than half of it", async () => {
+    const report = await seed(database().client, catalogCopy(productIds.slice(7)));
+
+    expect(report.catalog).toBe("existing");
+    expect(report.copyError?.message).toMatch("lists 5 products and this database lists 12");
+    expect(report.counts.products).toBe(12);
+  });
+
+  it("writes labels.yaml over the copied labels, and keeps their status", async () => {
+    await database().client.query("update labels set name = 'Old name' where slug = 'coastal'");
+    const copy = catalogCopy(productIds, { name: "Renamed in production", status: "hidden" });
+
+    expect((await seed(database().client, copy)).copyError).toBeNull();
+
+    const { rows } = await database().client.query(
+      "select slug, name, status from labels where slug in ('minimal', 'coastal') order by slug",
     );
+    expect(rows).toEqual([
+      { slug: "coastal", name: "Coastal", status: "visible" },
+      { slug: "minimal", name: "Minimal", status: "hidden" },
+    ]);
+    expect(await count(database().client, "onboarding_labels")).toBe(50);
+  });
+
+  it("keeps the catalog when production has a labels.yaml slug under another id", async () => {
+    const copy = catalogCopy(productIds, { id: "01900000-0000-7000-8000-0000000000ff" });
+
+    const report = await seed(database().client, copy);
+
+    expect(report.catalog).toBe("existing");
+    expect(report.copyError?.message).toMatch("production's labels disagree with labels.yaml");
+    expect(report.counts).toMatchObject({ products: 12, labels: 55 });
+  });
+
+  it("reports a copy that doesn't load, and keeps the catalog", async () => {
+    const report = await seed(database().client, Buffer.from("not a gzip file"));
+
+    expect(report.catalog).toBe("existing");
+    expect(report.copyError).toBeInstanceOf(Error);
+    expect(report.counts.products).toBe(12);
   });
 });
 
-describe("copyCatalog with merged labels", () => {
-  let production: ScratchDatabase;
-  let preview: ScratchDatabase;
-  const merged = "01900000-0000-7000-8000-000000000001";
-  const survivor = "01900000-0000-7000-8000-00000000ffff";
+describe("seed with a copy that doesn't load on an empty database", () => {
+  const database = scratch();
 
-  beforeAll(async () => {
-    [production, preview] = await Promise.all([migratedDatabase(), migratedDatabase()]);
-    await production.client.query(
-      `insert into labels (id, slug, name, kind, status, merged_into) values
-         ($2, 'survivor', 'Survivor', 'style', 'visible', null),
-         ($1, 'merged', 'Merged', 'style', 'merged', $2)`,
-      [merged, survivor],
-    );
-  });
+  it("falls back to the fixture catalog", async () => {
+    const report = await seed(database().client, catalogCopy([]));
 
-  afterAll(async () => {
-    await Promise.all([production?.drop(), preview?.drop()]);
-  });
-
-  it("copies a label merged into a later label in another batch", async () => {
-    const report = await copyCatalog(production.client, preview.client, 1);
-
-    expect(report.labels).toBe(2);
-    const { rows } = await preview.client.query("select id, merged_into from labels order by id");
-    expect(rows).toEqual([
-      { id: merged, merged_into: survivor },
-      { id: survivor, merged_into: null },
-    ]);
+    expect(report.catalog).toBe("fixtures");
+    expect(report.copyError?.message).toMatch("no listed products");
+    expect(report.counts.tags).toBeGreaterThan(0);
   });
 });
 
 describe("seed", () => {
-  let emptyProduction: ScratchDatabase;
   let preview: ScratchDatabase;
 
   beforeAll(async () => {
-    [emptyProduction, preview] = await Promise.all([migratedDatabase(), migratedDatabase()]);
+    preview = await migratedDatabase();
   });
 
   afterAll(async () => {
-    await Promise.all([emptyProduction?.drop(), preview?.drop()]);
+    await preview?.drop();
   });
 
-  it("falls back to fixture catalog rows when production has no catalog", async () => {
-    const report = await seed(preview.client, emptyProduction.client);
+  it("falls back to fixture catalog rows without a catalog copy", async () => {
+    const report = await seed(preview.client);
 
     expect(report.catalog).toBe("fixtures");
-    expect(report.copied?.products).toBe(0);
+    expect(report.copyError).toBeNull();
     expect(report.counts.products).toBeGreaterThan(0);
     for (const table of ["profiles", "friendships", "boards", "tags", "board_items"]) {
       expect(report.counts[table]).toBeGreaterThan(0);
@@ -182,58 +265,6 @@ describe("seed", () => {
   });
 });
 
-describe("seed with a copied onboarding list", () => {
-  let production: ScratchDatabase;
-  let preview: ScratchDatabase;
-
-  beforeAll(async () => {
-    [production, preview] = await Promise.all([migratedDatabase(), migratedDatabase()]);
-    await insertLabels(production.client);
-    await production.client.query("delete from onboarding_labels where position > 2");
-  });
-
-  afterAll(async () => {
-    await Promise.all([production?.drop(), preview?.drop()]);
-  });
-
-  it("keeps the copied list and adds no labels twice", async () => {
-    const report = await seed(preview.client, production.client);
-
-    expect(report.copied?.labels).toBe(55);
-    expect(report.counts.labels).toBe(55);
-    expect(report.counts.onboarding_labels).toBe(2);
-  });
-});
-
-describe("seed after the pipeline synced labels", () => {
-  let production: ScratchDatabase;
-  let preview: ScratchDatabase;
-
-  beforeAll(async () => {
-    [production, preview] = await Promise.all([migratedDatabase(), migratedDatabase()]);
-    await insertLabels(production.client);
-    await production.client.query(await fixture("catalog"));
-    await insertLabels(preview.client);
-  });
-
-  afterAll(async () => {
-    await Promise.all([production?.drop(), preview?.drop()]);
-  });
-
-  it("copies production's product labels onto the same label ids", async () => {
-    const report = await seed(preview.client, production.client);
-
-    expect(report.catalog).toBe("copied");
-    expect(report.copied?.labels).toBe(0);
-    expect(report.copied?.product_labels).toBe(await count(production.client, "product_labels"));
-    const query = "select id, slug from labels order by id";
-    expect((await preview.client.query(query)).rows).toEqual(
-      (await production.client.query(query)).rows,
-    );
-    expect(report.counts.labels).toBe(55);
-  });
-});
-
 describe("seed on a database seeded before labels had fixed ids", () => {
   let database: ScratchDatabase;
 
@@ -260,51 +291,58 @@ describe("seed on a database seeded before labels had fixed ids", () => {
   });
 });
 
-describe("seed on a database with a real, onboarded user", () => {
-  let database: ScratchDatabase;
-
-  beforeAll(async () => {
-    database = await migratedDatabase();
-    await database.client.query(
-      `with real as (
-         insert into "user" ("name", "email", "emailVerified") values ('Real', 'real@example.com', true) returning "id"
-       )
-       insert into profiles (user_id, username, name) select "id", 'real.person', 'Real' from real`,
-    );
-  });
-
-  afterAll(async () => {
-    await database?.drop();
-  });
+describe("seed on a database with import history, as production has", () => {
+  const database = scratch();
 
   it("refuses and writes nothing", async () => {
-    await expect(seed(database.client)).rejects.toThrow(
-      "refusing to seed: the database has 1 users the seed did not create",
+    await database().client.query(
+      `with source as (
+         insert into sources (kind, name, domain) values ('shopify', 'Real', 'real.example.com') returning id
+       )
+       insert into import_runs (source_id, started_at, seen, dropped, inserted, changed, invalid, unavailable)
+       select id, now(), 1, 1, 1, 1, 1, 1 from source`,
     );
-    expect(await count(database.client, "products")).toBe(0);
-    expect(await count(database.client, "profiles")).toBe(1);
+
+    await expect(seed(database().client, catalogCopy())).rejects.toBeInstanceOf(ImportHistoryError);
+    await expect(
+      database()
+        .client.query("begin")
+        .then(() => loadCatalogCopy(database().client, catalogCopy())),
+    ).rejects.toThrow("import history");
+    await database().client.query("rollback");
+    for (const table of ["products", "labels", "user"])
+      expect(await count(database().client, table)).toBe(0);
+  });
+
+  function runCli(env: NodeJS.ProcessEnv) {
+    return promisify(execFile)("pnpm", ["exec", "tsx", "seed/cli.ts", "--on-deploy"], {
+      cwd: fileURLToPath(new URL("..", import.meta.url)),
+      env: { ...process.env, DATABASE_URL: database().url, ...env },
+    });
+  }
+
+  it("doesn't fail a test environment's deploy", async () => {
+    const { stdout, stderr } = await runCli({
+      RAILWAY_ENVIRONMENT_ID: "test",
+      PRODUCTION_ENVIRONMENT_ID: "production",
+    });
+
+    expect(stdout + stderr).toMatch(
+      "seed: skipped, refusing to seed: the database has import history",
+    );
+    expect(await count(database().client, "products")).toBe(0);
   });
 });
 
-describe("seed on a database with a signed-in user who hasn't onboarded", () => {
-  let database: ScratchDatabase;
+describe("seed on an empty database where someone signed in", () => {
+  const database = scratch();
 
-  beforeAll(async () => {
-    database = await migratedDatabase();
-    await database.client.query(
-      `insert into "user" ("name", "email", "emailVerified") values ('Real', 'signed.in@example.com', true)`,
-    );
-  });
+  it("loads products and adds no fixture people", async () => {
+    await signIn(database());
 
-  afterAll(async () => {
-    await database?.drop();
-  });
+    const report = await seed(database().client, catalogCopy());
 
-  it("refuses and writes nothing", async () => {
-    await expect(seed(database.client)).rejects.toThrow(
-      "refusing to seed: the database has 1 users the seed did not create",
-    );
-    expect(await count(database.client, "products")).toBe(0);
-    expect(await count(database.client, "profiles")).toBe(0);
+    expect(report).toMatchObject({ catalog: "copied", people: false });
+    expect(report.counts).toMatchObject({ products: 12, profiles: 0, tags: 0 });
   });
 });

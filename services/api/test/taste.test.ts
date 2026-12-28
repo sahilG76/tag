@@ -1,7 +1,9 @@
 import { Hono } from "hono";
+import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { rankingConfig } from "../src/ranking-config.js";
 import { tasteRoutes } from "../src/routes/taste.js";
+import { decayedScore, recordTasteEvent } from "../src/taste.js";
 import { mockProviders, type ProviderMock, testApp } from "./auth.js";
 import { testDb } from "./db.js";
 
@@ -20,7 +22,7 @@ const offListId = labelId(22);
 const unknownId = labelId(99);
 const allLabelIds = [...styleIds, ...categoryIds, hiddenId, offListId];
 const firstPosition = 33_001;
-const SEED_SCORE = rankingConfig.taste.seedScore;
+const { seedScore: SEED_SCORE, halfLifeDays, eventWeights } = rankingConfig.taste;
 
 describe("taste routes", () => {
   const db = testDb();
@@ -56,6 +58,9 @@ describe("taste routes", () => {
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify(body),
     });
+
+  const getTaste = (token = bearer) =>
+    app.request("/v1/me/taste", { headers: { authorization: `Bearer ${token}` } });
 
   const picksFor = async (id: string) =>
     (
@@ -164,6 +169,46 @@ describe("taste routes", () => {
     });
   });
 
+  describe("GET /v1/me/taste", () => {
+    it("returns the picks in the onboarding list's order, and the lean", async () => {
+      await putTaste({ labelIds: [c2, s4, s3, s2, s1], browseLean: ["women", "unisex"] });
+
+      const res = await getTaste();
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        labelIds: [s1, s2, s3, s4, c2],
+        browseLean: ["women", "unisex"],
+      });
+    });
+
+    it("leaves out picks that can no longer be saved", async () => {
+      await db
+        .insertInto("taste_picks")
+        .values([s1, hiddenId, offListId].map((label_id) => ({ user_id: userId, label_id })))
+        .execute();
+
+      const res = await getTaste();
+
+      expect(await res.json()).toEqual({ labelIds: [s1], browseLean: null });
+    });
+
+    it("is empty for someone who hasn't picked or made a profile", async () => {
+      const other = await signIn("taste.unpicked@gmail.com");
+
+      const res = await getTaste(other.token);
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ labelIds: [], browseLean: null });
+    });
+
+    it("needs a session", async () => {
+      const res = await app.request("/v1/me/taste");
+
+      expect(res.status).toBe(401);
+    });
+  });
+
   describe("PUT /v1/me/taste", () => {
     const fivePicks = [...styleIds.slice(0, 4), c1];
 
@@ -245,6 +290,127 @@ describe("taste routes", () => {
       expect(afterRepick[s2]).toBe(2.5);
       expect(afterRepick[s3]).toBe(SEED_SCORE);
       expect(afterRepick[s5]).toBe(0);
+    });
+
+    describe("after time has passed", () => {
+      const productId = "01900000-0000-7000-8000-000000330100";
+      const sourceId = "01900000-0000-7000-8000-000000330200";
+      const withoutS2 = [s1, s3, s4, s5, c1];
+
+      const passHalfLife = async () => {
+        const passed = sql`make_interval(hours => ${halfLifeDays * 24})`;
+        await sql`update taste_picks set created_at = created_at - ${passed} where user_id = ${userId}`.execute(
+          db,
+        );
+        await sql`update user_taste set updated_at = updated_at - ${passed} where user_id = ${userId}`.execute(
+          db,
+        );
+      };
+
+      const scoreNow = async (id: string) =>
+        (
+          await db
+            .selectFrom("user_taste")
+            .select(decayedScore().as("score"))
+            .where("user_id", "=", userId)
+            .where("dim_id", "=", id)
+            .executeTakeFirstOrThrow()
+        ).score;
+
+      const tagS2 = () =>
+        db.transaction().execute((trx) => recordTasteEvent(trx, userId, productId, "board"));
+
+      beforeAll(async () => {
+        await db
+          .insertInto("sources")
+          .values({ id: sourceId, kind: "shopify", name: "Taste Test", domain: "taste.example" })
+          .execute();
+        await db
+          .insertInto("products")
+          .values({
+            id: productId,
+            source_id: sourceId,
+            external_id: "taste-1",
+            title: "Taste Test Product",
+            store_name: "Taste Test Store",
+            url: "https://taste.example/1",
+            price_cents: 1000,
+            currency: "USD",
+          })
+          .execute();
+        await db
+          .insertInto("product_labels")
+          .values({ product_id: productId, label_id: s2, weight: 1, label_version: 1 })
+          .execute();
+      });
+
+      afterAll(async () => {
+        await db.deleteFrom("products").where("id", "=", productId).execute();
+        await db.deleteFrom("sources").where("id", "=", sourceId).execute();
+      });
+
+      it("adds a full seed as of now on top of what an old score has faded to", async () => {
+        await db
+          .insertInto("user_taste")
+          .values({ user_id: userId, dim: "label", dim_id: s2, score: 2 })
+          .execute();
+        await passHalfLife();
+
+        await putTaste({ labelIds: fivePicks });
+
+        expect(await scoreNow(s2)).toBeCloseTo(1 + SEED_SCORE, 4);
+      });
+
+      it("leaves nothing of a dropped pick that was never tagged", async () => {
+        await putTaste({ labelIds: fivePicks });
+        await passHalfLife();
+
+        await putTaste({ labelIds: withoutS2 });
+
+        expect(await scoreNow(s2)).toBe(0);
+      });
+
+      it("keeps all that tagging earned when the pick is dropped", async () => {
+        await putTaste({ labelIds: fivePicks });
+        await passHalfLife();
+        await tagS2();
+
+        await putTaste({ labelIds: withoutS2 });
+
+        expect(await scoreNow(s2)).toBeCloseTo(eventWeights.board, 4);
+      });
+
+      it("lets what tagging earned fade on its own schedule when the pick is dropped later", async () => {
+        await putTaste({ labelIds: fivePicks });
+        await passHalfLife();
+        await tagS2();
+        await passHalfLife();
+
+        await putTaste({ labelIds: withoutS2 });
+
+        expect(await scoreNow(s2)).toBeCloseTo(eventWeights.board / 2, 4);
+      });
+
+      it("counts a re-picked label's age from when it was picked again", async () => {
+        await putTaste({ labelIds: fivePicks });
+        await passHalfLife();
+        await putTaste({ labelIds: withoutS2 });
+        await putTaste({ labelIds: fivePicks });
+        expect(await scoreNow(s2)).toBeCloseTo(SEED_SCORE, 4);
+
+        await putTaste({ labelIds: withoutS2 });
+
+        expect(await scoreNow(s2)).toBeCloseTo(0, 4);
+      });
+
+      it("doesn't touch a pick that is kept", async () => {
+        await putTaste({ labelIds: fivePicks });
+        await passHalfLife();
+
+        await putTaste({ labelIds: withoutS2 });
+
+        expect(await scoreNow(s1)).toBeCloseTo(SEED_SCORE / 2, 4);
+      });
     });
 
     it.each([

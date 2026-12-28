@@ -57,6 +57,15 @@ scripts/verify-ios --screen Explore --api https://api-tag-pr-<n>.up.railway.app
 scripts/verify-ios --screen Profile --api http://localhost:3000 --record
 ```
 
+`--signed-in-as` opens the screen signed in as a seeded person (`ava`, `ben.k`, `cleo_m` or `dev`) until the app quits. It works only with an API on this Mac and refuses production and PR environments. Give it the `DATABASE_URL` and `BETTER_AUTH_SECRET` that API runs with, e.g. for `scripts/friend-demo`:
+
+```sh
+scripts/friend-demo --fetch-products   # once, so products have photos
+scripts/friend-demo start
+DATABASE_URL=postgres://postgres@localhost:5461/tag_friend_demo BETTER_AUTH_SECRET="$(cat .build/friend-demo/secret)" \
+  scripts/verify-ios --screen Friends --api http://localhost:3061 --signed-in-as ava
+```
+
 Screens are the tabs from `docs/feature-map.md` (`Friends`, `Explore`, `Profile`; debug builds show the dev Explore screen on Explore). `--record` also saves an `.mp4`; `--device`, `--wait` and `--skip-build` are in `--help`. Attach the files as Done-when evidence.
 
 ## Conventions

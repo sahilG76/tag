@@ -349,18 +349,20 @@ private struct FeedPlaceholder: View {
                             RoundedRectangle(cornerRadius: 4).frame(width: 140, height: 12)
                         }
                         .frame(minHeight: 44)
-                        HStack(spacing: 10) {
-                            ForEach(0..<3, id: \.self) { _ in
-                                RoundedRectangle(cornerRadius: FeedLayout.photoRadius)
-                                    .frame(width: FeedLayout.photoSize.width, height: FeedLayout.photoSize.height)
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 10) {
+                                ForEach(0..<3, id: \.self) { _ in
+                                    RoundedRectangle(cornerRadius: FeedLayout.photoRadius)
+                                        .frame(width: FeedLayout.photoSize.width, height: FeedLayout.photoSize.height)
+                                }
                             }
                         }
+                        .scrollIndicators(.hidden)
                     }
                     .foregroundStyle(Theme.colors.surfaceRaised)
                 }
             }
             .padding(.leading, FeedLayout.margin)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollDisabled(true)
         .accessibilityElement(children: .ignore)

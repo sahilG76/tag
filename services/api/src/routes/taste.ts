@@ -3,7 +3,7 @@ import type { Auth } from "../auth/auth.js";
 import type { Db } from "../db.js";
 import { requireSession, type SessionEnv } from "../middleware/session.js";
 import { rankingConfig } from "../ranking-config.js";
-import { lockTaste } from "../taste.js";
+import { replaceTastePicks } from "../taste.js";
 import { createRouter, defineRoute, sessionResponses, sessionSecurity } from "./define-route.js";
 
 /** Fewest distinct picks `PUT /me/taste` accepts, styles and categories together (Q1). */
@@ -61,6 +61,35 @@ const TasteSchema = z
   })
   .openapi("Taste");
 
+const SavedTasteSchema = z
+  .object({
+    labelIds: z.array(z.uuid()).openapi({
+      description:
+        "The picked label ids, in the order of `GET /v1/onboarding/labels`. Picks that are no longer on that list are left out, so there can be fewer than were saved. Empty before the first save.",
+    }),
+    browseLean: z
+      .array(z.enum(departments))
+      .nullable()
+      .openapi({ description: "The departments leaned toward, null for no lean." }),
+  })
+  .openapi("SavedTaste");
+
+const getTasteRoute = defineRoute({
+  method: "get",
+  path: "/me/taste",
+  operationId: "getTaste",
+  tags: ["me"],
+  summary: "Read your taste picks and browse lean",
+  security: sessionSecurity,
+  responses: {
+    200: {
+      description: "The current picks and lean.",
+      content: { "application/json": { schema: SavedTasteSchema } },
+    },
+    ...sessionResponses,
+  },
+});
+
 const TasteErrorSchema = z
   .object({
     error: z.enum([
@@ -79,7 +108,7 @@ const putTasteRoute = defineRoute({
   operationId: "putTaste",
   tags: ["onboarding"],
   summary: "Save taste picks and the browse lean",
-  description: `Saves Pick your taste. Each newly picked label adds ${SEED_SCORE} to its score in the taste vector, and each label no longer picked loses ${SEED_SCORE}; labels picked both times keep their score.`,
+  description: `Saves the picks and the lean, in onboarding or later. Each newly picked label adds ${SEED_SCORE} to its score in the taste vector, each label no longer picked loses what is left of the ${SEED_SCORE} it added, and labels picked both times keep their score. What Tags have added stays.`,
   security: sessionSecurity,
   request: {
     body: { required: true, content: { "application/json": { schema: TasteSchema } } },
@@ -126,8 +155,8 @@ export interface TasteRoutesDeps {
 }
 
 /**
- * Routes for `GET /v1/onboarding/labels` and `PUT /v1/me/taste`, onboarding's Pick your taste step
- * (Tech Spec §6.1). Both need a session.
+ * Routes for `GET /v1/onboarding/labels` and `GET` and `PUT /v1/me/taste`, for onboarding's Pick
+ * your taste step and editing it later (Tech Spec §6.1). All need a session.
  *
  * @param deps - The database and the Better Auth instance.
  * @returns A router to mount under `/v1`.
@@ -144,6 +173,25 @@ export function tasteRoutes({ db, auth }: TasteRoutesDeps) {
         .orderBy("onboarding_labels.position")
         .execute();
       return c.json({ labels }, 200);
+    })
+    .openapi(getTasteRoute, async (c) => {
+      const userId = c.get("user").id;
+      const picks = await onboardingLabels(db)
+        .innerJoin("taste_picks", "taste_picks.label_id", "labels.id")
+        .select("labels.id")
+        .where("taste_picks.user_id", "=", userId)
+        .orderBy("onboarding_labels.position")
+        .execute();
+      const profile = await db
+        .selectFrom("profiles")
+        .select("browse_lean")
+        .where("user_id", "=", userId)
+        .executeTakeFirst();
+      const lean = profile?.browse_lean;
+      const browseLean = lean
+        ? departments.filter((department) => lean.includes(department))
+        : null;
+      return c.json({ labelIds: picks.map((pick) => pick.id), browseLean }, 200);
     })
     .openapi(putTasteRoute, async (c) => {
       const userId = c.get("user").id;
@@ -169,51 +217,7 @@ export function tasteRoutes({ db, auth }: TasteRoutesDeps) {
           .returning("user_id")
           .executeTakeFirst();
         if (!profile) return false;
-        await lockTaste(trx, userId);
-
-        const dropped = await trx
-          .deleteFrom("taste_picks")
-          .where("user_id", "=", userId)
-          .where("label_id", "not in", labelIds)
-          .returning("label_id")
-          .execute();
-        const added = await trx
-          .insertInto("taste_picks")
-          .values(labelIds.map((label_id) => ({ user_id: userId, label_id })))
-          .onConflict((oc) => oc.columns(["user_id", "label_id"]).doNothing())
-          .returning("label_id")
-          .execute();
-        if (dropped.length > 0) {
-          await trx
-            .updateTable("user_taste")
-            .set((eb) => ({ score: eb("score", "-", SEED_SCORE) }))
-            .where("user_id", "=", userId)
-            .where("dim", "=", "label")
-            .where(
-              "dim_id",
-              "in",
-              dropped.map((pick) => pick.label_id),
-            )
-            .execute();
-        }
-        if (added.length > 0) {
-          await trx
-            .insertInto("user_taste")
-            .values(
-              added.map((pick) => ({
-                user_id: userId,
-                dim: "label" as const,
-                dim_id: pick.label_id,
-                score: SEED_SCORE,
-              })),
-            )
-            .onConflict((oc) =>
-              oc
-                .columns(["user_id", "dim", "dim_id"])
-                .doUpdateSet((eb) => ({ score: eb("user_taste.score", "+", SEED_SCORE) })),
-            )
-            .execute();
-        }
+        await replaceTastePicks(trx, userId, labelIds);
         return true;
       });
       if (!saved) return c.json({ error: "profile_required" as const }, 409);

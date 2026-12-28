@@ -34,6 +34,7 @@ struct YourStyleView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Theme.Spacing.space6)
                     .padding(.top, Theme.Spacing.space4)
+                    .padding(.bottom, Theme.Spacing.space2)
                 picks.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }

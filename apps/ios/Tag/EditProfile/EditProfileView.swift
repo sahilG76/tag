@@ -4,6 +4,8 @@ import SwiftUI
 
 /// Edit profile: your photo, name, username and pronouns, saved together. Cancel asks first when something changed.
 struct EditProfileView: View {
+    private static let usernameID = "username"
+
     @State private var model: EditProfileModel
     @State private var choosingPhotoAction = false
     @State private var confirmingDiscard = false
@@ -47,37 +49,44 @@ struct EditProfileView: View {
     }
 
     private var form: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.space4) {
-                photo
-                ProfileField("Name", error: model.nameTooLong ? MakeProfileModel.nameTooLongMessage : nil) {
-                    TextField("", text: $model.fields.name, prompt: Text("Your name").foregroundStyle(Theme.colors.muted))
-                        .textContentType(.name)
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Spacing.space4) {
+                    photo
+                    ProfileField("Name", error: model.nameTooLong ? MakeProfileModel.nameTooLongMessage : nil) {
+                        TextField("", text: $model.fields.name, prompt: Text("Your name").foregroundStyle(Theme.colors.muted))
+                            .textContentType(.name)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    UsernameField(username: $model.fields.username, status: model.usernameStatus, handle: model.normalizedUsername, suggestionHeight: 44) {
+                        model.fields.username = $0
+                    }
+                    .id(Self.usernameID)
+                    ProfileField(
+                        "Pronouns",
+                        optional: true,
+                        footnote: "Shown on your profile. Never used for what you see.",
+                        error: model.pronounsTooLong ? MakeProfileModel.pronounsTooLongMessage : nil
+                    ) {
+                        TextField(
+                            "",
+                            text: $model.fields.pronouns,
+                            prompt: Text("e.g. he/him, she/her, they/them").foregroundStyle(Theme.colors.muted)
+                        )
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    }
                 }
-                UsernameField(username: $model.fields.username, status: model.usernameStatus, handle: model.normalizedUsername, suggestionHeight: 44) {
-                    model.fields.username = $0
-                }
-                ProfileField(
-                    "Pronouns",
-                    optional: true,
-                    footnote: "Shown on your profile. Never used for what you see.",
-                    error: model.pronounsTooLong ? MakeProfileModel.pronounsTooLongMessage : nil
-                ) {
-                    TextField(
-                        "",
-                        text: $model.fields.pronouns,
-                        prompt: Text("e.g. he/him, she/her, they/them").foregroundStyle(Theme.colors.muted)
-                    )
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                }
+                .padding(.horizontal, Theme.Spacing.space6)
+                .padding(.vertical, Theme.Spacing.space4)
             }
-            .padding(.horizontal, Theme.Spacing.space6)
-            .padding(.vertical, Theme.Spacing.space4)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: model.usernameStatus) { _, status in
+                guard status != .empty else { return }
+                withAnimation { scroll.scrollTo(Self.usernameID, anchor: UnitPoint(x: 0.5, y: 0.95)) }
+            }
         }
-        .scrollDismissesKeyboard(.interactively)
     }
 
     private var photo: some View {

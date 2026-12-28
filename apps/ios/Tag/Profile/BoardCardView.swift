@@ -77,7 +77,8 @@ struct BoardCover: View {
     }
 }
 
-private struct CoverPhoto: View {
+/// A product photo that fills the frame it is given, cropped to it, with the blurhash until it loads.
+struct CoverPhoto: View {
     let image: ProductImage?
     let cdnWidth: CDNWidth
 

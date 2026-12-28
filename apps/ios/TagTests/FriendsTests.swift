@@ -116,6 +116,16 @@ private final class FakeFriends: FriendsBackend {
         #expect(boardCard("Studio", by: "maya").title == "Maya just shared the board 'Studio'")
     }
 
+    @Test func aCardsLineEmphasizesOnlyTheNames() {
+        func emphasized(_ card: FeedCard) -> [String] {
+            card.styledTitle.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }
+                .map { String(card.styledTitle[$0.range].characters) }
+        }
+        #expect(emphasized(friendCard("maya")) == ["Maya"])
+        #expect(emphasized(boardCard("board", by: "maya")) == ["Maya", "board"])
+        #expect(String(boardCard("board", by: "maya").styledTitle.characters) == "Maya just shared the board 'board'")
+    }
+
     @Test(arguments: [(-5, "now"), (59, "now"), (60, "1m"), (3599, "59m"), (7200, "2h"), (86_400, "1d"), (86_400 * 21, "3w")])
     func ageIsShort(seconds: Double, expected: String) {
         let now = Date(timeIntervalSince1970: 1_000_000_000)

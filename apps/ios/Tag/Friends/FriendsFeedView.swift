@@ -120,7 +120,7 @@ struct FriendsScreen: View {
             .accessibilityLabel("Add friends")
         }
         .frame(minHeight: 44)
-        .padding(.leading, Theme.Spacing.space6)
+        .padding(.leading, FeedLayout.margin)
         .padding(.trailing, Theme.Spacing.space4)
         .padding(.top, Theme.Spacing.space6)
         .padding(.bottom, Theme.Spacing.space4)
@@ -165,16 +165,17 @@ struct FriendsScreen: View {
                         message: "When they add Tags to a board friends can see, they show up here.",
                         actionTitle: nil, action: nil
                     )
+                    .padding(.horizontal, Theme.Spacing.space4)
                     .containerRelativeFrame(.vertical)
                 } else {
                     VStack(spacing: 14) {
                         QuietFeedCard(username: username)
                         ForEach(requests.outgoing) { PendingRequestRow(user: $0.user) }
                     }
+                    .padding(.horizontal, Theme.Spacing.space4)
                     .padding(.bottom, 96)
                 }
             }
-            .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
             .scrollPosition($position, anchor: .top)
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top <= 1 } action: { _, atTop in
                 isAtTop = atTop
@@ -194,7 +195,7 @@ struct FriendsScreen: View {
     }
 
     private var cards: some View {
-        LazyVStack(spacing: Theme.Spacing.space3) {
+        LazyVStack(spacing: FeedLayout.cardSpacing) {
             ForEach(feed.cards) { card in
                 FeedCardView(card: card)
                     .onAppear {
@@ -340,27 +341,27 @@ private struct PendingRequestRow: View {
 private struct FeedPlaceholder: View {
     var body: some View {
         ScrollView {
-            VStack(spacing: Theme.Spacing.space3) {
+            VStack(spacing: FeedLayout.cardSpacing) {
                 ForEach(0..<4, id: \.self) { _ in
-                    VStack(spacing: Theme.Spacing.space3) {
+                    VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 10) {
                             Circle().frame(width: 36, height: 36)
                             RoundedRectangle(cornerRadius: 4).frame(width: 140, height: 12)
-                            Spacer()
                         }
+                        .frame(minHeight: 44)
                         HStack(spacing: 10) {
                             ForEach(0..<3, id: \.self) { _ in
-                                RoundedRectangle(cornerRadius: 14)
-                                    .aspectRatio(ProductPhoto.fallbackAspectRatio, contentMode: .fit)
+                                RoundedRectangle(cornerRadius: FeedLayout.photoRadius)
+                                    .frame(width: FeedLayout.photoSize.width, height: FeedLayout.photoSize.height)
                             }
                         }
                     }
                     .foregroundStyle(Theme.colors.surfaceRaised)
-                    .feedCardBackground()
                 }
             }
+            .padding(.leading, FeedLayout.margin)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
         .scrollDisabled(true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Loading your feed")

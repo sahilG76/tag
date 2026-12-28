@@ -1,5 +1,6 @@
 import APIClient
-import Foundation
+import DesignTokens
+import SwiftUI
 
 /// A friend, as feed cards and their profile show them.
 struct Friend: Identifiable, Hashable, Sendable {
@@ -38,7 +39,7 @@ struct FeedCard: Identifiable, Hashable, Sendable {
     let sharedBoard: FriendBoardName?
     /// The API's line on a shared-board card, or `nil` on a friend's own card.
     let caption: String?
-    /// 1 to 3 Tags.
+    /// 1 to 5 Tags.
     var items: [FeedItem]
     /// When the newest Tag was added, or the board was shared.
     let activityAt: Date
@@ -48,6 +49,21 @@ struct FeedCard: Identifiable, Hashable, Sendable {
     /// The card's line: the API's caption, or `Maya's latest Tags`.
     var title: String {
         caption ?? (items.count == 1 ? "\(friend.firstName)'s latest Tag" : "\(friend.firstName)'s latest Tags")
+    }
+
+    /// ``title`` with the friend's and the board's names emphasized and the rest muted.
+    var styledTitle: AttributedString {
+        var styled = AttributedString(title)
+        styled.foregroundColor = Theme.colors.muted
+        let names = [
+            styled.range(of: friend.firstName),
+            sharedBoard.flatMap { styled.range(of: $0.name, options: .backwards) },
+        ]
+        for range in names.compactMap(\.self) {
+            styled[range].foregroundColor = Theme.colors.text
+            styled[range].inlinePresentationIntent = .stronglyEmphasized
+        }
+        return styled
     }
 
     /// How long ago something happened, as short as `now`, `5m`, `2h`, `1d` or `3w`.

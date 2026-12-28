@@ -685,13 +685,13 @@ components:
     PlaceAfter:
       properties:
         after:
-          description: The sibling to place it right after, or null to place it first.
+          default: null
+          description: The sibling to place it right after. Null or left out places it
+            first.
           format: uuid
           type:
             - string
             - "null"
-      required:
-        - after
       type: object
     PostBoard:
       properties:
@@ -969,6 +969,31 @@ components:
       required:
         - error
         - retryAfter
+      type: object
+    SavedTaste:
+      properties:
+        browseLean:
+          description: The departments leaned toward, null for no lean.
+          items:
+            enum:
+              - men
+              - women
+              - unisex
+            type: string
+          type:
+            - array
+            - "null"
+        labelIds:
+          description: The picked label ids, in the order of `GET /v1/onboarding/labels`.
+            Picks that are no longer on that list are left out, so there can be
+            fewer than were saved. Empty before the first save.
+          items:
+            format: uuid
+            type: string
+          type: array
+      required:
+        - labelIds
+        - browseLean
       type: object
     SearchCount:
       properties:
@@ -2782,10 +2807,44 @@ paths:
       tags:
         - tags
   /v1/me/taste:
+    get:
+      operationId: getTaste
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedTaste"
+          description: The current picks and lean.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Read your taste picks and browse lean
+      tags:
+        - me
     put:
-      description: Saves Pick your taste. Each newly picked label adds 1 to its score
-        in the taste vector, and each label no longer picked loses 1; labels
-        picked both times keep their score.
+      description: Saves the picks and the lean, in onboarding or later. Each newly
+        picked label adds 1 to its score in the taste vector, each label no
+        longer picked loses what is left of the 1 it added, and labels picked
+        both times keep their score. What Tags have added stays.
       operationId: putTaste
       requestBody:
         content:

@@ -251,8 +251,9 @@ private struct EditableBoardGrid: View {
         }
         .overlay(alignment: .topLeading) { HeldTag(model: model, layout: layout, drag: drag) }
         .coordinateSpace(.named(Self.space))
-        .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: {
-            drag.setGridOrigin($0)
+        .background { GridOriginReader(drag: drag).accessibilityHidden(true) }
+        .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { _ in
+            drag.gridMoved()
             takePlace()
         }
         .gesture(TagHandleGesture(

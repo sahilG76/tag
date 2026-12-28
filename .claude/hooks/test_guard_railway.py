@@ -115,6 +115,9 @@ WRITES = [
     "railway up; make railway",
     "railway variables --json; railway variables --set A=1",
     "gh pr view 76 --json body -q \"$(railway up)\"",
+    "cat <<END-NOTES\nhi\nEND-NOTES\nrailway up",
+    "cat > a.md <<'END-NOTES'\nit's\nEND-NOTES\nrailway up",
+    "cat <<EOF\nhi\nrailway up",
     "cat <<EOF\n$(railway up)\nEOF",
     "cat <<EOF\nit's `railway up` now\nEOF",
     "cat <<-EOF\n\tdeploy: '$(railway up)'\n\tEOF",
@@ -471,6 +474,7 @@ class CheckoutTest(unittest.TestCase):
             "timeout 30 railway up",
             "cat <<EOF\n$(railway up)\nEOF",
             "cat <<EOF\n`railway up`\nEOF",
+            "cat <<END-NOTES\nhi\nEND-NOTES\nrailway up",
             f"{self.names_script()} api production; railway up",
         ):
             with self.subTest(command=command):

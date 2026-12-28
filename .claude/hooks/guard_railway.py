@@ -215,7 +215,7 @@ def drop_inert_heredocs(command: str) -> str:
         ``git commit -F -``. Bodies fed to shells or any other command stay, so
         they are still inspected. The shell runs substitutions in a body whose
         delimiter is not quoted, so those that mention ``railway`` stay, each as
-        a command on its own line.
+        a command on its own line. A body whose end line is not found stays whole.
     """
     lines = command.split("\n")
     kept: list[str] = []
@@ -240,7 +240,9 @@ def drop_inert_heredocs(command: str) -> str:
                 rest.append(text[len(delimiter) :])
                 break
             body.append(text)
-        if not quoted:
+        if not rest:
+            kept += body
+        elif not quoted:
             kept += [run for run in substitutions("\n".join(body), quoting=False) if "railway" in run]
         kept += rest
     return "\n".join(kept)

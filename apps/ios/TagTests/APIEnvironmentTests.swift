@@ -43,6 +43,7 @@ import Testing
 
     @Test(arguments: [
         ("https://api-tag-pr-76.up.railway.app", "PR 76"),
+        ("https://api-pr-98122a-76.up.railway.app", "PR 76"),
         ("http://localhost:3000", "this Mac"),
         ("http://127.0.0.1:3000", "this Mac"),
         ("https://staging.example.com", "staging.example.com"),

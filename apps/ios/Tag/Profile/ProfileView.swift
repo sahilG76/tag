@@ -36,18 +36,16 @@ struct ProfileScreen: View {
 
     let backend: any BoardsBackend
     let browseExplore: () -> Void
-    private let account: (any AccountBackend)?
-    private let editing: ProfileEditing?
 
-    @Environment(APIStore.self) private var api
     @Environment(SessionModel.self) private var session
     @Environment(TagStore.self) private var tagStore
-    @State private var profile: AccountProfile?
+    @Environment(AccountStore.self) private var account
     @State private var tags: SavedTagsModel
     private let boards: BoardsModel
     @State private var path = NavigationPath()
     @State private var section: ProfileSection = .boards
     @State private var naming = false
+    @State private var editingProfile = false
     @State private var reordering = false
     @AppStorage("layout.boards") private var boardsLayout: GridLayout = .default
     @AppStorage("layout.tags") private var tagsLayout: GridLayout = .default
@@ -55,18 +53,8 @@ struct ProfileScreen: View {
     /// - Parameters:
     ///   - backend: The boards API.
     ///   - boards: The viewer's boards, shared with the save sheet.
-    ///   - account: Loads the profile in the header; the API's by default.
-    ///   - editing: Opens profile and taste editing, or `nil` to offer neither.
     ///   - browseExplore: Opens the Explore tab.
-    init(
-        backend: any BoardsBackend,
-        boards: BoardsModel,
-        account: (any AccountBackend)? = nil,
-        editing: ProfileEditing? = nil,
-        browseExplore: @escaping () -> Void
-    ) {
-        self.account = account
-        self.editing = editing
+    init(backend: any BoardsBackend, boards: BoardsModel, browseExplore: @escaping () -> Void) {
         self.backend = backend
         self.boards = boards
         self.browseExplore = browseExplore
@@ -115,8 +103,14 @@ struct ProfileScreen: View {
             .sheet(isPresented: $reordering) {
                 ReorderBoardsSheet(model: boards)
             }
+            .sheet(isPresented: $editingProfile) {
+                EditProfileView(account: account) { saved in
+                    editingProfile = false
+                    if saved { tagStore.post(.success("Profile saved")) }
+                }
+            }
         }
-        .task { profile = try? await (account ?? APIAccountBackend(api: api)).profile() }
+        .task { await account.load() }
         .task { await boards.load() }
         .task { await tags.load() }
         .onChange(of: tagStore.revision) { Task { await tags.load() } }
@@ -133,22 +127,18 @@ struct ProfileScreen: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            if let profile {
-                if let editing, editing.entry == .profile {
-                    Button(action: editing.editProfile) {
-                        identity(profile) { EditBadge(size: 24) }
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Edit profile")
-                } else {
-                    identity(profile) { EmptyView() }
-                        .accessibilityElement(children: .combine)
+            if let profile = account.profile {
+                Button {
+                    editingProfile = true
+                } label: {
+                    identity(profile).contentShape(.rect)
                 }
+                .buttonStyle(.plain)
+                .accessibilityHint("Edit profile")
             }
             Spacer(minLength: 0)
             NavigationLink {
-                SettingsView(profile: profile, editing: editing)
+                SettingsView()
             } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: 20))
@@ -163,10 +153,10 @@ struct ProfileScreen: View {
         .padding(.top, Theme.Spacing.space6)
     }
 
-    private func identity(_ profile: AccountProfile, @ViewBuilder badge: () -> some View) -> some View {
+    private func identity(_ profile: AccountProfile) -> some View {
         HStack(spacing: 14) {
             ProfileAvatar(name: profile.name, photoKey: profile.photoKey, size: 56)
-                .overlay(alignment: .bottomTrailing) { badge().offset(x: 4, y: 4) }
+                .overlay(alignment: .bottomTrailing) { EditBadge(size: 24).offset(x: 5, y: 5) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(profile.name)
                     .font(.custom(Theme.Typography.family, size: 20).weight(.bold))
@@ -494,6 +484,7 @@ private struct EmptyProfileCard: View {
     let tags = TagStore.live(api: api, accountID: nil)
     ProfileView {}
         .environment(api)
+        .environment(AccountStore(backend: APIAccountBackend(api: api)))
         .environment(SessionModel(backend: APISessionBackend(api: api)))
         .environment(tags)
         .environment(tags.boards)

@@ -52,6 +52,7 @@ struct UsernameField: View {
     let status: MakeProfileModel.UsernameStatus
     /// The username as checked, without its `@`.
     let handle: String
+    var suggestionHeight: CGFloat = 36
     /// Fills in a suggestion shown under a taken username.
     let useSuggestion: (String) -> Void
 
@@ -93,7 +94,7 @@ struct UsernameField: View {
                     FlowLayout(spacing: Theme.Spacing.space2) {
                         ForEach(suggestions, id: \.self) { suggestion in
                             Button("@\(suggestion)") { useSuggestion(suggestion) }
-                                .buttonStyle(ChipButtonStyle(isOn: false, height: 36))
+                                .buttonStyle(ChipButtonStyle(isOn: false, height: suggestionHeight))
                         }
                     }
                 }

@@ -1,7 +1,7 @@
 import DesignTokens
 import SwiftUI
 
-/// The styles, browse lean and categories to pick from, as chips. Pick your taste and Taste picks both show it.
+/// The styles, browse lean and categories to pick from, as chips. Pick your taste and Your style both show it.
 struct TastePicks: View {
     let model: PickTasteModel
 

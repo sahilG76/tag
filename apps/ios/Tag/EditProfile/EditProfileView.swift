@@ -5,15 +5,17 @@ import SwiftUI
 /// Edit profile: your photo, name, username and pronouns, saved together. Cancel asks first when something changed.
 struct EditProfileView: View {
     @State private var model: EditProfileModel
+    @State private var choosingPhotoAction = false
+    @State private var confirmingDiscard = false
     @State private var pickingPhoto = false
     @State private var photoItem: PhotosPickerItem?
     private let close: (Bool) -> Void
 
     /// - Parameters:
-    ///   - model: The fields being edited.
+    ///   - account: The profile to edit.
     ///   - close: Closes the sheet, told whether the profile was saved.
-    init(model: EditProfileModel, close: @escaping (Bool) -> Void) {
-        _model = State(initialValue: model)
+    init(account: AccountStore, close: @escaping (Bool) -> Void) {
+        _model = State(initialValue: EditProfileModel(account: account))
         self.close = close
     }
 
@@ -24,23 +26,23 @@ struct EditProfileView: View {
             canSave: model.canSave,
             isSaving: model.isSaving,
             saveError: model.saveError,
-            confirmingDiscard: $model.confirmingDiscard,
+            confirmingDiscard: $confirmingDiscard,
             save: { Task { if await model.save() { close(true) } } },
             close: { close(false) }
         ) {
             form
         }
+        .onChange(of: model.normalizedUsername) { model.usernameChanged() }
         .task(id: model.normalizedUsername) {
-            guard model.fields != model.saved || model.usernameStatus != .empty else { return }
-            await model.usernameChanged()
+            try? await Task.sleep(for: MakeProfileModel.checkDelay)
+            guard !Task.isCancelled else { return }
+            await model.checkUsername()
         }
         .photosPicker(isPresented: $pickingPhoto, selection: $photoItem, matching: .images)
         .onChange(of: photoItem) {
             guard let item = photoItem else { return }
-            Task {
-                guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else { return }
-                model.fields.photo = .picked(image)
-            }
+            photoItem = nil
+            Task { await model.pickPhoto(try? await item.loadTransferable(type: Data.self)) }
         }
     }
 
@@ -54,7 +56,7 @@ struct EditProfileView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
-                UsernameField(username: $model.fields.username, status: model.usernameStatus, handle: model.normalizedUsername) {
+                UsernameField(username: $model.fields.username, status: model.usernameStatus, handle: model.normalizedUsername, suggestionHeight: 44) {
                     model.fields.username = $0
                 }
                 ProfileField(
@@ -79,41 +81,47 @@ struct EditProfileView: View {
     }
 
     private var photo: some View {
-        Button {
-            if model.fields.photo == .none { pickingPhoto = true } else { model.choosingPhotoAction = true }
-        } label: {
-            VStack(spacing: Theme.Spacing.space3) {
-                photoCircle
-                    .compositingGroup()
-                    .overlay(alignment: .bottomTrailing) { EditBadge(size: 32) }
-                Text(model.fields.photo == .none ? "Add a photo" : "Change photo")
-                    .font(.custom(Theme.Typography.family, size: 14).weight(.bold))
-                    .foregroundStyle(Theme.colors.text)
+        VStack(spacing: Theme.Spacing.space2) {
+            Button {
+                if model.hasPhoto { choosingPhotoAction = true } else { pickingPhoto = true }
+            } label: {
+                VStack(spacing: 10) {
+                    photoCircle
+                        .compositingGroup()
+                        .overlay(alignment: .bottomTrailing) { EditBadge(size: 32).offset(x: 2, y: 2) }
+                    Text(model.hasPhoto ? "Change photo" : "Add a photo")
+                        .font(.custom(Theme.Typography.family, size: 13).weight(.bold))
+                        .foregroundStyle(Theme.colors.text)
+                }
+                .contentShape(.rect)
             }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .confirmationDialog("Profile photo", isPresented: $model.choosingPhotoAction) {
-            Button("Choose a new photo") { pickingPhoto = true }
-            Button("Remove photo", role: .destructive) { model.fields.photo = .none }
+            .buttonStyle(.plain)
+            .confirmationDialog("Profile photo", isPresented: $choosingPhotoAction) {
+                Button("Choose a new photo") { pickingPhoto = true }
+                Button("Remove photo", role: .destructive) { model.removePhoto() }
+            }
+            if model.photoFailed { InlineError(message: MakeProfileModel.photoFailedMessage) }
         }
         .frame(maxWidth: .infinity)
     }
 
-    @ViewBuilder private var photoCircle: some View {
-        let size: CGFloat = 96
-        switch model.fields.photo {
-        case .none:
-            ProfileAvatar(name: model.fields.name, photoKey: nil, size: size)
-        case .saved(let key):
-            ProfileAvatar(name: model.fields.name, photoKey: key, size: size)
-        case .picked(let image):
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
-                .frame(width: size, height: size)
-                .clipShape(Circle())
+    private var photoCircle: some View {
+        ZStack {
+            if let image = model.uploadingPhoto ?? model.fields.photo?.image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 96, height: 96)
+                    .clipShape(Circle())
+            } else {
+                ProfileAvatar(name: model.fields.name, photoKey: model.fields.photo?.key, size: 96)
+            }
+            if model.uploadingPhoto != nil {
+                Circle().fill(Theme.colors.ground.opacity(0.5))
+                ProgressView().tint(Theme.colors.text)
+            }
         }
+        .frame(width: 96, height: 96)
     }
 }
 

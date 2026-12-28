@@ -1,13 +1,13 @@
 import DesignTokens
 import SwiftUI
 
-/// Settings, pushed from Profile: editing your profile and Taste picks, then Sign out and Delete account.
+/// Settings, pushed from Profile: Your style, then Sign out and Delete account.
 struct SettingsView: View {
-    var profile: AccountProfile?
-    var editing: ProfileEditing?
-
+    @Environment(AccountStore.self) private var account
+    @Environment(TagStore.self) private var tags
     @Environment(SessionModel.self) private var session
     @State private var confirmingDelete = false
+    @State private var editingStyle = false
     #if DEBUG
     @State private var switchingEnvironment = false
     #endif
@@ -17,7 +17,7 @@ struct SettingsView: View {
             Theme.colors.ground.ignoresSafeArea()
             ScrollView {
                 VStack(spacing: Theme.Spacing.space4) {
-                    if let editing { editingRows(editing) }
+                    styleRow
                     accountRows
                 }
                 .padding(Theme.Spacing.space4)
@@ -29,6 +29,17 @@ struct SettingsView: View {
         .sheet(isPresented: $confirmingDelete, onDismiss: session.clearDeleteAccountError) {
             DeleteAccountSheet()
         }
+        .sheet(isPresented: $editingStyle) {
+            YourStyleView(backend: account.backend) { saved in
+                editingStyle = false
+                if saved { tags.post(.success("Your style saved")) }
+            }
+        }
+    }
+
+    private var styleRow: some View {
+        SettingsRow(title: "Your style", color: Theme.colors.text, opensScreen: true) { editingStyle = true }
+            .background(Theme.colors.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
     }
 
     private var accountRows: some View {
@@ -50,34 +61,6 @@ struct SettingsView: View {
         }
         .background(Theme.colors.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
     }
-
-    private func editingRows(_ editing: ProfileEditing) -> some View {
-        VStack(spacing: 0) {
-            if editing.entry == .settings, let profile {
-                Button(action: editing.editProfile) {
-                    HStack(spacing: Theme.Spacing.space3) {
-                        ProfileAvatar(name: profile.name, photoKey: profile.photoKey, size: 48)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(profile.name)
-                                .font(.custom(Theme.Typography.family, size: 16).weight(.bold))
-                                .foregroundStyle(Theme.colors.text)
-                            Text("Edit profile")
-                                .font(.custom(Theme.Typography.family, size: 13))
-                                .foregroundStyle(Theme.colors.muted)
-                        }
-                        Spacer(minLength: 0)
-                        SettingsChevron()
-                    }
-                    .padding(Theme.Spacing.space4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                Divider().overlay(Theme.colors.line)
-            }
-            SettingsRow(title: "Taste picks", color: Theme.colors.text, opensScreen: true, action: editing.editTaste)
-        }
-        .background(Theme.colors.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
-    }
 }
 
 private struct SettingsRow: View {
@@ -93,22 +76,18 @@ private struct SettingsRow: View {
                     .font(Theme.Typography.body.font)
                     .foregroundStyle(color)
                 Spacer(minLength: 0)
-                if opensScreen { SettingsChevron() }
+                if opensScreen {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Theme.colors.muted)
+                        .accessibilityHidden(true)
+                }
             }
             .frame(minHeight: 52)
             .padding(.horizontal, Theme.Spacing.space4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-}
-
-private struct SettingsChevron: View {
-    var body: some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(Theme.colors.muted)
-            .accessibilityHidden(true)
     }
 }
 
@@ -130,10 +109,13 @@ private struct DeleteAccountSheet: View {
 }
 
 #Preview {
+    let api = APIStore()
     NavigationStack {
         SettingsView()
     }
-    .environment(APIStore())
-    .environment(SessionModel(backend: APISessionBackend(api: APIStore())))
+    .environment(api)
+    .environment(AccountStore(backend: APIAccountBackend(api: api)))
+    .environment(TagStore.live(api: api, accountID: nil))
+    .environment(SessionModel(backend: APISessionBackend(api: api)))
     .preferredColorScheme(.dark)
 }

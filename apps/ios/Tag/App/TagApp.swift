@@ -18,22 +18,10 @@ struct TagApp: App {
 
     var body: some Scene {
         WindowGroup {
-            root
+            AppRouter()
                 .environment(api)
                 .environment(session)
                 .onOpenURL { GoogleSignInProvider.handle($0) }
         }
-    }
-
-    @ViewBuilder private var root: some View {
-        #if DEBUG
-        if let state = EditProfileMockup.State.launched {
-            EditProfileMockup(state: state)
-        } else {
-            AppRouter()
-        }
-        #else
-        AppRouter()
-        #endif
     }
 }

@@ -1,129 +1,191 @@
 import Observation
 import UIKit
 
-/// How a screen opens profile and taste editing.
-struct ProfileEditing {
-    /// Where Edit profile opens from.
-    enum Entry {
-        /// Your photo and name at the top of Profile.
-        case profile
-        /// A row in Settings.
-        case settings
-    }
-
-    let entry: Entry
-    let editProfile: () -> Void
-    let editTaste: () -> Void
-}
-
-/// Edit profile: the fields as typed next to the saved ones, the username check and the save.
+/// Edit profile: the fields as typed next to the saved ones, the live username check, the photo upload and the save.
 @MainActor
 @Observable
 final class EditProfileModel {
-    /// The photo the profile would have after saving.
-    enum Photo: Equatable {
-        case none
-        case saved(key: String)
-        case picked(UIImage)
+    /// A profile photo in the images bucket. One picked here also has its image, to show before the CDN has it.
+    struct Photo: Equatable {
+        let key: String
+        var image: UIImage?
+
+        static func == (lhs: Photo, rhs: Photo) -> Bool { lhs.key == rhs.key }
     }
 
-    /// Everything the screen edits, exactly as typed.
+    /// Everything the screen edits.
     struct Fields: Equatable {
         var name: String
         var username: String
         var pronouns: String
-        var photo: Photo
+        var photo: Photo?
+
+        /// The fields as they are saved: trimmed, and the username as the API checks it.
+        fileprivate var normalized: Fields {
+            Fields(
+                name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                username: MakeProfileModel.normalized(username),
+                pronouns: pronouns.trimmingCharacters(in: .whitespacesAndNewlines),
+                photo: photo
+            )
+        }
     }
 
-    let saved: Fields
-    var fields: Fields
-    var usernameStatus: MakeProfileModel.UsernameStatus
-    var choosingPhotoAction = false
-    var confirmingDiscard = false
-    private(set) var isSaving: Bool
+    /// The fields exactly as typed.
+    var fields: Fields {
+        didSet { if fields != oldValue { saveError = nil } }
+    }
+
+    private(set) var usernameStatus: MakeProfileModel.UsernameStatus = .empty
+    /// A picked photo still uploading.
+    private(set) var uploadingPhoto: UIImage?
+    /// The last pick couldn't be read or uploaded.
+    private(set) var photoFailed = false
+    private(set) var isSaving = false
     private(set) var saveError: String?
+    private var saved: Fields
 
-    @ObservationIgnored private let check: (String) async -> MakeProfileModel.UsernameStatus
-    @ObservationIgnored private let commit: (Fields) async -> Bool
+    @ObservationIgnored private let account: AccountStore
 
-    /// - Parameters:
-    ///   - saved: The profile as it is now.
-    ///   - fields: The fields to start from; the saved ones by default.
-    ///   - usernameStatus: What the line under the username says first.
-    ///   - isSaving: Whether a save is running.
-    ///   - saveError: Why the last save failed.
-    ///   - check: Asks whether a normalized username is free.
-    ///   - commit: Saves the fields and returns whether that worked.
-    init(
-        saved: Fields,
-        fields: Fields? = nil,
-        usernameStatus: MakeProfileModel.UsernameStatus = .empty,
-        isSaving: Bool = false,
-        saveError: String? = nil,
-        check: @escaping (String) async -> MakeProfileModel.UsernameStatus,
-        commit: @escaping (Fields) async -> Bool
-    ) {
-        self.saved = saved
-        self.fields = fields ?? saved
-        self.usernameStatus = usernameStatus
-        self.isSaving = isSaving
-        self.saveError = saveError
-        self.check = check
-        self.commit = commit
+    /// - Parameter account: The profile to edit, which shows what is saved here.
+    init(account: AccountStore) {
+        self.account = account
+        let profile = account.profile
+        let current = Fields(
+            name: profile?.name ?? "",
+            username: profile?.username ?? "",
+            pronouns: profile?.pronouns ?? "",
+            photo: profile?.photoKey.map { Photo(key: $0) }
+        )
+        saved = current
+        fields = current
     }
 
-    var hasChanges: Bool { fields != saved }
+    /// Leaving now would lose something.
+    var hasChanges: Bool { fields.normalized != saved.normalized || uploadingPhoto != nil }
 
-    var normalizedUsername: String { MakeProfileModel.normalized(fields.username) }
+    var normalizedUsername: String { fields.normalized.username }
 
-    var nameTooLong: Bool { Self.trimmed(fields.name).utf16.count > MakeProfileModel.nameLimit }
+    var nameTooLong: Bool { fields.normalized.name.utf16.count > MakeProfileModel.nameLimit }
 
-    var pronounsTooLong: Bool { Self.trimmed(fields.pronouns).utf16.count > MakeProfileModel.pronounsLimit }
+    var pronounsTooLong: Bool { fields.normalized.pronouns.utf16.count > MakeProfileModel.pronounsLimit }
 
-    private var usernameIsFine: Bool {
-        normalizedUsername == saved.username || usernameStatus == .available
-    }
+    /// The circle shows a photo: one uploading, picked or saved.
+    var hasPhoto: Bool { uploadingPhoto != nil || fields.photo != nil }
 
-    /// Save is enabled: something changed, every field is one the API accepts and nothing is saving.
+    /// Save is enabled: something changed, every field is one the API accepts, and nothing is uploading or saving.
     var canSave: Bool {
-        hasChanges && !isSaving && !Self.trimmed(fields.name).isEmpty && !nameTooLong && !pronounsTooLong && usernameIsFine
+        hasChanges && !isSaving && uploadingPhoto == nil && !fields.normalized.name.isEmpty && !nameTooLong && !pronounsTooLong
+            && (normalizedUsername == saved.username || usernameStatus == .available)
     }
 
-    /// Checks the username after an edit. Your own username needs no check and shows no line.
-    func usernameChanged() async {
+    /// Marks the username as being checked, or answers at once when it is empty, breaks the rules or is already yours.
+    /// Call on every edit, then ``checkUsername()`` after ``MakeProfileModel/checkDelay``.
+    func usernameChanged() {
         let value = normalizedUsername
-        guard value != saved.username else {
+        if value == saved.username || value.isEmpty {
             usernameStatus = .empty
-            return
+        } else {
+            usernameStatus = MakeProfileModel.followsRules(value) ? .checking : .invalid
         }
-        guard MakeProfileModel.followsRules(value) else {
-            usernameStatus = value.isEmpty ? .empty : .invalid
-            return
+    }
+
+    /// Asks the API whether the current username is free. An answer for a username edited since is dropped.
+    func checkUsername() async {
+        guard usernameStatus == .checking else { return }
+        let value = normalizedUsername
+        let status: MakeProfileModel.UsernameStatus
+        do {
+            status = .init(try await account.backend.usernameAvailability(value))
+        } catch {
+            guard !Task.isCancelled else { return }
+            status = .checkFailed
         }
-        usernameStatus = .checking
-        try? await Task.sleep(for: MakeProfileModel.checkDelay)
-        guard !Task.isCancelled else { return }
-        let status = await check(value)
-        guard !Task.isCancelled, value == normalizedUsername else { return }
+        guard value == normalizedUsername, !Task.isCancelled else { return }
         usernameStatus = status
     }
 
-    /// Saves the fields. A failure keeps everything as typed.
+    /// Shrinks a picked photo to a JPEG and uploads it. If it fails, the photo shown before stays.
     ///
-    /// - Returns: `true` when saved; otherwise the screen shows why.
+    /// - Parameter data: The picked photo's data, in any format UIKit reads, or `nil` when it couldn't be read.
+    func pickPhoto(_ data: Data?) async {
+        photoFailed = false
+        guard let data, let image = UIImage(data: data), let jpeg = MakeProfileModel.jpeg(from: image) else {
+            photoFailed = true
+            return
+        }
+        uploadingPhoto = image
+        let key = try? await account.backend.uploadPhoto(jpeg)
+        guard uploadingPhoto === image else { return }
+        uploadingPhoto = nil
+        if let key {
+            fields.photo = Photo(key: key, image: image)
+        } else {
+            photoFailed = true
+        }
+    }
+
+    /// Takes the photo off, along with one still uploading.
+    func removePhoto() {
+        uploadingPhoto = nil
+        photoFailed = false
+        fields.photo = nil
+    }
+
+    /// Saves what changed, the username first because it alone can be refused. Whatever was saved shows everywhere at
+    /// once, and a failure keeps everything as typed.
+    ///
+    /// - Returns: `true` when all of it is saved; otherwise the screen shows why.
     func save() async -> Bool {
         guard canSave else { return false }
         isSaving = true
         saveError = nil
         defer { isSaving = false }
-        guard await commit(fields) else {
+        let wanted = fields.normalized
+        do {
+            if wanted.username != saved.username {
+                switch try await account.backend.setUsername(wanted.username, name: wanted.name) {
+                case .saved:
+                    saved.username = wanted.username
+                    usernameStatus = .empty
+                    showSaved()
+                case .taken(let suggestions):
+                    usernameStatus = .taken(suggestions: suggestions)
+                    return false
+                case .invalid:
+                    usernameStatus = .invalid
+                    return false
+                }
+            }
+            let patch = patch(to: wanted)
+            if patch != ProfilePatch() {
+                try await account.backend.updateProfile(patch)
+                saved = wanted
+                showSaved()
+            }
+        } catch {
             saveError = MakeProfileModel.saveFailedMessage
             return false
         }
         return true
     }
 
-    private static func trimmed(_ value: String) -> String {
-        value.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func patch(to wanted: Fields) -> ProfilePatch {
+        let current = saved.normalized
+        var patch = ProfilePatch()
+        if wanted.name != current.name { patch.name = .set(wanted.name) }
+        if wanted.pronouns != current.pronouns { patch.pronouns = wanted.pronouns.isEmpty ? .clear : .set(wanted.pronouns) }
+        if wanted.photo != current.photo { patch.photoKey = wanted.photo.map { .set($0.key) } ?? .clear }
+        return patch
+    }
+
+    private func showSaved() {
+        if let photo = saved.photo, let image = photo.image { ProfileAvatar.remember(image, photoKey: photo.key) }
+        account.show(AccountProfile(
+            name: saved.name,
+            username: saved.username,
+            pronouns: saved.pronouns.isEmpty ? nil : saved.pronouns,
+            photoKey: saved.photo?.key
+        ))
     }
 }

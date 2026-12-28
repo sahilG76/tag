@@ -15,6 +15,16 @@ final class MakeProfileModel {
         case invalid
         case rateLimited
         case checkFailed
+
+        /// What the line says for an answer from the live check.
+        init(_ availability: UsernameAvailability) {
+            self = switch availability {
+            case .available: .available
+            case .taken(let suggestions): .taken(suggestions: suggestions)
+            case .invalid: .invalid
+            case .rateLimited: .rateLimited
+            }
+        }
     }
 
     /// A photo uploaded to the images bucket, ready to save with the profile.
@@ -147,12 +157,7 @@ final class MakeProfileModel {
         let value = normalizedUsername
         let status: UsernameStatus
         do {
-            status = switch try await backend.usernameAvailability(value) {
-            case .available: .available
-            case .taken(let suggestions): .taken(suggestions: suggestions)
-            case .invalid: .invalid
-            case .rateLimited: .rateLimited
-            }
+            status = .init(try await backend.usernameAvailability(value))
         } catch {
             guard !Task.isCancelled else { return }
             status = .checkFailed
@@ -236,7 +241,10 @@ final class MakeProfileModel {
         return savedPronouns == nil ? .keep : .clear
     }
 
-    private static func jpeg(from image: UIImage) -> Data? {
+    /// Shrinks a photo to what profiles need: a JPEG at most 1080 px on its longest side.
+    ///
+    /// - Parameter image: The picked photo.
+    static func jpeg(from image: UIImage) -> Data? {
         let longest = max(image.size.width, image.size.height)
         let scale = min(1, 1080 / max(longest, 1))
         let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)

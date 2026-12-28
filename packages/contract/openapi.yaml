@@ -685,13 +685,13 @@ components:
     PlaceAfter:
       properties:
         after:
-          description: The sibling to place it right after, or null to place it first.
+          default: null
+          description: The sibling to place it right after. Null or left out places it
+            first.
           format: uuid
           type:
             - string
             - "null"
-      required:
-        - after
       type: object
     PostBoard:
       properties:

@@ -112,6 +112,7 @@ struct MakeProfileView: View {
                     .scaledToFill()
                     .frame(width: 80, height: 80)
                     .clipShape(Circle())
+                    .contentShape(.circle)
                 if model.uploadingPhoto != nil {
                     Circle().fill(Theme.colors.ground.opacity(0.5))
                     ProgressView().tint(Theme.colors.text)

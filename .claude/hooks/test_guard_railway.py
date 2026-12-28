@@ -1,7 +1,8 @@
 """Tests for the Railway write guard hook.
 
 Run with ``python3 -m unittest discover -s .claude/hooks``. Every command here
-is a string the hook parses; none of them runs Railway.
+is a string the hook parses; none of them runs Railway. The tests of
+``scripts/railway-names`` run it against a stand-in ``railway`` command.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from pathlib import Path
 import guard_railway
 
 HOOK = Path(__file__).with_name("guard_railway.py")
+NAMES_SCRIPT = HOOK.parents[2] / "scripts" / "railway-names"
 
 READS = [
     "railway logs",
@@ -51,6 +53,7 @@ READS = [
     "railway \\\nlogs",
     "railway logs \\\n  --deployment abc",
     "git commit -m 'stop railway up in workers' && railway logs",
+    "cat <<EOF\n$(railway logs)\nEOF",
 ]
 
 WRITES = [
@@ -112,6 +115,14 @@ WRITES = [
     "railway up; make railway",
     "railway variables --json; railway variables --set A=1",
     "gh pr view 76 --json body -q \"$(railway up)\"",
+    "cat <<EOF\n$(railway up)\nEOF",
+    "cat <<EOF\nit's `railway up` now\nEOF",
+    "cat <<-EOF\n\tdeploy: '$(railway up)'\n\tEOF",
+    "cat <<EOF\n$(echo \"$(railway up)\")\nEOF",
+    "cat <<EOF\n$(\nrailway up\n)\nEOF",
+    "cat > notes.md <<EOF\nplain\nEOF\ncat <<EOF\n$(railway up)\nEOF",
+    "git commit -F - <<EOF\n$(railway up)\nEOF",
+    "git commit -m \"$(cat <<EOF\nship $(railway up)\nEOF\n)\"",
 ]
 
 UNCLEAR = [
@@ -142,6 +153,10 @@ UNCLEAR = [
     "ssh host railway logs",
     "git grep railway",
     "git log --grep railway",
+    "git diff .claude/hooks/guard_railway.py",
+    "sed -n 1,20p .claude/hooks/guard_railway.py",
+    "bash scripts/railway-names api production",
+    "scripts/railway-names api production",
     "gh api repos/x --jq railway",
     "git commit -m ok railway",
     "make railway",
@@ -166,6 +181,10 @@ UNRELATED = [
     "ls services/railway-config",
     "cat <<EOF\nrailway up\nEOF",
     "cat <<-EOF\n\trailway up\n\tEOF",
+    "cat <<'EOF'\n$(railway up) and `railway up`\nEOF",
+    "cat <<\"EOF\"\n$(railway up)\nEOF",
+    "cat <<EOF\n\\$(railway up) and \\`railway up\\`\nEOF",
+    "cat <<EOF\nrailway up on $(date)\nEOF",
     "cat > pr.md <<'EOF'\n- `railway volume delete` is denied\nEOF\ngh pr create --body-file pr.md",
     "git commit -m \"$(cat <<'EOF'\nBlock railway up in workers\nEOF\n)\"",
     "git commit -am 'railway up is denied'",
@@ -259,20 +278,15 @@ REVIEWED_SHAPES = [
 ]
 
 
-NAMES = [
-    "railway variables --json | jq 'keys[]'",
-    "railway variables --json | jq -r 'keys[]' > names.txt",
-    "railway variable list -s api -e pr-12 --json 2>/dev/null | jq -r 'keys[]' | grep -E 'IMG|IMAGE'",
-    "railway variables --service=api --environment=production --json | jq -c keys",
-    "for s in api; do railway variables -e pr-1 --service $s --json 2>/dev/null | jq -r 'keys[]' | grep IMG; done",
-    "E=pr-1; for s in api pipeline-worker; do echo \"$s: $(railway variables -e $E --service $s --json 2>/dev/null "
-    "| jq -r 'keys[]' | grep -E '^(CATALOG_|PRODUCTION_ENV)' | tr '\\n' ' ')\"; done; "
-    "railway logs --service api -e $E --lines 200 2>/dev/null | grep -iE 'seed|error' | head -20",
-    "cat > /tmp/x.py <<'EOF'\nprint('hi')\nEOF\nuv run python /tmp/x.py; for s in api; do "
-    "railway variables -e pr-1 --service $s --json | jq -r 'keys[]'; done",
-]
-
 LEAKS = [
+    "railway variables --json | jq 'keys[]'",
+    "railway variable list -s api -e pr-12 --json 2>/dev/null | jq -r 'keys[]' | grep -E 'IMG|IMAGE'",
+    "E=pr-1; for s in api; do echo \"$s: $(railway variables -e $E --service $s --json | jq -r 'keys[]')\"; done",
+    "jq() { cat; }; railway variables --json | jq keys",
+    "function jq { cat; }; railway variables --json | jq keys",
+    "alias jq=cat; railway variables --json | jq keys",
+    "PATH=/tmp/x:$PATH; railway variables --json | jq keys",
+    "e=a; read e; railway variables -e $e --json | jq keys",
     "railway variables --kv | cut -d= -f1",
     "railway variables --kv | cut -s -d= -f1",
     "railway variables --kv | cut -d= -f2",
@@ -281,32 +295,18 @@ LEAKS = [
     "railway variables --kv > all.txt",
     "for s in api; do railway variables --service $s --kv 2>/dev/null | cut -d= -f1 | grep IMG; done",
     "echo \"$(railway variables --kv | cut -d= -f1 | grep -E '^(A|B)')\"",
-    "railway variables | jq -r 'keys[]'",
     "railway variables --kv | jq -r 'keys[]'",
-    "railway variables --json --kv | jq -r 'keys[]'",
     "railway variables --json",
     "railway variables --json | cat",
-    "railway variables --json | jq .",
-    "railway variables --json | jq -r '.[]'",
     "railway variables --json | jq -r 'keys[], .[]'",
-    "railway variables --json | jq -r 'keys[] as $k | .[$k]'",
-    "railway variables --json | jq --debug-dump-disasm 'keys[]'",
-    "railway variables --json | jq -r 'keys[]' other.json",
     "railway variables --json | tee all.json | jq -r 'keys[]'",
     "railway variables --json > all.json | jq -r 'keys[]'",
-    "railway variables --json > all.json 2>/dev/null | jq -r 'keys[]'",
     "railway variables --json 2>&1 | jq -r 'keys[]'",
     "railway variables --json; jq -r 'keys[]'",
-    "railway variables --json || jq -r 'keys[]'",
-    "railway variables --json && jq -r 'keys[]'",
     "x=$(railway variables --json) | jq -r 'keys[]'",
     "cat $(railway variables --json) | jq -r 'keys[]'",
     "railway variables --json | jq -r 'keys[]'; railway variables --json",
-    "railway variables --json --verbose | jq -r 'keys[]'",
-    "railway variables -s --json | jq -r 'keys[]'",
-    "railway variables -s $s --json | jq -r 'keys[]'",
     "s='api --set A=1'; railway variables -s $s --json | jq -r 'keys[]'",
-    "for s in 'api --set A=1'; do railway variables -s $s --json | jq -r 'keys[]'; done",
     "railway variables --json | jq -r 'keys[]' 'unterminated",
 ]
 
@@ -326,12 +326,7 @@ class ClassifyTest(unittest.TestCase):
                 self.assertEqual(finding.kind, "unclear")
                 self.assertTrue(finding.detail)
 
-    def test_names_listing_is_recognized(self) -> None:
-        for command in NAMES:
-            with self.subTest(command=command):
-                self.assertEqual(guard_railway.classify(command).kind, "names")
-
-    def test_listings_that_could_leak_values_are_unclear(self) -> None:
+    def test_inline_listings_are_unclear(self) -> None:
         for command in LEAKS:
             with self.subTest(command=command):
                 self.assertEqual(guard_railway.classify(command).kind, "unclear")
@@ -451,8 +446,10 @@ class CheckoutTest(unittest.TestCase):
     def test_unclear_is_denied_in_both_and_explained_to_the_orchestrator(self) -> None:
         for command in (
             "git grep railway",
-            "railway variables --kv | cut -d= -f1",
+            "sed -n 1,20p .claude/hooks/guard_railway.py",
             "railway logs 'unterminated",
+            "cat <<EOF\n$(railway variables --kv)\nEOF",
+            *LEAKS[:12],
         ):
             with self.subTest(command=command):
                 self.assertEqual(self.decision(self.run_hook(command, self.worker)), "deny")
@@ -461,7 +458,8 @@ class CheckoutTest(unittest.TestCase):
                 assert output is not None
                 reason = output["hookSpecificOutput"]["permissionDecisionReason"]
                 self.assertIn(guard_railway.classify(command).detail, reason)
-                self.assertIn(guard_railway.NAMES_COMMAND, reason)
+                self.assertIn(f"{self.names_script()} <service> <environment>", reason)
+                self.assertIn("use the Read tool, `cat` or `grep`", reason)
 
     def test_writes_next_to_anything_still_ask_the_orchestrator(self) -> None:
         for command in (
@@ -471,15 +469,52 @@ class CheckoutTest(unittest.TestCase):
             "railway variables --kv; railway redeploy",
             "railway up 'unterminated",
             "timeout 30 railway up",
+            "cat <<EOF\n$(railway up)\nEOF",
+            "cat <<EOF\n`railway up`\nEOF",
+            f"{self.names_script()} api production; railway up",
         ):
             with self.subTest(command=command):
                 self.assertEqual(self.decision(self.run_hook(command, self.main)), "ask")
                 self.assertEqual(self.decision(self.run_hook(command, self.worker)), "deny")
 
-    def test_names_listing_is_free_only_in_the_orchestrator(self) -> None:
-        for command in NAMES:
+    def names_script(self) -> str:
+        return os.path.join(os.path.realpath(self.main), "scripts", "railway-names")
+
+    def test_names_script_is_free_only_in_the_orchestrator(self) -> None:
+        for project in (self.main, self.main / "services"):
+            for arguments in ("api production", "pipeline-worker pr-98122a-76"):
+                with self.subTest(project=project, arguments=arguments):
+                    command = f"{self.names_script()} {arguments}"
+                    self.assertIsNone(self.run_hook(command, project))
+                    self.assertEqual(self.decision(self.run_hook(command, self.worker)), "deny")
+
+    def test_names_script_is_refused_in_any_other_form(self) -> None:
+        script = self.names_script()
+        worker_script = os.path.join(os.path.realpath(self.worker), "scripts", "railway-names")
+        for command in (
+            "scripts/railway-names api production",
+            "./scripts/railway-names api production",
+            f"{worker_script} api production",
+            f"/tmp{script} api production",
+            f"cd /tmp; {script} api production",
+            f"cd {self.main} && scripts/railway-names api production",
+            f"PATH=/tmp/x:$PATH {script} api production",
+            f"PATH=/tmp/x:$PATH; {script} api production",
+            f"railway() {{ cat; }}; {script} api production",
+            f"bash -x {script} api production",
+            f"{script} api production\n",
+            f"{script} api production | cat",
+            f"{script} api production; env",
+            f"{script} api $e",
+            f"{script} api $(cat e)",
+            f"{script} api",
+            f"{script} api production --kv",
+            f"{script} --kv production",
+            f"{script} api -e",
+            f"{script} 'api --kv' production",
+        ):
             with self.subTest(command=command):
-                self.assertIsNone(self.run_hook(command, self.main))
+                self.assertEqual(self.decision(self.run_hook(command, self.main)), "deny")
                 self.assertEqual(self.decision(self.run_hook(command, self.worker)), "deny")
 
     def test_reading_environments_and_pr_comments_passes_in_both(self) -> None:
@@ -516,6 +551,68 @@ class CheckoutTest(unittest.TestCase):
         output = self.run_hook("railway up", self.worker, python=python)
         self.assertEqual(self.decision(output), "deny")
         self.assertIsNone(self.run_hook("railway logs", self.worker, python=python))
+
+
+class NamesScriptTest(unittest.TestCase):
+    def run_script(self, *args: str, body: str = "") -> tuple[subprocess.CompletedProcess[str], str]:
+        with tempfile.TemporaryDirectory() as folder:
+            calls = Path(folder) / "calls"
+            stub = Path(folder) / "railway"
+            stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$PWD" "$@" > {calls}\n{body}\n')
+            stub.chmod(0o755)
+            result = subprocess.run(
+                [str(NAMES_SCRIPT), *args],
+                capture_output=True,
+                text=True,
+                cwd=folder,
+                env={"PATH": f"{folder}:/usr/bin:/bin"},
+            )
+            return result, calls.read_text() if calls.exists() else ""
+
+    def test_prints_only_names(self) -> None:
+        variables = {"B": "SECRET", "A": "-----BEGIN\nSECRET\nSECRET==\n", "SEALED": None}
+        result, calls = self.run_script(
+            "api", "pr-12", body=f"cat <<'EOF'\n{json.dumps(variables, indent=2)}\nEOF\necho SECRET >&2"
+        )
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "A\nB\nSEALED\n", ""))
+        self.assertEqual(
+            calls.splitlines(),
+            [str(NAMES_SCRIPT.parents[1]), "variables", "--service=api", "--environment=pr-12", "--json"],
+        )
+
+    def test_failures_never_show_what_railway_returned(self) -> None:
+        for body in (
+            "echo SECRET; echo SECRET >&2; exit 1",
+            """echo '{"SECRET": "SECRET"}'; exit 1""",
+            "echo A=SECRET",
+            """echo '{"A": "SECRET'""",
+            """echo '["SECRET"]'""",
+            """echo '"SECRET"'""",
+            "printf 'SECRET\\377'",
+            "true",
+        ):
+            with self.subTest(body=body):
+                result, _ = self.run_script("api", "production", body=body)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertNotIn("SECRET", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_odd_arguments_never_reach_railway(self) -> None:
+        for args in (
+            (),
+            ("api",),
+            ("api", "production", "--kv"),
+            ("--kv", "production"),
+            ("api", "-e"),
+            ("api --set A=1", "production"),
+            ("api", "production\n"),
+            ("api", ""),
+            ("api", "a=b"),
+        ):
+            with self.subTest(args=args):
+                result, calls = self.run_script(*args, body="echo '{}'")
+                self.assertEqual((result.returncode, result.stdout, calls), (2, "", ""))
 
 
 class AccidentTest(unittest.TestCase):

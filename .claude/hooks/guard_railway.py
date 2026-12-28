@@ -13,10 +13,10 @@ command the hook cannot confirm as read-only is denied with what tripped it and
 how to rewrite it, so a read never waits on Sahil. A plain ``railway`` call that
 is not a known read always counts as a write, so every change can be approved.
 
-The orchestrator may also list variable names, only as
-``railway variables --json | jq 'keys[]'``. ``--kv | cut -d= -f1`` is refused:
-``--kv`` prints values raw, so later lines of a multi-line value reach the
-output, and ``cut -s`` still prints the ones that contain ``=``.
+Listing variables is refused in every inline form, because anything around it can
+make it print values. The orchestrator may run ``scripts/railway-names`` instead,
+which prints only the names, and only as the whole command, by its absolute path
+in the main checkout. Edits to that script need the same review as this hook.
 
 A failure inside the hook stops the command: denied in workers, a prompt in the
 orchestrator.
@@ -133,10 +133,7 @@ EMBEDDED_CALL = re.compile(
 )
 EMBEDDED_WORD = re.compile(r"[^\s\"'`,\[\]()]+")
 SUBCOMMAND = re.compile(r"[A-Za-z][\w-]*")
-PLAIN_VALUE = re.compile(r"[A-Za-z0-9][\w.-]*")
-VARIABLE_VALUE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})")
-NAMES_FILTER = re.compile(r"\s*keys(_unsorted)?\s*(\[\]\s*)?")
-JQ_OUTPUT_FLAGS = {"-r", "-c", "--raw-output", "--compact-output"}
+NAMES_ARGUMENT = r"[A-Za-z0-9][A-Za-z0-9_-]*"
 SEPARATOR_CHARS = set(";&|()")
 HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 COMMAND_START = re.compile(r"[;&|(`]")
@@ -153,8 +150,7 @@ HTTP_CLIENTS = HTTPIE_CLIENTS | {"curl", "wget"}
 HTTPIE_SENDS = ("--form", "--multipart", "--raw", "-f")
 HTTPIE_ITEM = re.compile(r"^[^:=@]*?(==|:=@|:=|=@|=|@|:)")
 
-NAMES_COMMAND = "railway variables -s <service> -e <environment> --json | jq -r 'keys[]'"
-RANK = {"none": 0, "read": 1, "names": 2, "unclear": 3, "write": 4}
+RANK = {"none": 0, "read": 1, "unclear": 2, "write": 3}
 DENY_REASON = (
     "Blocked: workers never change Railway. `{command}` is a Railway write. Ask the "
     "orchestrator with `orca orchestration ask` and end your turn; it runs Railway changes "
@@ -170,7 +166,8 @@ REFUSE_REASON = (
     "Blocked without asking Sahil: the Railway guard could not confirm that this command only "
     "reads. What tripped it: {detail}. Rewrite the command and carry on. Reads run freely as "
     "plain calls: logs, status, list, whoami, link, config plan, deployment list, environment "
-    "list and --help. List variable names with `" + NAMES_COMMAND + "`. To change Railway, run "
+    "list and --help. For files and text, use the Read tool, `cat` or `grep`. To list variable "
+    "names, run `{script} <service> <environment>` as the whole command. To change Railway, run "
     "the change as its own plain `railway ...` command, which asks Sahil to approve it."
 )
 UNCHECKED_REASON = (
@@ -184,28 +181,14 @@ class Finding(NamedTuple):
 
     Attributes:
         kind: ``"none"`` when it never runs Railway, ``"read"`` when every
-            Railway call is a parsed read-only call, ``"names"`` when it also
-            lists variable names without values, ``"unclear"`` when it cannot be
-            confirmed as read-only, ``"write"`` when it holds a recognized write.
+            Railway call is a parsed read-only call, ``"unclear"``
+            when it cannot be confirmed as read-only, ``"write"`` when it holds a
+            recognized write.
         detail: What tripped the guard, for ``"unclear"``.
     """
 
     kind: str
     detail: str = ""
-
-
-class Segment(NamedTuple):
-    """One simple command of a shell command line.
-
-    Attributes:
-        operator: The operator in front of it, empty for the first one.
-        words: Its words, empty between two adjacent operators.
-        targets: Its redirection targets.
-    """
-
-    operator: str
-    words: list[str]
-    targets: list[str]
 
 
 def is_railway(token: str) -> bool:
@@ -230,7 +213,9 @@ def drop_inert_heredocs(command: str) -> str:
         The command without bodies of heredocs fed to a command on the
         non-executing list, such as ``cat``, or to a message command such as
         ``git commit -F -``. Bodies fed to shells or any other command stay, so
-        they are still inspected.
+        they are still inspected. The shell runs substitutions in a body whose
+        delimiter is not quoted, so those that mention ``railway`` stay, each as
+        a command on its own line.
     """
     lines = command.split("\n")
     kept: list[str] = []
@@ -245,13 +230,19 @@ def drop_inert_heredocs(command: str) -> str:
         words = [word.strip("\"'") for word in COMMAND_START.split(line[: match.start()])[-1].split()]
         if not words or (os.path.basename(words[0]) not in NON_EXECUTING and message_values(words) is None):
             continue
-        strip_tabs, delimiter = match.group(1), match.group(3)
+        strip_tabs, quoted, delimiter = match.groups()
+        body: list[str] = []
+        rest: list[str] = []
         while index < len(lines):
-            body = lines[index].lstrip("\t") if strip_tabs else lines[index]
+            text = lines[index].lstrip("\t") if strip_tabs else lines[index]
             index += 1
-            if body.strip() == delimiter or body.startswith(delimiter + ")"):
-                kept.append(body[len(delimiter) :])
+            if text.strip() == delimiter or text.startswith(delimiter + ")"):
+                rest.append(text[len(delimiter) :])
                 break
+            body.append(text)
+        if not quoted:
+            kept += [run for run in substitutions("\n".join(body), quoting=False) if "railway" in run]
+        kept += rest
     return "\n".join(kept)
 
 
@@ -453,11 +444,7 @@ def railway_call(args: list[str]) -> Finding:
     if subcommand in VARIABLES:
         if any(arg.startswith(("--set", "--remove")) for arg in args) or (rest and rest[0] not in {"list", "ls"}):
             return Finding("write")
-        detail = (
-            f"`railway {subcommand}` can print secret values, and `--kv | cut` still prints lines of "
-            "multi-line values, so only the exact names command is free"
-        )
-        return Finding("unclear", detail)
+        return Finding("unclear", f"`railway {subcommand}` can print secret values, whatever it is piped into")
     if subcommand in UNLISTED_READS or (
         subcommand not in STANDALONE_WRITES and rest and rest[0] in READ_ACTIONS
     ):
@@ -502,97 +489,35 @@ def unconfirmed(text: str, detail: str) -> Finding:
     return Finding("write") if embedded_write(text) else Finding("unclear", detail)
 
 
-def plain_value(value: str, scope: str) -> bool:
-    """Tell whether a flag value is one plain word that cannot smuggle in arguments.
-
-    Args:
-        value: The value as a parsed word.
-        scope: The whole command, where a shell variable must be bound.
-
-    Returns:
-        True for a literal name or id, and for ``$name`` when every loop and
-        assignment that binds it in the command uses plain literals.
-    """
-    match = VARIABLE_VALUE.fullmatch(value)
-    if not match:
-        return bool(PLAIN_VALUE.fullmatch(value))
-    name = match[1] or match[2]
-    bound = re.findall(rf"(?<![\w-]){name}\+?=([^\s;]*)", scope)
-    for words in re.findall(rf"\bfor\s+{name}\s+in\s+([^;\n]*)", scope):
-        bound += words.split()
-    return bool(bound) and all(PLAIN_VALUE.fullmatch(word) for word in bound)
-
-
-def lists_names(segment: Segment, following: Segment | None, scope: str) -> bool:
-    """Tell whether a variables listing can only output variable names.
-
-    Args:
-        segment: The simple command that runs ``railway variables``.
-        following: The simple command right after it, if any.
-        scope: The whole command, for values given as shell variables.
-
-    Returns:
-        True only for ``railway variables [list] --json`` with plain service,
-        environment and project values, no redirection except to ``/dev/null``,
-        piped directly into ``jq`` with ``keys`` or ``keys[]`` as its only
-        argument besides output flags.
-    """
-    if following is None or following.operator != "|" or following.words[:1] != ["jq"]:
-        return False
-    filters = [word for word in following.words[1:] if word not in JQ_OUTPUT_FLAGS]
-    if len(filters) != 1 or not NAMES_FILTER.fullmatch(filters[0]):
-        return False
-    if any(target != "/dev/null" for target in segment.targets):
-        return False
-    args = unwrap(segment.words)[1:]
-    if (positionals(args) or [""])[0] not in VARIABLES or "--json" not in args:
-        return False
-    value_next = False
-    for arg in args:
-        name, _, value = arg.partition("=")
-        if value_next:
-            value_next = False
-            if not plain_value(arg, scope):
-                return False
-        elif arg in VALUE_FLAGS:
-            value_next = True
-        elif name in VALUE_FLAGS:
-            if not plain_value(value, scope):
-                return False
-        elif arg not in VARIABLES | {"list", "ls", "--json"}:
-            return False
-    return not value_next
-
-
-def segments(tokens: list[str]) -> list[Segment]:
+def segments(tokens: list[str]) -> list[tuple[list[str], list[str]]]:
     """Split tokens into simple commands, setting redirection targets aside.
 
     Args:
         tokens: Output of :func:`tokenize`.
 
     Returns:
-        One segment per simple command between ``;``, ``&&``, ``||``, ``|``,
-        ``&`` and parentheses. Process substitutions such as ``<(`` split
-        commands like parentheses do.
+        One ``(words, redirection targets)`` pair per simple command between
+        ``;``, ``&&``, ``||``, ``|``, ``&`` and parentheses. Process
+        substitutions such as ``<(`` split commands like parentheses do.
     """
-    result = [Segment("", [], [])]
+    result: list[tuple[list[str], list[str]]] = [([], [])]
     target_next = False
     for token in tokens:
         if target_next:
             target_next = False
-            result[-1].targets.append(token)
+            result[-1][1].append(token)
             continue
         is_operator = bool(token) and set(token) <= SEPARATOR_CHARS | {"<", ">"}
         if is_operator and ("(" in token or ")" in token or not ("<" in token or ">" in token)):
-            result.append(Segment(token, [], []))
+            result.append(([], []))
         elif is_operator:
-            words = result[-1].words
+            words = result[-1][0]
             if words and words[-1].isdigit():
                 words.pop()
             target_next = True
         else:
-            result[-1].words.append(token)
-    return result
+            result[-1][0].append(token)
+    return [(words, targets) for words, targets in result if words or targets]
 
 
 def substitution_end(text: str, start: int) -> int:
@@ -629,11 +554,13 @@ def substitution_end(text: str, start: int) -> int:
     return len(text)
 
 
-def substitutions(text: str) -> list[str]:
+def substitutions(text: str, quoting: bool = True) -> list[str]:
     """List the outermost command substitutions the shell would run.
 
     Args:
         text: Shell text without comments.
+        quoting: Whether quotes have their usual meaning. In a heredoc body they
+            are plain characters.
 
     Returns:
         The commands inside ``$(...)`` and backticks, except in single quotes,
@@ -657,7 +584,7 @@ def substitutions(text: str) -> list[str]:
             end = len(text) if end == -1 else end
             result.append(text[index + 1 : end])
             index = end
-        elif char in "'\"" and quote in {"", char}:
+        elif quoting and char in "'\"" and quote in {"", char}:
             quote = "" if quote else char
         index += 1
     return result
@@ -852,31 +779,29 @@ def reads_hosts(words: list[str]) -> bool:
     return head in HOST_READERS or bool(REPO_SCRIPT.fullmatch(words[0]))
 
 
-def output_is_data(parts: list[Segment]) -> bool:
+def output_is_data(parts: list[tuple[list[str], list[str]]]) -> bool:
     """Tell whether a command only handles expanded text as data.
 
     Args:
-        parts: The simple commands of the whole command.
+        parts: Output of :func:`segments` for the whole command.
 
     Returns:
         True when every command given a variable or a substitution is known not
         to execute its arguments. A bare assignment runs nothing.
     """
-    for part in parts:
-        words = unwrap(part.words)
+    for raw, _ in parts:
+        words = unwrap(raw)
         expanded = any("$" in word or "`" in word for word in words)
         if expanded and os.path.basename(words[0]) not in DATA_COMMANDS:
             return False
     return True
 
 
-def classify_segment(segment: Segment, following: Segment | None, scope: str, depth: int) -> Finding:
+def classify_segment(raw: list[str], depth: int) -> Finding:
     """Judge one simple command.
 
     Args:
-        segment: The simple command.
-        following: The simple command right after it, if any.
-        scope: The whole command, for values given as shell variables.
+        raw: The words of the simple command.
         depth: Nesting level of shell scripts and command substitutions.
 
     Returns:
@@ -884,7 +809,6 @@ def classify_segment(segment: Segment, following: Segment | None, scope: str, de
         accounted for makes it ``unclear``, or ``write`` when its words spell out
         a recognized write.
     """
-    raw = segment.words
     words = unwrap(raw)
     found = Finding("none")
     accounted = 0
@@ -893,10 +817,10 @@ def classify_segment(segment: Segment, following: Segment | None, scope: str, de
         script = shell_script(words)
         messages = message_values(words)
         if script is not None:
-            found = classify(script, depth + 1, scope)
+            found = classify(script, depth + 1)
             accounted = mentions([script])
         elif is_railway(words[0]):
-            found = Finding("names") if lists_names(segment, following, scope) else railway_call(words[1:])
+            found = railway_call(words[1:])
             accounted = mentions(raw)
         elif head in NON_EXECUTING:
             accounted = mentions(raw)
@@ -915,7 +839,7 @@ def classify_segment(segment: Segment, following: Segment | None, scope: str, de
     return found
 
 
-def classify(command: str, depth: int = 0, scope: str = "") -> Finding:
+def classify(command: str, depth: int = 0) -> Finding:
     """Classify a shell command by the Railway calls it makes.
 
     Every mention of ``railway`` must be accounted for: as part of a parsed
@@ -928,14 +852,12 @@ def classify(command: str, depth: int = 0, scope: str = "") -> Finding:
     Args:
         command: The shell command about to run.
         depth: Nesting level of shell scripts and command substitutions.
-        scope: The outermost command, empty when this is it.
 
     Returns:
         The most serious finding in the command.
     """
     if "railway" not in command:
         return Finding("none")
-    scope = scope or command
     text = strip_comments(drop_inert_heredocs(command).replace("\\\n", ""))
     tokens = tokenize(text)
     if tokens is None:
@@ -946,19 +868,18 @@ def classify(command: str, depth: int = 0, scope: str = "") -> Finding:
     findings = [Finding("none")]
     for nested in substitutions(text):
         if "railway" in nested:
-            finding = classify(nested, depth + 1, scope)
+            finding = classify(nested, depth + 1)
             only_hosts = host_mentions([nested]) == mentions([nested])
             if finding.kind == "none" and not (only_hosts and output_is_data(parts)):
                 detail = f"the output of `$({nested})` could be run as a command; run it outside `$(...)`"
                 finding = unconfirmed(text, detail)
             findings.append(finding)
-    for index, segment in enumerate(parts):
-        words = unwrap(segment.words)
+    for raw, _ in parts:
+        words = unwrap(raw)
         if words and reads_stdin(words):
             detail = f"`{words[0]}` runs a script from standard input next to a mention of `railway`"
             findings.append(unconfirmed(command, detail))
-        following = parts[index + 1] if index + 1 < len(parts) else None
-        findings.append(classify_segment(segment, following, scope, depth))
+        findings.append(classify_segment(raw, depth))
     return max(findings, key=lambda finding: RANK[finding.kind])
 
 
@@ -1026,6 +947,23 @@ def orchestrator_session() -> bool:
         return False
 
 
+def names_script() -> str:
+    """Locate the script that lists variable names.
+
+    Returns:
+        The absolute path of ``scripts/railway-names`` in the session's checkout,
+        quoted for the shell. An absolute path runs the reviewed script whatever
+        the current directory is.
+
+    Raises:
+        RuntimeError: If git cannot resolve the checkout.
+    """
+    top = git(os.environ["CLAUDE_PROJECT_DIR"], "rev-parse", "--show-toplevel")
+    if not top:
+        raise RuntimeError("git could not locate the checkout")
+    return shlex.quote(os.path.join(top, "scripts", "railway-names"))
+
+
 def decide(command: str) -> dict | None:
     """Build the hook's permission decision for a command.
 
@@ -1041,11 +979,12 @@ def decide(command: str) -> dict | None:
         return None
     if not orchestrator_session():
         return verdict("deny", DENY_REASON.format(command=command))
-    if finding.kind == "names":
-        return None
     if finding.kind == "write":
         return verdict("ask", ASK_REASON.format(command=command))
-    return verdict("deny", REFUSE_REASON.format(detail=finding.detail))
+    script = names_script()
+    if re.fullmatch(f"{re.escape(script)} {NAMES_ARGUMENT} {NAMES_ARGUMENT}", command):
+        return None
+    return verdict("deny", REFUSE_REASON.format(detail=finding.detail, script=script))
 
 
 def main() -> int:

@@ -106,7 +106,7 @@ struct FriendProfileView: View {
                 }
             }
             .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
-            .refreshable { await Task { await model.load() }.value }
+            .tagRefreshable { await Task { await model.load() }.value }
         }
     }
 

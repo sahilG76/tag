@@ -183,7 +183,7 @@ struct FriendsScreen: View {
             .onChange(of: feed.cards.first?.id) {
                 if isAtTop { position.scrollTo(edge: .top) }
             }
-            .refreshable {
+            .tagRefreshable {
                 await Task {
                     async let lists: Void = requests.load(quietly: true)
                     await feed.refresh()

@@ -56,7 +56,7 @@ struct FriendRequestsView: View {
                 }
             }
             .contentMargins(.horizontal, 20, for: .scrollContent)
-            .refreshable { await Task { await requests.load() }.value }
+            .tagRefreshable { await Task { await requests.load() }.value }
         }
     }
 }

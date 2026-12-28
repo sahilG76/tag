@@ -65,6 +65,8 @@ The orchestrator's default is to **act, not ask**. It runs the loop below withou
 4. **Review.** On `worker_done`: run `/code-review` on the PR if your agent provides it; otherwise run a structured review of the PR diff, CI status, and Done-when evidence (or dispatch a reviewer worker). Send fixes back to the same worker with `orca orchestration send`. After two review-fix rounds on one PR, start a fresh worker on the branch instead, briefed from the issue's Handoff comment and the PR.
 5. **Merge.**
    - **Sahil verifies first** when the PR has anything he can see or run: an iOS change he can build in Xcode or the simulator, or a web change he can open in a browser (PR environment or localhost). The orchestrator sends him a verification brief (below) and merges only after he approves.
+     - **Run the brief before sending it.** The orchestrator, or the worker on its instruction, runs the brief's exact command from the same build and against the same API URL Sahil will use, performs its numbered checks and looks at the resulting screenshots. It also confirms that environment has the data the demo needs, such as products with photos.
+     - A failed check goes back to the worker, not to Sahil. A step no agent can run (real Google sign-in, signed-in steps on production) is named in the brief as not yet checked.
    - **The orchestrator merges on its own** only when the PR has nothing to verify by hand (API, pipeline, migrations, internal code) **and** CI is green, the review found nothing open, the Done-when steps are shown in the PR, no decision gate is crossed, and the area it touches already has M0's checks in place. Before M0 is done, nothing merges without Sahil.
    - Anything else goes to Sahil to merge. A **milestone's demo** always goes to Sahil before the milestone is called done.
 6. **Tear down.** After merge: the worker settles, `orca worktree rm` its worktree, mark the issue Done if the GitHub integration didn't, pull `main`, start the next unblocked issue.
@@ -92,7 +94,8 @@ Check:
   2. <action> → <expected result>
   3. <edge case, e.g. offline, empty state> → <expected result>
 
-Evidence from the worker: <screenshots, test output, a recording if one was made>
+Evidence: <screenshots from running this brief, test output, a recording if one was made>
+Not yet checked: <each step no agent could run, and why; leave out if none>
 
 Reply "merge" to merge, or tell me what's off and I'll send it back.
 ```

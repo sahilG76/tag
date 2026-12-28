@@ -42,9 +42,11 @@ Signed out, the app shows Welcome; Continue with Google runs the [GoogleSignIn](
 
 ## Friends
 
-`Tag/Friends/` holds the Friends feed, Friend profile and Friend board over `FriendsBackend` (`/v1/feed`, `/v1/feed/seen`, `/v1/friends`, `/v1/users/{username}`, `/v1/boards/{id}`). The feed reads again when the app comes back from the background and on pull to refresh, profiles and boards also each time they appear; nothing polls in between. A quiet refresh keeps the loaded pages and the reader's place: cards on screen are updated or dropped where they are, and newer ones come in once the reader is at the top. A late answer never replaces a newer one, and a card already showing is dropped from later pages. The feed counts as seen, up to its `asOf`, once its cards are in front of the viewer.
+`Tag/Friends/` holds the Friends feed, Friends list, Friend profile and Friend board over `FriendsBackend` (`/v1/feed`, `/v1/feed/seen`, `/v1/friends`, `/v1/users/{username}`, `/v1/boards/{id}`). The feed reads again when the app comes back from the background and on pull to refresh, profiles and boards also each time they appear; nothing polls in between. A quiet refresh keeps the loaded pages and the reader's place: cards on screen are updated or dropped where they are, and newer ones come in once the reader is at the top. A late answer never replaces a newer one, and a card already showing is dropped from later pages. The feed counts as seen, up to its `asOf`, once its cards are in front of the viewer.
 
 A profile or board the viewer can no longer see turns into one calm state that never says why, and its cards leave the feed at once, as does the "From …" label on Tag detail. A friend who changed username is found again by id. Tagging sends the `feed` source from a card and `friend_board` from a board. Layouts are remembered under `layout.friendBoards` and `layout.friendBoard`.
+
+The count beside the feed's title and the Friends list read from one `FriendsListModel`. Unfriending, from the list or a profile, takes the person out of both and out of the feed at once.
 
 Friend requests, Add friends and the empty feed's pending rows all read from one `FriendRequestsModel` (`/v1/friend-requests`), so they can't disagree. A change shows at once and outranks any list or search asked for before it was confirmed. Username search (`/v1/users/search`) runs 0.3 s after typing stops, and only the latest text's answer shows. A request that is gone reads the same whatever happened to it. Contacts and the invite link aren't there yet.
 

@@ -128,7 +128,7 @@ struct FriendProfileView: View {
 }
 
 /// The confirm for Unfriend (Q7). It stays up while the call runs, and shows a failure in the app's toast.
-private struct UnfriendSheet: View {
+struct UnfriendSheet: View {
     let model: FriendProfileModel
     /// Kept from when the sheet opened, since the profile forgets who it was of once they're unfriended.
     @State var firstName: String

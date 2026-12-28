@@ -77,9 +77,9 @@ struct BoardCover: View {
     }
 }
 
-/// One photo of a cover, cropped to fill its frame. `contentShape` keeps the cropped-off part from taking taps meant for
-/// what is around the cover.
-private struct CoverPhoto: View {
+/// A product photo that fills the frame it is given, cropped to it, with the blurhash until it loads. `contentShape`
+/// keeps the cropped-off part from taking taps meant for what is around it.
+struct CoverPhoto: View {
     let image: ProductImage?
     let cdnWidth: CDNWidth
 

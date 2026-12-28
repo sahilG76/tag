@@ -887,7 +887,7 @@ export interface components {
              * @example friend:01900000-0000-7000-8000-00000000a001
              */
             id: string;
-            /** @description 1 to 3 Tags: most recently added first on `friend` cards, in board order on `shared_board` cards. */
+            /** @description 1 to 5 Tags: most recently added first on `friend` cards, in board order on `shared_board` cards. */
             items: components["schemas"]["FeedItem"][];
             /**
              * @description `friend`: a friend's most recently added Tags across their friends-visible boards, one card per friend. `shared_board`: a board a friend made friends-visible.

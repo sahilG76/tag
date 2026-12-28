@@ -1,7 +1,8 @@
 import DesignTokens
 import SwiftUI
 
-/// The search field, with ✕ once there is text. It keeps text exactly as typed.
+/// The search field, with ✕ once there is text. It keeps text exactly as typed. A tap anywhere on the bar starts typing,
+/// and its outline is bright only while it has the keyboard.
 struct SearchBar: View {
     /// The field's placeholder and VoiceOver label.
     let prompt: String
@@ -48,6 +49,12 @@ struct SearchBar: View {
         .frame(maxWidth: .infinity)
         .frame(height: 48)
         .background(Theme.colors.surface, in: .capsule)
-        .overlay { Capsule().strokeBorder(Theme.colors.text, lineWidth: 1.5) }
+        .overlay {
+            Capsule().strokeBorder(
+                typing.wrappedValue ? Theme.colors.text : Theme.colors.lineStrong, lineWidth: typing.wrappedValue ? 1.5 : 1
+            )
+        }
+        .contentShape(.rect)
+        .onTapGesture { typing.wrappedValue = true }
     }
 }

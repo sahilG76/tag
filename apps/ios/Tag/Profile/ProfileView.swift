@@ -280,9 +280,6 @@ struct ProfileScreen: View {
                 Picker("Sort", selection: Binding(get: { boards.sort }, set: { value in Task { await boards.switchSort(to: value) } })) {
                     ForEach(BoardSort.allCases) { Text($0.title).tag($0) }
                 }
-                if boards.canReorder {
-                    Button("Reorder boards", systemImage: "arrow.up.arrow.down") { reordering = true }
-                }
             } label: {
                 Label(boards.sort.title, systemImage: "arrow.up.arrow.down")
                     .font(.custom(Theme.Typography.family, size: 13).weight(.bold))
@@ -292,6 +289,19 @@ struct ProfileScreen: View {
                     .background(Theme.colors.surfaceRaised, in: .capsule)
             }
             .accessibilityLabel("Sort: \(boards.sort.title)")
+            if boards.canReorder {
+                Button { reordering = true } label: {
+                    Text("Reorder")
+                        .font(.custom(Theme.Typography.family, size: 13).weight(.bold))
+                        .foregroundStyle(Theme.colors.text)
+                        .padding(.horizontal, Theme.Spacing.space3)
+                        .frame(height: 34)
+                        .background(Theme.colors.surfaceRaised, in: .capsule)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Reorder boards")
+            }
             Spacer()
             LayoutPicker(selection: $boardsLayout)
         }

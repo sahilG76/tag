@@ -77,7 +77,8 @@ struct BoardCover: View {
     }
 }
 
-/// A product photo that fills the frame it is given, cropped to it, with the blurhash until it loads.
+/// A product photo that fills the frame it is given, cropped to it, with the blurhash until it loads. `contentShape`
+/// keeps the cropped-off part from taking taps meant for what is around it.
 struct CoverPhoto: View {
     let image: ProductImage?
     let cdnWidth: CDNWidth
@@ -101,6 +102,7 @@ struct CoverPhoto: View {
                 }
             }
             .clipped()
+            .contentShape(.rect)
             .task(id: image?.blurhash) {
                 guard let blurhash = image?.blurhash else {
                     placeholder = nil

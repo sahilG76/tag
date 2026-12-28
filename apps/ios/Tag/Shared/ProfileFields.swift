@@ -47,8 +47,14 @@ struct ProfileField<Input: View>: View {
 }
 
 /// The Username field: `@`, the text, and the line under it that says how the live check went.
+///
+/// The form it's in needs ``SwiftUI/View/keepsUsernameVisible(status:isFocused:)`` on its scroll view.
 struct UsernameField: View {
+    fileprivate static let scrollID = "username"
+
     @Binding var username: String
+    /// Whether the keyboard is on this field.
+    @FocusState.Binding var isFocused: Bool
     let status: MakeProfileModel.UsernameStatus
     /// The username as checked, without its `@`.
     let handle: String
@@ -62,12 +68,14 @@ struct UsernameField: View {
             ProfileFieldBox {
                 Text("@").foregroundStyle(Theme.colors.muted)
                 TextField("", text: $username, prompt: Text("username").foregroundStyle(Theme.colors.muted))
+                    .focused($isFocused)
                     .textContentType(.username)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
             statusLine
         }
+        .id(Self.scrollID)
     }
 
     @ViewBuilder private var statusLine: some View {
@@ -112,6 +120,46 @@ struct UsernameField: View {
                 .font(Theme.Typography.label.font)
                 .foregroundStyle(Theme.colors.redText)
         }
+    }
+}
+
+extension View {
+    /// Scrolls a form so the username, its message and its suggestions show above the keyboard and the form's button.
+    ///
+    /// Put it on the form's scroll view. It scrolls when the live check answers, and when the keyboard opens on the field.
+    /// - Parameters:
+    ///   - status: How the live check of the username went.
+    ///   - isFocused: Whether the keyboard is on the ``UsernameField``.
+    func keepsUsernameVisible(status: MakeProfileModel.UsernameStatus, isFocused: Bool) -> some View {
+        modifier(UsernameVisibility(status: status, isFocused: isFocused))
+    }
+}
+
+private struct UsernameVisibility: ViewModifier {
+    let status: MakeProfileModel.UsernameStatus
+    let isFocused: Bool
+
+    @State private var height: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { scroll in
+            content
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+                .onChange(of: status) {
+                    if isFocused || status.isRefusal { show(scroll) }
+                }
+                .onChange(of: isFocused) {
+                    if isFocused { show(scroll) }
+                }
+                .onChange(of: height) { old, new in
+                    if isFocused, new < old { show(scroll) }
+                }
+        }
+    }
+
+    private func show(_ scroll: ScrollViewProxy) {
+        guard status != .empty else { return }
+        withAnimation { scroll.scrollTo(UsernameField.scrollID, anchor: UnitPoint(x: 0.5, y: 0.95)) }
     }
 }
 

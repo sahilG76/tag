@@ -16,6 +16,14 @@ final class MakeProfileModel {
         case rateLimited
         case checkFailed
 
+        /// The line says, in red, why the username can't be used yet.
+        var isRefusal: Bool {
+            switch self {
+            case .empty, .checking, .available: false
+            case .taken, .invalid, .rateLimited, .checkFailed: true
+            }
+        }
+
         /// What the line says for an answer from the live check.
         init(_ availability: UsernameAvailability) {
             self = switch availability {

@@ -7,7 +7,7 @@ import Observation
 final class PickTasteModel {
     /// Where the picks are made.
     enum Purpose {
-        /// Pick your taste, starting from nothing and moving onboarding on.
+        /// Pick your taste, moving onboarding on. Saved picks, when there are any, join in once they load.
         case onboarding
         /// Your style, starting from the saved picks.
         case editing
@@ -96,26 +96,38 @@ final class PickTasteModel {
         return "\(chosen.count) picked — nice."
     }
 
-    /// Loads the labels to pick from and, when editing, the saved picks. With no lean saved, Everything is on.
+    /// Loads the labels to pick from and the saved picks.
+    ///
+    /// Onboarding shows the labels without waiting for the saved picks, and goes on without them if they can't load.
     func load() async {
         isLoading = true
         loadError = nil
+        async let saved = backend.savedTaste()
         do {
             labels = try await backend.onboardingLabels()
-            if purpose == .editing {
-                let saved = try await backend.savedTaste()
-                savedPicks = Set(saved.labelIDs).intersection(labels.map(\.id))
-                picked = savedPicks
-                browse = saved.browseLean.map { lean in
-                    Set(BrowseOption.allCases.filter { $0.department.map(lean.contains) ?? false })
-                } ?? [.everything]
-                savedLean = browseLean
+            switch purpose {
+            case .onboarding:
+                isLoading = false
+                if let taste = try? await saved, !taste.labelIDs.isEmpty { show(taste) }
+            case .editing:
+                show(try await saved)
+                isLoading = false
             }
-            isLoading = false
         } catch {
             guard !Task.isCancelled else { return }
             loadError = Self.loadFailedMessage
         }
+    }
+
+    /// Turns the saved picks on, keeping anything picked while they loaded. With no lean saved, Everything is on.
+    private func show(_ saved: SavedTaste) {
+        savedPicks = Set(saved.labelIDs).intersection(labels.map(\.id))
+        picked.formUnion(savedPicks)
+        let options = saved.browseLean.map { lean in
+            Set(BrowseOption.allCases.filter { $0.department.map(lean.contains) ?? false })
+        } ?? [.everything]
+        savedLean = Self.lean(of: options)
+        if browse.isEmpty { browse = options }
     }
 
     /// Picks or unpicks a label.
@@ -135,8 +147,10 @@ final class PickTasteModel {
     }
 
     /// The lean to save: `nil` for none or Everything.
-    var browseLean: [Department]? {
-        let departments = BrowseOption.allCases.filter(browse.contains).compactMap(\.department)
+    var browseLean: [Department]? { Self.lean(of: browse) }
+
+    private static func lean(of options: Set<BrowseOption>) -> [Department]? {
+        let departments = BrowseOption.allCases.filter(options.contains).compactMap(\.department)
         return departments.isEmpty ? nil : departments
     }
 

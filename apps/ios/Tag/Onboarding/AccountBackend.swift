@@ -94,7 +94,7 @@ enum AccountError: Error, Equatable {
 
 /// The profile and onboarding calls the onboarding screens and Profile make.
 @MainActor
-protocol AccountBackend {
+protocol AccountBackend: Sendable {
     /// Fetches the signed-in user's profile.
     func profile() async throws -> AccountProfile
     /// The live check on Make your profile.

@@ -38,7 +38,7 @@ Signed out, the app shows Welcome; Continue with Google runs the [GoogleSignIn](
 
 ## Onboarding
 
-`Tag/Onboarding/` holds Make your profile, Pick your taste and Add friends (the same username search as in the Friends tab), then the tabs open on the empty profile. Each step saves through `AccountBackend` and records the next step with `PATCH /v1/me`, so relaunching resumes there. Phone has no screen yet: a resumed `phone` step shows Pick your taste. Profile photos are shrunk to a 1080 px JPEG, uploaded with `POST /v1/me/photo` and loaded from `<TAG_IMAGE_BASE_URL>/<photoKey>/<96|240|480>.webp`; without a photo, the name's initial shows.
+`Tag/Onboarding/` holds Make your profile, Pick your taste and Add friends (the same username search as in the Friends tab), then the tabs open on the empty profile. Each step saves through `AccountBackend` and records the next step with `PATCH /v1/me`, so relaunching resumes there. Phone has no screen yet: a resumed `phone` step shows Pick your taste. Pick your taste shows its chips without waiting for the saved picks, which join in when they load. Profile photos are shrunk to a 1080 px JPEG, uploaded with `POST /v1/me/photo` and loaded from `<TAG_IMAGE_BASE_URL>/<photoKey>/<96|240|480>.webp`; without a photo, the name's initial shows.
 
 ## Friends
 

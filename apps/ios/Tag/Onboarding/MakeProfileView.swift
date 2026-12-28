@@ -7,6 +7,7 @@ struct MakeProfileView: View {
     @Environment(SessionModel.self) private var session
     @State private var model: MakeProfileModel
     @State private var photoItem: PhotosPickerItem?
+    @FocusState private var editingUsername: Bool
 
     init(backend: any AccountBackend) {
         _model = State(initialValue: MakeProfileModel(backend: backend))
@@ -52,7 +53,12 @@ struct MakeProfileView: View {
                                 .textContentType(.name)
                                 .textInputAutocapitalization(.words)
                         }
-                        UsernameField(username: $model.username, status: model.usernameStatus, handle: model.normalizedUsername) { suggestion in
+                        UsernameField(
+                            username: $model.username,
+                            isFocused: $editingUsername,
+                            status: model.usernameStatus,
+                            handle: model.normalizedUsername
+                        ) { suggestion in
                             Task { await model.useSuggestion(suggestion) }
                         }
                         ProfileField(
@@ -78,6 +84,7 @@ struct MakeProfileView: View {
                 .padding(.bottom, Theme.Spacing.space4)
             }
             .scrollDismissesKeyboard(.interactively)
+            .keepsUsernameVisible(status: model.usernameStatus, isFocused: editingUsername)
             VStack(spacing: Theme.Spacing.space2) {
                 if let error = model.saveError { InlineError(message: error) }
                 OnboardingPrimaryButton(title: "Continue", isEnabled: model.canContinue, isWorking: model.isSaving) {

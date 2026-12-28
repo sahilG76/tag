@@ -5,7 +5,7 @@ SwiftUI, iOS 26+, with Observation. See [MVP Tech Spec §7](https://linear.app/s
 | Path | What |
 |---|---|
 | `Tag.xcodeproj` | The app (`Tag`) and its unit tests (`TagTests`), scheme `Tag`. Folders are synchronized: add files on disk, not in the project |
-| `Tag/` | App sources: `App/` (entry, floating tab bar), one folder per tab, `Shared/` (product card, masonry grid, Tag detail), `Networking/` (API environment and client), `Dev/` (debug only: the API environment sheet, the TEST badge and the unavailable-server screen) |
+| `Tag/` | App sources: `App/` (entry, floating tab bar), one folder per tab, `Shared/` (product card, masonry grid, Tag detail, and `tagRefreshable`, the pull to refresh every page uses), `Networking/` (API environment and client), `Dev/` (debug only: the API environment sheet, the TEST badge and the unavailable-server screen) |
 | `TagTests/` | Swift Testing unit tests |
 | [`Packages/APIClient`](Packages/APIClient) | Client generated from `packages/contract/openapi.yaml` |
 | `Packages/DesignTokens` | The generated `Theme` from `packages/tokens` (symlinked) |
@@ -38,13 +38,15 @@ Signed out, the app shows Welcome; Continue with Google runs the [GoogleSignIn](
 
 ## Onboarding
 
-`Tag/Onboarding/` holds Make your profile, Pick your taste and Add friends (the same username search as in the Friends tab), then the tabs open on the empty profile. Each step saves through `AccountBackend` and records the next step with `PATCH /v1/me`, so relaunching resumes there. Phone has no screen yet: a resumed `phone` step shows Pick your taste. Profile photos are shrunk to a 1080 px JPEG, uploaded with `POST /v1/me/photo` and loaded from `<TAG_IMAGE_BASE_URL>/<photoKey>/<96|240|480>.webp`; without a photo, the name's initial shows.
+`Tag/Onboarding/` holds Make your profile, Pick your taste and Add friends (the same username search as in the Friends tab), then the tabs open on the empty profile. Each step saves through `AccountBackend` and records the next step with `PATCH /v1/me`, so relaunching resumes there. Phone has no screen yet: a resumed `phone` step shows Pick your taste. Pick your taste shows its chips without waiting for the saved picks, which join in when they load. Profile photos are shrunk to a 1080 px JPEG, uploaded with `POST /v1/me/photo` and loaded from `<TAG_IMAGE_BASE_URL>/<photoKey>/<96|240|480>.webp`; without a photo, the name's initial shows.
 
 ## Friends
 
-`Tag/Friends/` holds the Friends feed, Friend profile and Friend board over `FriendsBackend` (`/v1/feed`, `/v1/feed/seen`, `/v1/friends`, `/v1/users/{username}`, `/v1/boards/{id}`). The feed reads again when the app comes back from the background and on pull to refresh, profiles and boards also each time they appear; nothing polls in between. A quiet refresh keeps the loaded pages and the reader's place: cards on screen are updated or dropped where they are, and newer ones come in once the reader is at the top. A late answer never replaces a newer one, and a card already showing is dropped from later pages. The feed counts as seen, up to its `asOf`, once its cards are in front of the viewer.
+`Tag/Friends/` holds the Friends feed, Friends list, Friend profile and Friend board over `FriendsBackend` (`/v1/feed`, `/v1/feed/seen`, `/v1/friends`, `/v1/users/{username}`, `/v1/boards/{id}`). The feed reads again when the app comes back from the background and on pull to refresh, profiles and boards also each time they appear; nothing polls in between. A quiet refresh keeps the loaded pages and the reader's place: cards on screen are updated or dropped where they are, and newer ones come in once the reader is at the top. A late answer never replaces a newer one, and a card already showing is dropped from later pages. The feed counts as seen, up to its `asOf`, once its cards are in front of the viewer.
 
 A profile or board the viewer can no longer see turns into one calm state that never says why, and its cards leave the feed at once, as does the "From …" label on Tag detail. A friend who changed username is found again by id. Tagging sends the `feed` source from a card and `friend_board` from a board. Layouts are remembered under `layout.friendBoards` and `layout.friendBoard`.
+
+The count beside the feed's title and the Friends list read from one `FriendsListModel`. Unfriending, from the list or a profile, takes the person out of both and out of the feed at once.
 
 Friend requests, Add friends and the empty feed's pending rows all read from one `FriendRequestsModel` (`/v1/friend-requests`), so they can't disagree. A change shows at once and outranks any list or search asked for before it was confirmed. Username search (`/v1/users/search`) runs 0.3 s after typing stops, and only the latest text's answer shows. A request that is gone reads the same whatever happened to it. Contacts and the invite link aren't there yet.
 
@@ -56,7 +58,9 @@ To try it alone, [`scripts/friend-demo`](../../scripts/friend-demo) runs a local
 
 Board edit's trash button deletes the board after `DestructiveConfirmSheet`, which Delete account uses too. The board leaves the list only once the API confirms; a failure shows in the sheet and keeps the board. `BoardsModel` remembers what was deleted, so a late fetch, search results or a retried save never bring it back.
 
-Profile search opens from the bar on either tab, over `GET /v1/me/search`: Your Tags, Your boards, then Recently viewed, which is all that shows before typing. It searches 250 ms after typing pauses, or at once on the keyboard's Search. A newer search drops the older one's late answer, and the results refresh in place after a Tag changes or a screen opened from them closes. Recently viewed is the last 12 products whose Tag detail was opened anywhere in the app, kept on the device per account (`viewed.recent.<id>`) until the account is deleted. The bar shows from the first frame on both tabs, and goes only when there are no boards and no Tags.
+`Tag/EditProfile/` holds Edit profile, which opens from your photo and name, and Your style, which opens from Settings. Edit profile uploads a picked photo at once and saves only what changed: the username first with `PUT /v1/me/username`, because it alone can be refused, then the rest with `PATCH /v1/me`. If only the username went through, Save sends just the rest. The saved profile goes to `AccountStore`, which `RootView` owns and every screen reads, and a new photo shows from memory while the pipeline resizes it. Your style is `PickTasteModel` over `GET` and `PUT /v1/me/taste`; a person with no lean sees Everything picked. A failed save keeps what was typed or picked.
+
+Search and + sit on either side of Boards | Tags, the same on both tabs: + always makes a new board. Search is over `GET /v1/me/search`: Your Tags, Your boards, then Recently viewed, which is all that shows before typing. It searches 250 ms after typing pauses, or at once on the keyboard's Search. A newer search drops the older one's late answer, and the results refresh in place after a Tag changes or a screen opened from them closes. Recently viewed is the last 12 products whose Tag detail was opened anywhere in the app, kept on the device per account (`viewed.recent.<id>`) until the account is deleted. Both buttons show from the first frame, and go only when there are no boards and no Tags.
 
 ## Deep links
 

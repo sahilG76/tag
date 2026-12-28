@@ -60,7 +60,6 @@ struct BoardView: View {
         .toolbar { toolbar }
         .postingToasts(model.toast, to: tags)
         .task { await model.load() }
-        .refreshable { await model.load() }
         .onChange(of: model.board) { _, board in changed(board) }
         .onChange(of: tags.revision) { Task { await model.load() } }
         .sheet(isPresented: $addingTags) {
@@ -168,6 +167,7 @@ struct BoardView: View {
         }
         .contentMargins(.horizontal, Theme.Spacing.space3, for: .scrollContent)
         .modifier(EdgeScrolling(drag: drag, position: $scroll))
+        .tagRefreshable { await model.load() }
         .animation(.snappy, value: model.items)
     }
 
@@ -251,8 +251,9 @@ private struct EditableBoardGrid: View {
         }
         .overlay(alignment: .topLeading) { HeldTag(model: model, layout: layout, drag: drag) }
         .coordinateSpace(.named(Self.space))
-        .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: {
-            drag.setGridOrigin($0)
+        .background { GridOriginReader(drag: drag).accessibilityHidden(true) }
+        .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { _ in
+            drag.gridMoved()
             takePlace()
         }
         .gesture(TagHandleGesture(

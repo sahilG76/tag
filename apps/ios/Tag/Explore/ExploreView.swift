@@ -117,7 +117,7 @@ struct ExploreScreen: View {
             ranking: { feed.requestID(for: $0.id) },
             viewed: { viewed.record($0, requestID: $1) }
         )
-        .refreshable { await Task { await feed.refresh() }.value }
+        .tagRefreshable { await Task { await feed.refresh() }.value }
     }
 }
 

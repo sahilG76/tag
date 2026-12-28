@@ -261,7 +261,7 @@ components:
           example: friend:01900000-0000-7000-8000-00000000a001
           type: string
         items:
-          description: "1 to 3 Tags: most recently added first on `friend` cards, in board
+          description: "1 to 5 Tags: most recently added first on `friend` cards, in board
             order on `shared_board` cards."
           items:
             $ref: "#/components/schemas/FeedItem"

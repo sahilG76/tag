@@ -49,6 +49,14 @@ struct TasteLabel: Identifiable, Equatable, Sendable {
     let kind: Kind
 }
 
+/// The taste picks and browse lean saved for the signed-in user.
+struct SavedTaste: Equatable, Sendable {
+    /// The picked label ids that can still be picked.
+    let labelIDs: [String]
+    /// The departments leaned toward, or `nil` for no lean.
+    let browseLean: [Department]?
+}
+
 /// One profile field in a `PATCH /v1/me`: left out, set, or sent as `null` to clear it.
 enum FieldUpdate<Value: Equatable & Sendable>: Equatable, Sendable {
     case keep
@@ -86,7 +94,7 @@ enum AccountError: Error, Equatable {
 
 /// The profile and onboarding calls the onboarding screens and Profile make.
 @MainActor
-protocol AccountBackend {
+protocol AccountBackend: Sendable {
     /// Fetches the signed-in user's profile.
     func profile() async throws -> AccountProfile
     /// The live check on Make your profile.
@@ -110,6 +118,8 @@ protocol AccountBackend {
     func uploadPhoto(_ jpeg: Data) async throws -> String
     /// The labels to pick from, in the order to show them.
     func onboardingLabels() async throws -> [TasteLabel]
+    /// The current taste picks and browse lean.
+    func savedTaste() async throws -> SavedTaste
     /// Saves the taste picks and the browse lean.
     ///
     /// - Parameters:
@@ -222,6 +232,15 @@ struct APIAccountBackend: AccountBackend {
         return try ok.body.json.labels.map { label in
             TasteLabel(id: label.id, name: label.name, kind: label.kind == .style ? .style : .category)
         }
+    }
+
+    func savedTaste() async throws -> SavedTaste {
+        guard case .ok(let ok) = try await api.client.getTaste() else { throw AccountError.unexpectedResponse }
+        let taste = try ok.body.json
+        return SavedTaste(
+            labelIDs: taste.labelIds,
+            browseLean: taste.browseLean.map { $0.compactMap { Department(rawValue: $0.rawValue) } }
+        )
     }
 
     func saveTaste(labelIDs: [String], browseLean: [Department]?) async throws {

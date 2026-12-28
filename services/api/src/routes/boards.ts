@@ -97,8 +97,8 @@ const BoardsSchema = z.object({ boards: z.array(BoardSchema) }).openapi("Boards"
 
 const PlaceAfterSchema = z
   .object({
-    after: z.uuid().nullable().openapi({
-      description: "The sibling to place it right after, or null to place it first.",
+    after: z.uuid().nullable().default(null).openapi({
+      description: "The sibling to place it right after. Null or left out places it first.",
     }),
   })
   .openapi("PlaceAfter");

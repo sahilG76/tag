@@ -7,6 +7,7 @@ from uuid import UUID
 
 import pytest
 from psycopg import Connection, sql
+from pydantic import JsonValue
 
 from tag_pipeline import catalog_copy, handlers
 from tag_pipeline.catalog_copy import COPIED, EmptyCatalogError, PersonalDataError
@@ -38,6 +39,9 @@ class FakeBucket:
             raise RuntimeError("the bucket is down")
         assert (content_type, cache_control) == ("application/gzip", "no-store")
         self.files[key] = body
+
+    def get(self, key: str) -> bytes | None:
+        return self.files.get(key)
 
 
 @pytest.fixture
@@ -258,3 +262,47 @@ def test_a_failed_save_touches_nothing_but_its_own_job(
 
     assert queue(db) == [("import_source", "done"), ("save_catalog_copy", "queued")]
     assert db.execute("select * from products order by id").fetchall() == products
+
+
+@pytest.mark.usefixtures("in_production")
+@pytest.mark.parametrize(
+    ("listed", "payload", "saved"),
+    [(1250, {}, True), (1249, {}, False), (1249, {"allow_shrink": True}, True), (1249, {"allow_shrink": "no"}, False)],
+)
+def test_a_copy_that_lost_more_than_half_the_shown_products_keeps_the_last_one(
+    db: Connection,
+    lock_conn: Connection,
+    bucket: FakeBucket,
+    listed: int,
+    payload: dict[str, JsonValue],
+    saved: bool,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    last = catalog_copy.build(db).body
+    bucket.files["latest.json.gz"] = last
+    db.execute("update products set listed = external_id::int <= %s", (listed,))
+    enqueue(db, catalog_copy.JOB_KIND, payload)
+
+    assert run_once(db, lock_conn, HANDLERS)
+
+    assert queue(db) == [("save_catalog_copy", "done" if saved else "failed")]
+    assert (bucket.files["latest.json.gz"] != last) == saved
+    assert any(record.levelname == "ERROR" for record in caplog.records) != saved
+
+
+@pytest.mark.parametrize("previous", [None, b"", b"not gzip", gzip.compress(b"{}\nnot json"), gzip.compress(b"{}\n{}")])
+def test_a_missing_or_unreadable_last_copy_is_replaced(db: Connection, previous: bytes | None) -> None:
+    catalog_copy.refuse_shrunk(catalog_copy.build(db), previous)
+
+
+@pytest.mark.usefixtures("in_production")
+def test_waiting_keeps_the_rest_of_the_payload(db: Connection, lock_conn: Connection, bucket: FakeBucket) -> None:
+    enqueue(db, "copy_images", run_after=datetime.now(UTC) + timedelta(minutes=5))
+    enqueue(db, catalog_copy.JOB_KIND, {"allow_shrink": True})
+
+    assert run_once(db, lock_conn, HANDLERS)
+
+    waiting = db.execute("select payload from jobs where kind = 'save_catalog_copy' and status = 'queued'").fetchone()
+    assert waiting is not None
+    assert waiting[0].keys() == {"allow_shrink", "waiting_since"}
+    assert waiting[0]["allow_shrink"] is True

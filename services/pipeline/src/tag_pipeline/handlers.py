@@ -12,6 +12,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from tag_pipeline import (
     catalog_copy,
+    catalog_load,
     images,
     importer,
     labeling,
@@ -22,6 +23,7 @@ from tag_pipeline import (
     store_cap,
 )
 from tag_pipeline.admin.sources import IMPORT_JOB_KIND
+from tag_pipeline.config import MissingSettingError
 from tag_pipeline.jobs import PermanentJobError, enqueue
 from tag_pipeline.schema import Jobs
 from tag_pipeline.storage import BucketSettings, S3Store
@@ -232,11 +234,12 @@ def save_catalog_copy(conn: Connection, job: Jobs) -> None:
 
     Args:
         conn: Database connection.
-        job: The claimed job. The payload's `waiting_since` is when the copy first became due.
+        job: The claimed job. The payload's `waiting_since` is when the copy first became due. `allow_shrink`
+            set to true saves a copy that lists fewer than half the products of the last one.
 
     Raises:
-        PermanentJobError: The payload's `waiting_since` isn't a time, a copied table holds personal data, or no
-            product is listed. The last copy is kept.
+        PermanentJobError: The payload's `waiting_since` isn't a time, a copied table holds personal data, no
+            product is listed, or the shown catalog shrank by more than half. The last copy is kept.
     """
     payload = job.payload if isinstance(job.payload, dict) else {}
     try:
@@ -246,13 +249,45 @@ def save_catalog_copy(conn: Connection, job: Jobs) -> None:
     if catalog_copy.should_wait(conn, since):
         row = conn.execute("select now() + %s", (catalog_copy.RECHECK_AFTER,)).fetchone()
         assert row is not None
-        enqueue(conn, catalog_copy.JOB_KIND, {"waiting_since": since.isoformat()}, run_after=row[0])
+        enqueue(conn, catalog_copy.JOB_KIND, {**payload, "waiting_since": since.isoformat()}, run_after=row[0])
         log.info("catalog copy: imports or photos are still going; checking again at %s", row[0])
         return
     store = S3Store(BucketSettings.from_env(prefix="CATALOG_COPY"))
     copy = catalog_copy.build(conn)
+    if payload.get("allow_shrink") is not True:
+        catalog_copy.refuse_shrunk(copy, store.get(catalog_copy.FILE_KEY))
     store.put(catalog_copy.FILE_KEY, copy.body, content_type="application/gzip", cache_control="no-store")
     log.info("catalog copy saved: %d bytes, rows %s", len(copy.body), copy.rows)
+
+
+def load_catalog_copy(conn: Connection, job: Jobs) -> None:
+    """Load the latest catalog copy, only in an environment known not to be production.
+
+    Skipped, with a warning, while the copy's read-only credentials aren't set, no copy has been saved, or the
+    copy is refused (see `catalog_load.load`). What is there is kept.
+
+    Args:
+        conn: Database connection.
+        job: The claimed job.
+    """
+    if not production.is_test_environment():
+        log.warning("catalog copy not loaded: this is not known to be a test environment")
+        return
+    try:
+        settings = BucketSettings.from_env(prefix="CATALOG_COPY_READ")
+    except MissingSettingError as error:
+        log.warning("catalog copy not loaded: %s", error)
+        return
+    body = S3Store(settings).get(catalog_copy.FILE_KEY)
+    if body is None:
+        log.warning("catalog copy not loaded: none has been saved yet")
+        return
+    try:
+        listed = catalog_load.load(conn, body, labels.load())
+    except catalog_load.CopyRefusedError as error:
+        log.warning("catalog copy not loaded: %s", error)
+        return
+    log.info("catalog copy loaded: %d products listed", listed)
 
 
 HANDLERS: Mapping[str, Handler] = {
@@ -267,6 +302,7 @@ HANDLERS: Mapping[str, Handler] = {
     profile_photos.JOB_KIND: resize_profile_photo,
     refresh.JOB_KIND: _production_only(refresh_product),
     catalog_copy.JOB_KIND: _production_only(save_catalog_copy),
+    catalog_load.JOB_KIND: load_catalog_copy,
 }
 
 FIRST_KINDS: tuple[str, ...] = (profile_photos.JOB_KIND, refresh.JOB_KIND)

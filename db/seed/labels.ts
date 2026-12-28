@@ -22,28 +22,29 @@ interface LabelFile {
 }
 
 /** A label in the database pairs its id or slug differently from `labels.yaml`. */
-export class LabelIdConflictError extends Error {}
-
-/** What {@link insertLabels} wrote. */
-export interface LabelReport {
-  /** Labels inserted; labels whose id already exists are kept as they are. */
-  labels: number;
-  /** Rows inserted into `onboarding_labels`: the whole list when it was empty, otherwise 0. */
-  onboarding: number;
+export class LabelIdConflictError extends Error {
+  /**
+   * @param described - Which labels disagree, and how.
+   */
+  constructor(readonly described: string) {
+    super(
+      `refusing to seed: label ids and slugs disagree with labels.yaml (${described}). ` +
+        "The database was seeded before labels had fixed ids: reset it (drop it, migrate, then seed; see db/seed/README.md).",
+    );
+  }
 }
 
 /**
- * Inserts the labels in the pipeline's `labels.yaml` that the database lacks, as `visible` with the file's fixed
- * ids (the same in every database, so catalog copies line up), and fills an empty `onboarding_labels` in the
- * file's order (styles, then categories), leaving out labels marked `onboarding: false`. Existing rows are kept.
- * The caller owns the transaction.
+ * Writes the pipeline's `labels.yaml` to the database, as its `sync_labels` job does. Labels are matched by id:
+ * new ones are inserted as `visible`, and existing ones take the file's name, kind and definition and keep their
+ * status. `onboarding_labels` is replaced by the file's order (styles, then categories), keeping only visible
+ * labels not marked `onboarding: false`. The caller owns the transaction.
  *
- * @param client - A connection to the database to fill.
- * @returns What was inserted.
+ * @param client - A connection to the database to write to.
  * @throws LabelIdConflictError when a label's id or slug in the database pairs differently from `labels.yaml`,
- *   as in databases seeded before labels had fixed ids. Nothing is inserted then; reset that database.
+ *   as in databases seeded before labels had fixed ids. Nothing is written then; reset that database.
  */
-export async function insertLabels(client: pg.ClientBase): Promise<LabelReport> {
+export async function syncLabels(client: pg.ClientBase): Promise<void> {
   const file = parse(await readFile(labelsFile, "utf8")) as LabelFile;
   const rows = [
     ...file.styles.map((label) => ({ ...label, kind: "style" })),
@@ -72,25 +73,25 @@ export async function insertLabels(client: pg.ClientBase): Promise<LabelReport> 
           `labels.yaml has ${row.file_slug} as ${row.file_id}, the database has ${row.db_slug} as ${row.db_id}`,
       )
       .join("; ");
-    throw new LabelIdConflictError(
-      `refusing to seed: label ids and slugs disagree with labels.yaml (${described}). ` +
-        "The database was seeded before labels had fixed ids: reset it (drop it, migrate, then seed; see db/seed/README.md).",
-    );
+    throw new LabelIdConflictError(described);
   }
-  const labels = await client.query(
+  await client.query(
     `insert into labels (id, slug, name, kind, definition, status)
      select id, slug, name, kind, definition, 'visible'
      from jsonb_to_recordset($1::jsonb) as r (id uuid, slug text, name text, kind text, definition text)
-     on conflict (id) do nothing`,
+     on conflict (id) do update
+       set name = excluded.name, kind = excluded.kind, definition = excluded.definition
+       where (labels.name, labels.kind, labels.definition)
+         is distinct from (excluded.name, excluded.kind, excluded.definition)`,
     [JSON.stringify(rows)],
   );
-  const onboarding = await client.query(
+  await client.query("delete from onboarding_labels");
+  await client.query(
     `insert into onboarding_labels (position, label_id)
      select row_number() over (order by r.position), l.id
      from jsonb_to_recordset($1::jsonb) as r (position int, id uuid, onboarding boolean)
      join labels l on l.id = r.id and l.status = 'visible'
-     where r.onboarding and not exists (select 1 from onboarding_labels)`,
+     where r.onboarding`,
     [JSON.stringify(rows)],
   );
-  return { labels: labels.rowCount ?? 0, onboarding: onboarding.rowCount ?? 0 };
 }

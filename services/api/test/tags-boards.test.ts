@@ -400,6 +400,8 @@ describe("Tags and boards", () => {
       expect(await order("custom")).toEqual([a, b, c]);
       expect((await call(me, "PUT", `/boards/${b}/position`, { after: c })).status).toBe(204);
       expect(await order("custom")).toEqual([a, c, b]);
+      expect((await call(me, "PUT", `/boards/${b}/position`, {})).status).toBe(204);
+      expect(await order("custom")).toEqual([b, a, c]);
 
       expect((await call(me, "PUT", `/boards/${a}/position`, { after: a })).status).toBe(422);
       expect((await call(friend, "PUT", `/boards/${a}/position`, { after: null })).status).toBe(
@@ -505,6 +507,11 @@ describe("Tags and boards", () => {
         await move(expected[2] as string, null);
       }
       await move(expected[0] as string, expected[4] as string);
+
+      const last = expected.pop() as string;
+      expect((await call(me, "PUT", `/boards/${id}/items/${last}/position`, {})).status).toBe(204);
+      expected.unshift(last);
+      expect(await boardItems(me, id)).toEqual(expected);
 
       const [x, y] = expected as [string, string];
       expect(

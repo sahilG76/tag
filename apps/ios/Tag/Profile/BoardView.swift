@@ -11,6 +11,8 @@ struct BoardView: View {
     @State private var addingTags = false
     @State private var confirmingDelete = false
     @AppStorage("layout.board") private var layout: GridLayout = .default
+    @State private var drag = TagDrag()
+    @State private var scroll = ScrollPosition()
 
     private let backend: any BoardsBackend
     private let boards: BoardsModel
@@ -151,19 +153,21 @@ struct BoardView: View {
                 LayoutPicker(selection: $layout)
             }
             .padding(.bottom, Theme.Spacing.space3)
-            MasonryGrid(items: model.items, layout: layout, aspectRatio: { $0.product.image?.aspectRatio ?? ProductPhoto.fallbackAspectRatio }) { item in
-                if model.isEditing {
-                    EditableBoardCard(item: item, layout: layout, model: model)
-                } else {
+            if model.isEditing {
+                EditableBoardGrid(model: model, layout: layout, drag: drag)
+                    .padding(.bottom, Theme.Spacing.space8)
+            } else {
+                MasonryGrid(items: model.items, layout: layout, aspectRatio: \.photoAspectRatio) { item in
                     NavigationLink(value: item.product) {
                         SavedTagCardView(product: item.product, layout: layout, caption: item.product.priceAndStore)
                     }
                     .buttonStyle(.plain)
                 }
+                .padding(.bottom, Theme.Spacing.space8)
             }
-            .padding(.bottom, Theme.Spacing.space8)
         }
         .contentMargins(.horizontal, Theme.Spacing.space3, for: .scrollContent)
+        .modifier(EdgeScrolling(drag: drag, position: $scroll))
         .animation(.snappy, value: model.items)
     }
 
@@ -227,7 +231,118 @@ private struct DeleteBoardSheet: View {
     }
 }
 
-/// A Tag in a board's edit mode: drag it onto another Tag to move it there, or ✕ to take it off the board.
+/// A board's Tags in edit mode: press a Tag's handle and drag, and the others move out of the way.
+private struct EditableBoardGrid: View {
+    private static let space = "board-grid"
+
+    let model: BoardModel
+    let layout: GridLayout
+    let drag: TagDrag
+
+    @Namespace private var cards
+
+    var body: some View {
+        MasonryGrid(items: model.items, layout: layout, aspectRatio: \.photoAspectRatio) { item in
+            EditableBoardCard(item: item, layout: layout, model: model)
+                .opacity(drag.heldID == item.id ? 0 : 1)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { drag.setFrame($0, of: item.id) }
+                .matchedGeometryEffect(id: item.id, in: cards)
+                .transition(.identity)
+        }
+        .overlay(alignment: .topLeading) { HeldTag(model: model, layout: layout, drag: drag) }
+        .coordinateSpace(.named(Self.space))
+        .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: {
+            drag.setGridOrigin($0)
+            takePlace()
+        }
+        .gesture(TagHandleGesture(
+            isHandle: { drag.heldID == nil && drag.handle(at: $0) != nil },
+            began: pickUp,
+            moved: { point in
+                drag.move(to: point)
+                takePlace()
+            },
+            ended: letGo
+        ))
+        .onChange(of: model.items.map(\.id)) { old, new in
+            for id in Set(old).subtracting(new) { drag.setFrame(nil, of: id) }
+        }
+        .onDisappear { letGo(dropped: false) }
+        .sensoryFeedback(.selection, trigger: drag.heldID) { _, held in held != nil }
+    }
+
+    private func pickUp(at point: CGPoint) {
+        guard let id = drag.handle(at: point), model.pickUp(id) else { return }
+        drag.pickUp(id, at: point)
+    }
+
+    private func takePlace() {
+        guard let target = drag.target(lastID: model.items.last?.id) else { return }
+        model.drag(onto: target)
+    }
+
+    private func letGo(dropped: Bool) {
+        guard drag.heldID != nil else { return }
+        Task { await dropped ? model.drop() : model.cancelDrag() }
+        withAnimation(.snappy(duration: 0.2)) { drag.settle() } completion: { drag.release() }
+    }
+}
+
+/// The Tag being dragged, lifted above the others and under the finger.
+private struct HeldTag: View {
+    let model: BoardModel
+    let layout: GridLayout
+    let drag: TagDrag
+
+    var body: some View {
+        if let item = model.items.first(where: { $0.id == drag.heldID }) {
+            SavedTagCardView(product: item.product, layout: layout, caption: item.product.priceAndStore, showsPhotoChips: false)
+                .frame(width: drag.size.width)
+                .shadow(color: .black.opacity(0.5), radius: 16, y: 8)
+                .scaleEffect(1.04)
+                .position(drag.center)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Scrolls a board while a held Tag is near its top or bottom edge.
+private struct EdgeScrolling: ViewModifier {
+    private struct Extent: Equatable {
+        var offset: CGFloat = 0
+        var range: ClosedRange<CGFloat> = 0...0
+    }
+
+    let drag: TagDrag
+    @Binding var position: ScrollPosition
+
+    @State private var extent = Extent()
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Extent.self) { geometry in
+                let top = -geometry.contentInsets.top
+                let bottom = geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height
+                return Extent(offset: geometry.contentOffset.y, range: top...max(top, bottom))
+            } action: { extent = $1 }
+            .onGeometryChange(for: ClosedRange<CGFloat>.self) { proxy in
+                let frame = proxy.frame(in: .global)
+                return frame.minY...max(frame.minY, frame.maxY)
+            } action: { drag.viewport = $0 }
+            .task(id: drag.scrollSpeed != 0) {
+                var offset = extent.offset
+                while drag.scrollSpeed != 0, !Task.isCancelled {
+                    offset = min(max(offset + drag.scrollSpeed, extent.range.lowerBound), extent.range.upperBound)
+                    position.scrollTo(y: offset)
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+            }
+    }
+}
+
+/// A Tag in a board's edit mode, with its drag handle and ✕ to take it off the board.
 private struct EditableBoardCard: View {
     let item: BoardItem
     let layout: GridLayout
@@ -259,16 +374,6 @@ private struct EditableBoardCard: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Remove \(item.product.title) from this board")
             }
-            .draggable(item.id) {
-                ProductPhoto(image: item.product.image, cdnWidth: .compact)
-                    .frame(width: 90)
-                    .clipShape(.rect(cornerRadius: Theme.Radius.sm))
-            }
-            .dropDestination(for: String.self) { dropped, _ in
-                guard let dragged = dropped.first else { return false }
-                Task { await model.move(dragged, onto: item.id) }
-                return true
-            }
             .accessibilityActions {
                 if let index = model.items.firstIndex(of: item) {
                     if index > 0 {
@@ -279,6 +384,12 @@ private struct EditableBoardCard: View {
                     }
                 }
             }
+    }
+}
+
+private extension BoardItem {
+    var photoAspectRatio: CGFloat {
+        product.image?.aspectRatio ?? ProductPhoto.fallbackAspectRatio
     }
 }
 

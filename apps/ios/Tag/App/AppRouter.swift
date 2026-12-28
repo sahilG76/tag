@@ -10,6 +10,9 @@ struct AppRouter: View {
 
     var body: some View {
         content
+            #if DEBUG
+            .testEnvironment()
+            #endif
             .preferredColorScheme(.dark)
             .task(id: api.environment) { await session.restore() }
             .onOpenURL { pendingTab.receive($0) }

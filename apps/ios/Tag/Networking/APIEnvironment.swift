@@ -8,9 +8,6 @@ enum APIEnvironment: Equatable, Sendable {
     /// The production API origin.
     static let productionURL = URL(string: "https://api-production-b876792d.up.railway.app")!
 
-    /// The `UserDefaults` key holding a PR environment's origin. A `-apiBaseURL <url>` launch argument overrides it.
-    static let overrideKey = "apiBaseURL"
-
     /// The API origin requests go to.
     var baseURL: URL {
         switch self {
@@ -19,20 +16,56 @@ enum APIEnvironment: Equatable, Sendable {
         }
     }
 
-    /// Resolves the environment from a stored override. Release builds ignore it and always use production.
+    /// Decides the environment at launch. Release builds always use production.
     ///
-    /// - Parameter defaults: Where the override is stored.
-    /// - Returns: `.custom` for a valid `http(s)` override in a debug build, otherwise `.production`.
-    static func resolve(from defaults: UserDefaults) -> APIEnvironment {
+    /// In a debug build an explicit `-apiBaseURL <url>` launch argument wins and is remembered for later launches.
+    /// Without one, the app keeps the remembered environment.
+    ///
+    /// - Parameters:
+    ///   - defaults: Where the environment is remembered.
+    ///   - launchArguments: The launch arguments, as `UserDefaults.argumentDomain` parses them.
+    /// - Returns: The environment to start with.
+    static func resolve(from defaults: UserDefaults, launchArguments: [String: Any]) -> APIEnvironment {
         #if DEBUG
-        guard let stored = defaults.string(forKey: overrideKey), let url = parseOrigin(stored) else {
-            return .production
+        if let argument = launchArguments[overrideKey] as? String, let environment = APIEnvironment(origin: argument) {
+            environment.remember(in: defaults)
+            return environment
         }
-        return url == productionURL ? .production : .custom(url)
+        return defaults.string(forKey: overrideKey).flatMap(APIEnvironment.init(origin:)) ?? .production
         #else
         return .production
         #endif
     }
+
+    #if DEBUG
+    /// The launch argument naming an API origin, and the `UserDefaults` key it is remembered under.
+    static let overrideKey = "apiBaseURL"
+
+    /// The environment at an address, or `nil` when it isn't a valid `http(s)` one.
+    ///
+    /// - Parameter origin: A URL or host, as ``parseOrigin(_:)`` accepts.
+    init?(origin: String) {
+        guard let url = Self.parseOrigin(origin) else { return nil }
+        self = url == Self.productionURL ? .production : .custom(url)
+    }
+
+    /// Keeps this environment for later launches. Production clears what was remembered.
+    ///
+    /// - Parameter defaults: Where the environment is remembered.
+    func remember(in defaults: UserDefaults) {
+        switch self {
+        case .production: defaults.removeObject(forKey: Self.overrideKey)
+        case .custom(let url): defaults.set(url.absoluteString, forKey: Self.overrideKey)
+        }
+    }
+
+    /// The test environment's short name: `PR 76`, `this Mac`, or its host. `nil` for production.
+    var testName: String? {
+        guard case .custom(let url) = self, let host = url.host() else { return nil }
+        if let match = host.wholeMatch(of: /api-tag-pr-(\d+)\.up\.railway\.app/) { return "PR \(match.1)" }
+        return ["localhost", "127.0.0.1", "::1"].contains(host) ? "this Mac" : host
+    }
+    #endif
 
     /// Parses user input into an API origin, adding `https://` when no scheme is given.
     ///
@@ -46,6 +79,8 @@ enum APIEnvironment: Equatable, Sendable {
               let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http",
               let host = components.host, !host.isEmpty
         else { return nil }
+        components.scheme = scheme
+        components.host = host.lowercased()
         components.path = ""
         components.query = nil
         components.fragment = nil

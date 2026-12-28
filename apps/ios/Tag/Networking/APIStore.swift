@@ -20,10 +20,15 @@ final class APIStore {
         set { rejections.handler = newValue }
     }
 
-    /// - Parameter defaults: Where a debug build's environment override is stored.
-    init(defaults: UserDefaults = .standard) {
+    /// - Parameters:
+    ///   - defaults: Where a debug build remembers its environment.
+    ///   - launchArguments: The app's launch arguments, which can name a debug build's environment.
+    init(
+        defaults: UserDefaults = .standard,
+        launchArguments: [String: Any] = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+    ) {
         self.defaults = defaults
-        let environment = APIEnvironment.resolve(from: defaults)
+        let environment = APIEnvironment.resolve(from: defaults, launchArguments: launchArguments)
         self.environment = environment
         (tokens, client) = Self.connect(to: environment, rejections: rejections)
     }
@@ -48,14 +53,11 @@ final class APIStore {
     }
 
     #if DEBUG
-    /// Switches to another environment, stores the choice and rebuilds the client.
+    /// Switches to another environment, remembers the choice and rebuilds the client.
     ///
     /// - Parameter environment: The environment to use from now on.
     func switchTo(_ environment: APIEnvironment) {
-        switch environment {
-        case .production: defaults.removeObject(forKey: APIEnvironment.overrideKey)
-        case .custom(let url): defaults.set(url.absoluteString, forKey: APIEnvironment.overrideKey)
-        }
+        environment.remember(in: defaults)
         self.environment = environment
         (tokens, client) = Self.connect(to: environment, rejections: rejections)
     }

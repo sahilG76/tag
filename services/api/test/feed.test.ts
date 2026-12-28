@@ -249,7 +249,7 @@ describe("Friends feed", () => {
   });
 
   describe("friend cards", () => {
-    it("show each friend's 3 most recently added Tags across boards on one card", async () => {
+    it("show each friend's 5 most recently added Tags across boards on one card", async () => {
       const market = await board(mark, "Weekend market", "friends");
       const desk = await board(mark, "Studio desk", "friends");
       const placements = [
@@ -257,6 +257,8 @@ describe("Friends feed", () => {
         [mug, desk, "2026-03-04T00:00:00Z"],
         [scarf, market, "2026-03-03T00:00:00Z"],
         [boots, desk, "2026-03-02T00:00:00Z"],
+        [vase, market, "2026-02-27T00:00:00Z"],
+        [lamp, desk, "2026-02-28T00:00:00Z"],
       ] as const;
       await sharedAt(market, "2026-01-01T00:00:00Z");
       await sharedAt(desk, "2026-01-01T00:00:00Z");
@@ -267,8 +269,10 @@ describe("Friends feed", () => {
       const page = await feed();
       expect(page.cards.filter((card) => card.kind === "friend")).toHaveLength(1);
       const card = friendCard(page, mark);
-      expect(productsOn(card)).toEqual([mug, scarf, boots]);
+      expect(productsOn(card)).toEqual([mug, scarf, boots, coat, lamp]);
       expect(card?.items.map((item) => item.board.name)).toEqual([
+        "Studio desk",
+        "Weekend market",
         "Studio desk",
         "Weekend market",
         "Studio desk",
@@ -446,9 +450,10 @@ describe("Friends feed", () => {
   });
 
   describe("shared-board cards", () => {
-    it("show the first 3 of the board's Tags, captioned with the friend's pronoun", async () => {
+    it("show the first 5 of the board's Tags, captioned with the friend's pronoun", async () => {
       const setup = await board(mark, "streaming setup", "private");
-      for (const product of [lamp, mug, coat, vase]) await tag(mark, product, [setup]);
+      for (const product of [lamp, mug, coat, vase, boots, scarf])
+        await tag(mark, product, [setup]);
       expect((await feed()).cards).toEqual([]);
 
       await setVisibility(mark, setup, "friends");
@@ -459,7 +464,7 @@ describe("Friends feed", () => {
         caption: "Mark just shared his 'streaming setup' board",
         unread: true,
       });
-      expect(productsOn(card)).toEqual([lamp, mug, coat]);
+      expect(productsOn(card)).toEqual([lamp, mug, coat, vase, boots]);
     });
 
     it('say "the board" when the friend set no pronouns', async () => {

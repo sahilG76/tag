@@ -11,21 +11,22 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 | Screen | What it is |
 |---|---|
 | Welcome | Staged profile preview, Continue with Apple / Google |
-| Make your profile | Step 1 of 4: name, username, photo, pronouns |
-| Phone | Step 2 of 4, optional: enter a number or skip |
-| Verify code | Step 2 of 4: the SMS code |
-| Pick your taste | Step 3 of 4: 5+ style and category picks, optional browse lean |
-| Add friends | Step 4 of 4: username search, contacts, invite link |
+| Make your profile | Step 1 of 3: name, username, photo, pronouns |
+| Phone | Not built yet, so not counted. Optional: enter a number or skip |
+| Verify code | Not built yet, so not counted: the SMS code |
+| Pick your taste | Step 2 of 3: 5+ style and category picks, optional browse lean |
+| Add friends | Step 3 of 3: username search, contacts, invite link |
 | Empty profile | First landing after onboarding: start a board or browse Explore |
 
 ### Friends tab (spec §4.6)
 
 | Screen | What it is |
 |---|---|
-| Friends feed | One card per friend (their latest 3 Tags across boards) plus "shared a new board" cards |
+| Friends feed | One card per friend (their latest 5 Tags across boards) plus "shared a new board" cards, each a row of Tags to swipe through |
+| Friends list | How many friends you have, with search by name or username, rows for Add friends and Friend requests, and everyone by name: open their profile, or Unfriend from the … button. Opens from the button beside the Friends feed's title |
 | Empty feed | No friends, or friends with no activity |
-| Friend requests | Incoming requests: Accept / Decline |
-| Add friends | Username search: Add, Requested (tap to cancel) or Accept. Opens from the header and the empty feed; also onboarding's step 4 |
+| Friend requests | Incoming requests: Accept / Decline. Opens from the Friends list; a dot on the Friends feed's button says some are waiting |
+| Add friends | Username search: Add, Requested (tap to cancel) or Accept. Opens from the Friends list and the empty feed; also onboarding's step 3 |
 | Friend profile | A friend's friends-visible boards, read-only; Unfriend in the overflow menu |
 | Friend board | One of a friend's boards, read-only |
 
@@ -49,7 +50,9 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 | Name board sheet | Name a new board |
 | Add Tags picker | Pick from your Tags to add to a board |
 | Profile search | One search across your boards and Tags |
-| Settings | Sign out, delete account (more after the G1 design) |
+| Edit profile | Opened by your photo and name: photo, name, username, pronouns |
+| Settings | Your style, sign out, delete account |
+| Your style | Your picks from Pick your taste, to change later |
 
 ### Shared across tabs
 

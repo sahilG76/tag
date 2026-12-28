@@ -18,24 +18,35 @@ struct TagDetailView: View {
     @State private var model = TagDetailModel()
     @State private var storePage: StorePage?
 
+    private static let factsTopPadding = 6 + Theme.Spacing.space2
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                photos
-                    .overlay(alignment: .bottomTrailing) {
-                        TagButton(product: card, size: .regular, source: .detail)
-                            .padding(Theme.Spacing.space4)
-                    }
-                    .overlay(alignment: .bottomLeading) {
-                        if let context { FriendContextChip(context: context) }
-                    }
-                info
-                    .padding(.horizontal, Theme.Spacing.space6)
-                    .padding(.top, Theme.Spacing.space6)
-                    .padding(.bottom, Theme.Spacing.space8)
+        GeometryReader { screen in
+            ScrollView {
+                TagDetailLayout(
+                    visibleHeight: screen.size.height + screen.safeAreaInsets.top,
+                    photoAspectRatio: images.first?.aspectRatio ?? ProductPhoto.fallbackAspectRatio,
+                    firstFactsRowHeight: Self.factsTopPadding + DetailChip.height + Theme.Spacing.space2
+                ) {
+                    photos
+                        .overlay(alignment: .bottomTrailing) {
+                            TagButton(product: card, size: .regular, source: .detail)
+                                .padding(Theme.Spacing.space4)
+                        }
+                        .overlay(alignment: .bottomLeading) {
+                            if let context { FriendContextChip(context: context) }
+                        }
+                    summary
+                        .padding(.horizontal, Theme.Spacing.space6)
+                        .padding(.top, Theme.Spacing.space6)
+                    facts
+                        .padding(.horizontal, Theme.Spacing.space6)
+                        .padding(.top, Self.factsTopPadding)
+                        .padding(.bottom, Theme.Spacing.space8)
+                }
             }
+            .ignoresSafeArea(edges: .top)
         }
-        .ignoresSafeArea(edges: .top)
         .background(Theme.colors.ground)
         .safeAreaInset(edge: .bottom) { viewAtStore }
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -60,8 +71,9 @@ struct TagDetailView: View {
 
     private var card: ProductCard { detail?.card ?? product }
 
+    private var images: [ProductImage] { detail?.photos ?? product.image.map { [$0] } ?? [] }
+
     @ViewBuilder private var photos: some View {
-        let images = detail?.photos ?? product.image.map { [$0] } ?? []
         if images.count > 1 {
             TabView {
                 ForEach(images, id: \.key) { image in
@@ -70,14 +82,15 @@ struct TagDetailView: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
-            .aspectRatio(images[0].aspectRatio, contentMode: .fit)
             .background(Theme.colors.surfaceRaised)
         } else {
             ProductPhoto(image: images.first, cdnWidth: .detail)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.colors.surfaceRaised)
         }
     }
 
-    private var info: some View {
+    private var summary: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(card.store.uppercased())
                 .font(Theme.Typography.overline.font)
@@ -91,8 +104,6 @@ struct TagDetailView: View {
                     .font(.custom(Theme.Typography.family, size: Theme.Typography.heading.size).weight(.medium))
                     .foregroundStyle(Theme.colors.text)
             }
-            facts
-                .padding(.top, Theme.Spacing.space2)
         }
     }
 
@@ -194,6 +205,8 @@ private struct DetailChip: View {
         case unavailable
     }
 
+    static let height: CGFloat = 28
+
     let text: String
     let style: Style
 
@@ -203,7 +216,7 @@ private struct DetailChip: View {
             .foregroundStyle(foreground)
             .lineLimit(1)
             .padding(.horizontal, 10)
-            .frame(height: 28)
+            .frame(height: Self.height)
             .background(background, in: .capsule)
             .overlay {
                 if style == .department || style == .note {

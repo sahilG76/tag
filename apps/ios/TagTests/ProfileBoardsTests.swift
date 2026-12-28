@@ -1426,7 +1426,7 @@ private final class OrderedServer {
     private func twoColumns() -> TagDrag {
         let drag = TagDrag()
         drag.viewport = 100...800
-        drag.setGridOrigin(CGPoint(x: 10, y: 100))
+        drag.gridOrigin = { CGPoint(x: 10, y: 100) }
         for (index, id) in ["a", "b", "c", "d"].enumerated() {
             drag.setFrame(CGRect(x: CGFloat(index % 2) * 200, y: CGFloat(index / 2) * 250, width: 190, height: 240), of: id)
         }
@@ -1440,6 +1440,15 @@ private final class OrderedServer {
         #expect(drag.handle(at: CGPoint(x: 230, y: 370)) == "d")
         #expect(drag.handle(at: CGPoint(x: 100, y: 220)) == nil)
         #expect(drag.handle(at: CGPoint(x: 180, y: 120)) == nil)
+    }
+
+    @Test func aHandleIsWhereTheGridIsDrawnNow() {
+        let drag = twoColumns()
+
+        drag.gridOrigin = { CGPoint(x: 10, y: 160) }
+
+        #expect(drag.handle(at: CGPoint(x: 30, y: 180)) == "a")
+        #expect(drag.handle(at: CGPoint(x: 30, y: 120)) == nil)
     }
 
     @Test func theHeldTagTakesAPlaceOnceUntilTheFingerMovesOn() {
@@ -1480,7 +1489,8 @@ private final class OrderedServer {
         drag.pickUp("a", at: CGPoint(x: 30, y: 120))
         let before = drag.center
 
-        drag.setGridOrigin(CGPoint(x: 10, y: 40))
+        drag.gridOrigin = { CGPoint(x: 10, y: 40) }
+        drag.gridMoved()
 
         #expect(drag.center == CGPoint(x: before.x, y: before.y + 60))
     }

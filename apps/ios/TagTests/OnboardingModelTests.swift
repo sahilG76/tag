@@ -8,22 +8,29 @@ import UIKit
 private struct BackendFailure: Error {}
 
 @MainActor
-private final class FakeAccountBackend: AccountBackend {
+final class FakeAccountBackend: AccountBackend {
     var profileResult: Result<AccountProfile, any Error> = .success(AccountProfile(name: "Alex Rivera", username: nil, pronouns: nil, photoKey: nil))
     var availability: [String: UsernameAvailability] = [:]
     var setUsernameResult: Result<UsernameUpdate, any Error> = .success(.saved(madeProfile: true))
     var updateResult: Result<Void, any Error> = .success(())
     var uploadResult: Result<String, any Error> = .success("u/1/abc")
     var labels: [TasteLabel] = []
+    var savedTasteResult: Result<SavedTaste, any Error> = .success(SavedTaste(labelIDs: [], browseLean: nil))
     var saveTasteResult: Result<Void, any Error> = .success(())
 
     var whileChecking: (() -> Void)?
+    var whileUploading: (() -> Void)?
+    var whileLoadingProfile: (() -> Void)?
+    var whileLoadingSavedTaste: (() async -> Void)?
     private(set) var checked: [String] = []
     private(set) var usernamesSet: [(username: String, name: String)] = []
     private(set) var updates: [ProfilePatch] = []
     private(set) var tastes: [(ids: [String], lean: [Department]?)] = []
 
-    func profile() async throws -> AccountProfile { try profileResult.get() }
+    func profile() async throws -> AccountProfile {
+        whileLoadingProfile?()
+        return try profileResult.get()
+    }
 
     func usernameAvailability(_ username: String) async throws -> UsernameAvailability {
         checked.append(username)
@@ -41,7 +48,15 @@ private final class FakeAccountBackend: AccountBackend {
         try updateResult.get()
     }
 
-    func uploadPhoto(_ jpeg: Data) async throws -> String { try uploadResult.get() }
+    func uploadPhoto(_ jpeg: Data) async throws -> String {
+        whileUploading?()
+        return try uploadResult.get()
+    }
+
+    func savedTaste() async throws -> SavedTaste {
+        await whileLoadingSavedTaste?()
+        return try savedTasteResult.get()
+    }
 
     func onboardingLabels() async throws -> [TasteLabel] { labels }
 
@@ -52,7 +67,7 @@ private final class FakeAccountBackend: AccountBackend {
 }
 
 @MainActor
-private final class EventLog {
+final class EventLog {
     var events: [(AnalyticsEvent, [String: String])] = []
     func capture(_ event: AnalyticsEvent, _ properties: [String: String]) { events.append((event, properties)) }
 }
@@ -418,6 +433,142 @@ struct PickTasteModelTests {
 }
 
 @MainActor
+struct SavedPicksInOnboardingTests {
+    private let backend = FakeAccountBackend()
+
+    private static let styles = (1...6).map { TasteLabel(id: "s\($0)", name: "Style \($0)", kind: .style) }
+    private static let category = TasteLabel(id: "c1", name: "Category", kind: .category)
+
+    private func newModel() -> PickTasteModel {
+        backend.labels = Self.styles + [Self.category]
+        return PickTasteModel(backend: backend, capture: { _, _ in })
+    }
+
+    @Test func comingBackShowsTheSavedPicks() async {
+        backend.savedTasteResult = .success(SavedTaste(labelIDs: ["s1", "s2", "s3", "s4", "c1"], browseLean: [.women]))
+        let model = newModel()
+        await model.load()
+        #expect(model.picked == ["s1", "s2", "s3", "s4", "c1"])
+        #expect(model.browse == [.womenswear])
+        #expect(model.counterText == "5 picked — nice.")
+        #expect(model.canContinue)
+    }
+
+    @Test func aNewPersonStartsWithNothingPicked() async {
+        let model = newModel()
+        await model.load()
+        #expect(model.picked.isEmpty)
+        #expect(model.browse.isEmpty)
+        #expect(model.loadError == nil)
+    }
+
+    @Test func savedPicksThatCannotLoadStillLetThemPick() async {
+        backend.savedTasteResult = .failure(BackendFailure())
+        let model = newModel()
+        await model.load()
+        #expect(!model.isLoading)
+        #expect(model.loadError == nil)
+        Self.styles.prefix(4).forEach(model.toggle)
+        model.toggle(Self.category)
+        #expect(await model.save())
+    }
+
+    @Test func picksCanBeMadeWhileTheSavedOnesLoad() async {
+        backend.savedTasteResult = .success(SavedTaste(labelIDs: ["s1", "s2"], browseLean: [.women]))
+        let model = newModel()
+        backend.whileLoadingSavedTaste = {
+            while model.isLoading { await Task.yield() }
+            model.toggle(Self.styles[4])
+            model.toggle(.menswear)
+        }
+        await model.load()
+        #expect(model.picked == ["s1", "s2", "s5"])
+        #expect(model.browse == [.menswear])
+    }
+}
+
+@MainActor
+struct YourStyleTests {
+    private let backend = FakeAccountBackend()
+    private let log = EventLog()
+
+    private static let styles = (1...6).map { TasteLabel(id: "s\($0)", name: "Style \($0)", kind: .style) }
+    private static let category = TasteLabel(id: "c1", name: "Category", kind: .category)
+
+    private func loadedModel(picks: [String] = ["s1", "s2", "s3", "s4", "c1"], lean: [Department]? = [.women]) async -> PickTasteModel {
+        backend.labels = Self.styles + [Self.category]
+        backend.savedTasteResult = .success(SavedTaste(labelIDs: picks, browseLean: lean))
+        let model = PickTasteModel(backend: backend, purpose: .editing, capture: log.capture)
+        await model.load()
+        return model
+    }
+
+    @Test func startsFromTheSavedPicksWithNothingToSave() async {
+        let model = await loadedModel()
+        #expect(model.picked == ["s1", "s2", "s3", "s4", "c1"])
+        #expect(model.browse == [.womenswear])
+        #expect(!model.hasChanges)
+        #expect(!model.canContinue)
+    }
+
+    @Test func undoingAChangeLeavesNothingToSave() async {
+        let model = await loadedModel()
+        model.toggle(Self.styles[4])
+        #expect(model.canContinue)
+        model.toggle(Self.styles[4])
+        #expect(!model.hasChanges)
+    }
+
+    @Test func droppingBelowFivePicksCannotBeSaved() async {
+        let model = await loadedModel()
+        model.toggle(Self.styles[0])
+        #expect(model.hasChanges)
+        #expect(!model.canContinue)
+        #expect(model.counterText == "4 picked · 1 more to go")
+    }
+
+    @Test func noSavedLeanShowsAsEverything() async {
+        let model = await loadedModel(lean: nil)
+        #expect(model.browse == [.everything])
+        #expect(!model.hasChanges)
+    }
+
+    @Test func changingOnlyTheLeanCanBeSaved() async {
+        let model = await loadedModel()
+        model.toggle(.everything)
+        #expect(await model.save())
+        #expect(backend.tastes.count == 1)
+        #expect(backend.tastes.first?.lean == nil)
+    }
+
+    @Test func savingLeavesOnboardingAlone() async {
+        let model = await loadedModel()
+        model.toggle(Self.styles[4])
+        #expect(await model.save())
+        #expect(backend.tastes.first?.ids == ["s1", "s2", "s3", "s4", "s5", "c1"])
+        #expect(backend.updates.isEmpty)
+        #expect(log.events.map(\.0) == [.tasteSaved])
+    }
+
+    @Test func aFailedSaveKeepsThePicks() async {
+        backend.saveTasteResult = .failure(BackendFailure())
+        let model = await loadedModel()
+        model.toggle(Self.styles[4])
+        #expect(await model.save() == false)
+        #expect(model.picked.contains("s5"))
+        #expect(model.saveError == PickTasteModel.saveFailedMessage)
+        #expect(model.canContinue)
+    }
+
+    @Test func savedPicksThatCannotLoadOfferRetry() async {
+        backend.savedTasteResult = .failure(BackendFailure())
+        let model = PickTasteModel(backend: backend, purpose: .editing, capture: log.capture)
+        await model.load()
+        #expect(model.loadError == PickTasteModel.loadFailedMessage)
+    }
+}
+
+@MainActor
 struct AddFriendsModelTests {
     @Test func continuingFinishesOnboarding() async {
         let backend = FakeAccountBackend()
@@ -499,5 +650,29 @@ struct StorageErrorCodeTests {
     @Test(arguments: ["", "not xml", "<Code></Code>", "<Code>has space</Code>", "<Code>unterminated"])
     func ignoresAnythingElse(_ body: String) {
         #expect(APIAccountBackend.storageErrorCode(in: Data(body.utf8)) == nil)
+    }
+}
+
+struct OnboardingScreenTests {
+    @Test func countsOnlyTheScreensThatExist() {
+        #expect(OnboardingScreen.allCases.map(\.counterText) == ["1 of 3", "2 of 3", "3 of 3"])
+    }
+
+    @Test(arguments: [
+        (Components.Schemas.OnboardingStep.profile, "1 of 3"),
+        (.phone, "2 of 3"),
+        (.taste, "2 of 3"),
+        (.friends, "3 of 3"),
+    ])
+    func countsEachStep(step: Components.Schemas.OnboardingStep, counter: String) {
+        #expect(OnboardingScreen(step: step)?.counterText == counter)
+    }
+
+    @Test func showsPickYourTasteForThePhoneStep() {
+        #expect(OnboardingScreen(step: .phone) == .pickTaste)
+    }
+
+    @Test func countsNothingOnceOnboardingIsDone() {
+        #expect(OnboardingScreen(step: .done) == nil)
     }
 }

@@ -26,7 +26,6 @@ struct FiltersSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                header
                 SectionTitle("Sort by")
                 VStack(spacing: 0) {
                     ForEach(SearchSort.allCases) { sortRow($0) }
@@ -68,10 +67,11 @@ struct FiltersSheet: View {
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.top, Theme.Spacing.space6)
+            .padding(.top, 10)
             .padding(.bottom, Theme.Spacing.space4)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .top, spacing: 0) { header }
         .safeAreaInset(edge: .bottom) { showButton }
         .task(id: filters.narrowing) { await count.update(for: filters) }
         .presentationDetents([.height(640), .large])
@@ -97,6 +97,9 @@ struct FiltersSheet: View {
             .frame(minHeight: 44)
             .disabled(filters.activeCount == 0)
         }
+        .padding(.horizontal, 20)
+        .padding(.top, Theme.Spacing.space6)
+        .background(Theme.colors.surface)
     }
 
     private func sortRow(_ sort: SearchSort) -> some View {

@@ -93,3 +93,89 @@ def test_a_mixed_store_has_no_department() -> None:
 def test_a_store_with_too_little_known_clothing_has_no_department() -> None:
     assert departments.of_store([["women"]] * 99) == []
     assert departments.of_store([]) == []
+
+
+@pytest.mark.parametrize(
+    ("department", "product_type", "title"),
+    [
+        (["unisex"], "SS Knit Top", "Women's Mesh Tee in Black"),
+        ([], "Socks", "Women\u2019s Grip Sock"),
+        (["unisex"], "CS5089/Merino Wool Turtleneck/F", "Merino Wool Turtleneck"),
+        ([], "Organic Relaxed Sweatsuit/F", "Organic Relaxed Sweatsuit"),
+    ],
+)
+def test_a_product_that_shows_it_is_womens_becomes_womens(department: list[str], product_type: str, title: str) -> None:
+    assert departments.from_product(department, product_type, title, None) == ["women"]
+
+
+@pytest.mark.parametrize(
+    ("department", "product_type", "title"),
+    [
+        (["men"], "Tops", "Women's Tee"),
+        (["men", "unisex"], "Merino Wool Crew/F", "Merino Wool Crew"),
+        (["men", "unisex", "women"], "Sunglasses", "Sunglasses 01"),
+        (["men", "women"], "Tops", "Women's Tee"),
+        (["unisex"], "Tops", "Men's and Women's Crew"),
+        (["unisex"], "Costumes", "Wonder Woman Costume"),
+        (["unisex"], "Merino Wool Crew/M", "Merino Wool Crew"),
+        (["unisex"], "Bucket Hat/U", "Bucket Hat"),
+        (["unisex"], "Tops", "Boxy Tee"),
+    ],
+)
+def test_other_products_keep_their_stored_departments(department: list[str], product_type: str, title: str) -> None:
+    assert departments.from_product(department, product_type, title, None) == department
+
+
+def test_a_missing_department_that_the_type_names_mens_stays_mens() -> None:
+    assert departments.from_product([], "Men:Tops", "Women's World Cup Tee", None) == ["men"]
+
+
+@pytest.mark.parametrize(
+    ("product_type", "title"),
+    [
+        ("FLARED JEANS", "Low Rise Slouchy Flare Jeans"),
+        ("Sunglasses", "Cat Eye Sunglasses"),
+        ("Bags & Wallets", "Polka Dot Shoulder Bag"),
+        ("", "Matte Patched Platform Boots"),
+    ],
+)
+def test_unisex_clothing_and_accessories_at_a_womens_store_become_womens(product_type: str, title: str) -> None:
+    assert departments.from_store(["unisex"], ["women"], product_type, title) == ["women"]
+
+
+@pytest.mark.parametrize(
+    ("product_type", "title"),
+    [
+        ("HOME - OOAK", "Ceramic Coasters"),
+        ("Beauty", "Lip Balm"),
+        ("", "Scented Candle"),
+        ("STAUD PET", "Beaded Dog Collar"),
+        ("Pet Clothes", "Fair Isle Pet T Shirt"),
+        ("Kids Tops", "Mini Tee"),
+    ],
+)
+def test_unisex_home_beauty_kids_and_pet_products_at_a_womens_store_stay_unisex(product_type: str, title: str) -> None:
+    assert departments.from_store(["unisex"], ["women"], product_type, title) == ["unisex"]
+
+
+@pytest.mark.parametrize("store", [[], ["men"], ["unisex"]])
+def test_unisex_products_at_any_other_store_stay_unisex(store: list[str]) -> None:
+    assert departments.from_store(["unisex"], store, "Jeans", "Flare Jeans") == ["unisex"]
+
+
+@pytest.mark.parametrize("department", [["men"], ["men", "unisex"], ["men", "women"]])
+def test_a_womens_store_never_changes_a_product_marked_mens(department: list[str]) -> None:
+    assert departments.from_store(department, ["women"], "Jeans", "Flare Jeans") == department
+
+
+def test_a_product_marked_unisex_and_womens_becomes_womens_unless_the_store_sells_mostly_mens() -> None:
+    marked = ["unisex", "women"]
+    assert departments.from_store(marked, [], "Bottoms", "Cinch Sweatpants") == ["women"]
+    assert departments.from_store(marked, [], "Bottoms", "Cinch Sweatpants", mostly_mens=True) == marked
+
+
+def test_a_store_sells_mostly_mens_when_over_half_its_one_department_clothing_is_mens() -> None:
+    assert departments.is_mostly_mens([["men"]] * 51 + [["unisex"]] * 49)
+    assert departments.is_mostly_mens([["men"]] * 51 + [["women"]] * 49 + [["unisex", "women"]] * 50)
+    assert not departments.is_mostly_mens([["men"]] * 50 + [["women"]] * 50)
+    assert not departments.is_mostly_mens([["men"]] * 99 + [["unisex", "women"]] * 50)

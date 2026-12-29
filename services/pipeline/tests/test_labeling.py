@@ -431,6 +431,27 @@ def test_an_ended_batch_writes_labels(db: Connection, source_id: UUID, api: Fake
     assert db.execute("select kind from jobs").fetchall() == [("label_products",)]
 
 
+def test_a_unisex_answer_at_a_womens_store_is_stored_as_womens(
+    db: Connection, source_id: UUID, api: FakeBatches
+) -> None:
+    scarf = add_product(db, source_id, "dress", title="Silk Scarf", product_type="Accessories")
+    label_batch_id = labeling.submit_batch(db, api.client())
+    assert label_batch_id is not None
+    for number in range(100):
+        add_product(db, source_id, f"known-{number}", product_type="Dresses", department=["women"])
+    api.status = "ended"
+    sent = request_ids(db, label_batch_id)[scarf]
+    [answer] = [row for row in results_for(db, label_batch_id, {"dress": scarf}) if row["custom_id"] == sent]
+    content = answer["result"]["message"]["content"][0]
+    content["text"] = json.dumps({**json.loads(content["text"]), "department": "unisex"})
+    api.results = [answer]
+
+    labeling.collect_batch(db, api.client(), label_batch_id)
+
+    stored = db.execute("select department, label_version from products where id = %s", (scarf,)).fetchone()
+    assert stored == (["women"], 1)
+
+
 def test_collecting_twice_writes_once(db: Connection, source_id: UUID, api: FakeBatches) -> None:
     products = {"overshirt": add_product(db, source_id, "overshirt")}
     label_batch_id = labeling.submit_batch(db, api.client())

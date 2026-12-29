@@ -97,6 +97,19 @@ struct MakeProfileModelTests {
         #expect(model.pronouns == "they/them")
     }
 
+    @Test func resumingShowsTheSavedPhotoAndKeepsIt() async {
+        backend.profileResult = .success(AccountProfile(name: "Alex", username: "alex", pronouns: nil, photoKey: "u/1/old"))
+        let model = makeModel()
+        #expect(!model.hasPhoto)
+        await model.load()
+        #expect(model.hasPhoto)
+        #expect(model.savedPhotoKey == "u/1/old")
+        model.usernameChanged()
+        await model.checkUsername()
+        #expect(await model.save())
+        #expect(backend.updates.first?.photoKey == .keep)
+    }
+
     @Test func normalizesTheUsernameLikeTheAPI() {
         let model = makeModel()
         model.username = "  @Alex.K "
@@ -261,7 +274,7 @@ struct MakeProfileModelTests {
     @Test func anUnreadablePhotoFails() async {
         let model = makeModel()
         await model.pickPhoto(Data("not an image".utf8))
-        #expect(model.photoFailed)
+        #expect(model.photoFailure == .unreadable)
         #expect(model.photo == nil)
     }
 
@@ -269,7 +282,7 @@ struct MakeProfileModelTests {
         backend.uploadResult = .failure(AccountError.photoUploadFailed)
         let model = makeModel()
         await model.pickPhoto(try #require(Self.pngData()))
-        #expect(model.photoFailed)
+        #expect(model.photoFailure == .uploadFailed)
         #expect(model.photo == nil)
         #expect(model.uploadingPhoto == nil)
     }
@@ -279,7 +292,7 @@ struct MakeProfileModelTests {
         await model.pickPhoto(try #require(Self.pngData()))
         backend.uploadResult = .failure(AccountError.photoUploadFailed)
         await model.pickPhoto(try #require(Self.pngData()))
-        #expect(model.photoFailed)
+        #expect(model.photoFailure == .uploadFailed)
         #expect(model.photo?.key == "u/1/abc")
         #expect(model.shownPhoto != nil)
         await model.pickPhoto(nil)

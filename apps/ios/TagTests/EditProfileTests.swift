@@ -154,9 +154,16 @@ struct EditProfileModelTests {
         backend.uploadResult = .failure(SaveFailure())
         let model = EditProfileModel(account: account)
         await model.pickPhoto(Self.photo)
-        #expect(model.photoFailed)
+        #expect(model.photoFailure == .uploadFailed)
         #expect(model.fields.photo?.key == "u/1/old")
         #expect(!model.hasChanges)
+    }
+
+    @Test func anUnreadablePhotoKeepsTheEarlierPhoto() async {
+        let model = EditProfileModel(account: account)
+        await model.pickPhoto(Data("not an image".utf8))
+        #expect(model.photoFailure == .unreadable)
+        #expect(model.fields.photo?.key == "u/1/old")
     }
 
     @Test func removingThePhotoClearsIt() async {
@@ -173,7 +180,7 @@ struct EditProfileModelTests {
         backend.whileUploading = { model.removePhoto() }
         await model.pickPhoto(Self.photo)
         #expect(model.fields.photo == nil)
-        #expect(!model.photoFailed)
+        #expect(model.photoFailure == nil)
     }
 }
 

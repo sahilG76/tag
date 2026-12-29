@@ -4,12 +4,22 @@ Inspects Bash commands that mention ``railway``. A command runs freely only
 when every mention is a parsed read-only ``railway`` call, an argument of a
 command that never executes its arguments, message text, or the hostname of a
 deployed service (``*.railway.app``, ``*.railway.internal``) handed to a plain
-GET or HEAD request, ``open`` or a repo script. Anything else is a
-write: workers (sessions whose
-``$CLAUDE_PROJECT_DIR`` is not the main checkout) are denied and told to ask the
-orchestrator, and the orchestrator (the main checkout) gets a permission prompt
-so Sahil decides. A command the hook cannot parse counts as a write, and any
-failure inside the hook stops the command the same way.
+GET or HEAD request, ``open`` or a repo script. Everything else is stopped.
+
+Workers (sessions whose ``$CLAUDE_PROJECT_DIR`` is not the main checkout) are
+denied and told to ask the orchestrator. In the orchestrator (the main
+checkout) a recognized write gets a permission prompt so Sahil decides, and a
+command the hook cannot confirm as read-only is denied with what tripped it and
+how to rewrite it, so a read never waits on Sahil. A plain ``railway`` call that
+is not a known read always counts as a write, so every change can be approved.
+
+Listing variables is refused in every inline form, because anything around it can
+make it print values. The orchestrator may run ``scripts/railway-names`` instead,
+which prints only the names, and only as the whole command, by its absolute path
+in the main checkout. Edits to that script need the same review as this hook.
+
+A failure inside the hook stops the command: denied in workers, a prompt in the
+orchestrator.
 """
 
 from __future__ import annotations
@@ -20,6 +30,7 @@ import re
 import shlex
 import subprocess
 import sys
+from typing import NamedTuple
 
 ALWAYS_READ = {"logs", "status", "list", "whoami", "help", "link"}
 LIST_ONLY = {
@@ -30,6 +41,53 @@ LIST_ONLY = {
     "env": {"list", "ls"},
     "config": {"plan"},
 }
+READ_ACTIONS = {"list", "ls", "status", "logs", "config", "show", "info", "describe", "search"}
+UNLISTED_READS = {"ls", "metrics", "docs", "changelog"}
+VARIABLES = {"variable", "variables", "vars", "var"}
+STANDALONE_WRITES = {
+    "add",
+    "connect",
+    "delete",
+    "deploy",
+    "down",
+    "init",
+    "redeploy",
+    "restart",
+    "rm",
+    "run",
+    "scale",
+    "shell",
+    "ssh",
+    "unlink",
+    "up",
+}
+GROUPS = VARIABLES | {
+    "bucket",
+    "config",
+    "cron",
+    "deployment",
+    "deployments",
+    "domain",
+    "env",
+    "environment",
+    "environments",
+    "project",
+    "service",
+    "volume",
+    "volumes",
+}
+CHANGE_ACTIONS = STANDALONE_WRITES | {
+    "apply",
+    "attach",
+    "create",
+    "detach",
+    "edit",
+    "new",
+    "remove",
+    "rename",
+    "set",
+    "update",
+}
 HELP_FLAGS = {"-h", "--help", "-V", "--version"}
 EXEC_SUBCOMMANDS = {"run", "ssh", "shell"}
 VALUE_FLAGS = {"-s", "--service", "-e", "--environment", "-p", "--project"}
@@ -37,6 +95,7 @@ BOOLEAN_FLAGS = {"--json", "-k", "--kv", "-y", "--yes", "-v", "--verbose"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 INTERPRETER = re.compile(r"(python|python3(\.\d+)?|node|perl|ruby)")
 PREFIX_COMMANDS = {"sudo", "command", "exec", "nohup", "time", "nice", "builtin", "noglob"}
+RESERVED_WORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{"}
 PACKAGE_RUNNERS = {"npx", "pnpx", "bunx"}
 PACKAGE_MANAGERS = {"npm", "pnpm", "yarn", "bun"}
 PACKAGE_EXEC = {"exec", "dlx", "x"}
@@ -60,14 +119,21 @@ NON_EXECUTING = {
     "wc",
     "cd",
 }
+DATA_COMMANDS = NON_EXECUTING | {"curl", "wget", "[", "[[", "test", "case", "for", "sleep", "seq", "cut", "tr", "jq"}
 GIT_MESSAGE_FLAGS = {"-m", "--message", "-F", "--file"}
 GIT_MESSAGE_CLUSTER = re.compile(r"-[a-zA-Z]+[mF]")
 GH_MESSAGE_ACTIONS = {"create", "comment", "edit"}
 GH_MESSAGE_FLAGS = {"--body", "-b", "--body-file", "-F", "--title", "-t"}
+GH_READ_ACTIONS = {"view", "list", "checks", "diff", "status"}
 ORCA_MESSAGE_ACTIONS = {"send", "reply", "ask"}
 ORCA_MESSAGE_FLAGS = {"--body", "--body-file", "--subject", "--question", "--files-modified", "--report-path"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+EMBEDDED_CALL = re.compile(
+    r"(?<![\w.-])railway(?:/cli)?(?:@[\w.]+)?(?:\.js)?(?=[\s\"'`,\[\]()])([^;|&\n]*)"
+)
+EMBEDDED_WORD = re.compile(r"[^\s\"'`,\[\]()]+")
+SUBCOMMAND = re.compile(r"[A-Za-z][\w-]*")
+NAMES_ARGUMENT = r"[A-Za-z0-9][A-Za-z0-9_-]*"
 SEPARATOR_CHARS = set(";&|()")
 HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 COMMAND_START = re.compile(r"[;&|(`]")
@@ -80,9 +146,11 @@ CURL_SEND_SHORT = set("dFTK")
 CURL_VALUE_SHORT = set("oHuAewmrbcxUEYyzCPQ")
 WGET_SENDS = ("--post", "--body", "--execute")
 HTTPIE_CLIENTS = {"http", "https", "xh", "xhs"}
+HTTP_CLIENTS = HTTPIE_CLIENTS | {"curl", "wget"}
 HTTPIE_SENDS = ("--form", "--multipart", "--raw", "-f")
 HTTPIE_ITEM = re.compile(r"^[^:=@]*?(==|:=@|:=|=@|=|@|:)")
 
+RANK = {"none": 0, "read": 1, "unclear": 2, "write": 3}
 DENY_REASON = (
     "Blocked: workers never change Railway. `{command}` is a Railway write. Ask the "
     "orchestrator with `orca orchestration ask` and end your turn; it runs Railway changes "
@@ -94,10 +162,33 @@ ASK_REASON = (
     "Railway write: `{command}`. Volume and service ids are shared across environments, so "
     "check which environment this changes before approving."
 )
+REFUSE_REASON = (
+    "Blocked without asking Sahil: the Railway guard could not confirm that this command only "
+    "reads. What tripped it: {detail}. Rewrite the command and carry on. Reads run freely as "
+    "plain calls: logs, status, list, whoami, link, config plan, deployment list, environment "
+    "list and --help. For files and text, use the Read tool, `cat` or `grep`. To list variable "
+    "names, run `{script} <service> <environment>` as the whole command. To change Railway, run "
+    "the change as its own plain `railway ...` command, which asks Sahil to approve it."
+)
 UNCHECKED_REASON = (
     "The Railway guard hook could not check this command ({error}), so it is stopped. "
     "Workers: ask the orchestrator with `orca orchestration ask`."
 )
+
+
+class Finding(NamedTuple):
+    """What the guard concluded about a command or a part of it.
+
+    Attributes:
+        kind: ``"none"`` when it never runs Railway, ``"read"`` when every
+            Railway call is a parsed read-only call, ``"unclear"``
+            when it cannot be confirmed as read-only, ``"write"`` when it holds a
+            recognized write.
+        detail: What tripped the guard, for ``"unclear"``.
+    """
+
+    kind: str
+    detail: str = ""
 
 
 def is_railway(token: str) -> bool:
@@ -122,7 +213,9 @@ def drop_inert_heredocs(command: str) -> str:
         The command without bodies of heredocs fed to a command on the
         non-executing list, such as ``cat``, or to a message command such as
         ``git commit -F -``. Bodies fed to shells or any other command stay, so
-        they are still inspected.
+        they are still inspected. The shell runs substitutions in a body whose
+        delimiter is not quoted, so those that mention ``railway`` stay, each as
+        a command on its own line. A body whose end line is not found stays whole.
     """
     lines = command.split("\n")
     kept: list[str] = []
@@ -137,13 +230,21 @@ def drop_inert_heredocs(command: str) -> str:
         words = [word.strip("\"'") for word in COMMAND_START.split(line[: match.start()])[-1].split()]
         if not words or (os.path.basename(words[0]) not in NON_EXECUTING and message_values(words) is None):
             continue
-        strip_tabs, delimiter = match.group(1), match.group(3)
+        strip_tabs, quoted, delimiter = match.groups()
+        body: list[str] = []
+        rest: list[str] = []
         while index < len(lines):
-            body = lines[index].lstrip("\t") if strip_tabs else lines[index]
+            text = lines[index].lstrip("\t") if strip_tabs else lines[index]
             index += 1
-            if body.strip() == delimiter or body.startswith(delimiter + ")"):
-                kept.append(body[len(delimiter) :])
+            if text.strip() == delimiter or text.startswith(delimiter + ")"):
+                rest.append(text[len(delimiter) :])
                 break
+            body.append(text)
+        if not rest:
+            kept += body
+        elif not quoted:
+            kept += [run for run in substitutions("\n".join(body), quoting=False) if "railway" in run]
+        kept += rest
     return "\n".join(kept)
 
 
@@ -215,7 +316,7 @@ def skip_flags(words: list[str]) -> list[str]:
 
 
 def unwrap(words: list[str]) -> list[str]:
-    """Strip environment assignments and wrappers that run the command after them.
+    """Strip assignments, shell keywords and wrappers that run the command after them.
 
     Args:
         words: One simple command.
@@ -225,7 +326,7 @@ def unwrap(words: list[str]) -> list[str]:
     """
     while words:
         head = os.path.basename(words[0])
-        if ASSIGNMENT.match(words[0]):
+        if ASSIGNMENT.match(words[0]) or words[0] in RESERVED_WORDS:
             words = words[1:]
         elif head == "command" and len(words) > 1 and words[1] in {"-v", "-V"}:
             return words
@@ -319,26 +420,75 @@ def positionals(args: list[str]) -> list[str] | None:
     return result
 
 
-def railway_writes(args: list[str]) -> bool:
-    """Tell whether a Railway CLI invocation can change anything.
+def railway_call(args: list[str]) -> Finding:
+    """Judge a Railway CLI invocation by its arguments.
 
     Args:
         args: Arguments after ``railway``.
 
     Returns:
-        False only for commands on the read-only list.
+        ``read`` for the free read-only list, ``unclear`` for known reads outside
+        it, for listing variables and for a subcommand that is not a literal word,
+        and ``write`` for every other subcommand, known or not.
     """
     if not args or help_only(args):
-        return False
+        return Finding("read")
     words = positionals(args)
     if not words:
-        return True
+        if any(arg in CHANGE_ACTIONS for arg in args):
+            return Finding("write")
+        return Finding("unclear", "a `railway` call with flags the guard does not know before the subcommand")
     subcommand, rest = words[0], words[1:]
-    if subcommand in ALWAYS_READ:
-        return False
-    if subcommand in LIST_ONLY:
-        return not rest or rest[0] not in LIST_ONLY[subcommand]
-    return True
+    if subcommand in ALWAYS_READ or (rest and rest[0] in LIST_ONLY.get(subcommand, ())):
+        return Finding("read")
+    if not SUBCOMMAND.fullmatch(subcommand):
+        return Finding("unclear", f"`railway {subcommand}`, whose subcommand is not written out")
+    if subcommand in VARIABLES:
+        if any(arg.startswith(("--set", "--remove")) for arg in args) or (rest and rest[0] not in {"list", "ls"}):
+            return Finding("write")
+        return Finding("unclear", f"`railway {subcommand}` can print secret values, whatever it is piped into")
+    if subcommand in UNLISTED_READS or (
+        subcommand not in STANDALONE_WRITES and rest and rest[0] in READ_ACTIONS
+    ):
+        return Finding("unclear", f"`railway {' '.join(words[:2])}` is not on the guard's list of free reads")
+    return Finding("write")
+
+
+def embedded_write(text: str) -> bool:
+    """Tell whether text the guard cannot parse spells out a Railway write.
+
+    Args:
+        text: Shell text, or the words of a command that may run its arguments.
+
+    Returns:
+        True when ``railway`` is followed by a known write, such as
+        ``railway up`` or ``['railway', 'volume', 'delete']``.
+    """
+    for match in EMBEDDED_CALL.finditer(text):
+        args = EMBEDDED_WORD.findall(match[1])
+        words = positionals(args) or []
+        if not words or railway_call(args).kind != "write":
+            continue
+        if words[0] in STANDALONE_WRITES:
+            return True
+        if words[0] in GROUPS and any(
+            arg in CHANGE_ACTIONS or arg.startswith(("--set", "--remove")) for arg in args
+        ):
+            return True
+    return False
+
+
+def unconfirmed(text: str, detail: str) -> Finding:
+    """Judge text that cannot be confirmed as read-only.
+
+    Args:
+        text: The text to search for a recognized write.
+        detail: What tripped the guard.
+
+    Returns:
+        ``write`` when the text spells out a Railway write, else ``unclear``.
+    """
+    return Finding("write") if embedded_write(text) else Finding("unclear", detail)
 
 
 def segments(tokens: list[str]) -> list[tuple[list[str], list[str]]]:
@@ -370,6 +520,76 @@ def segments(tokens: list[str]) -> list[tuple[list[str], list[str]]]:
         else:
             result[-1][0].append(token)
     return [(words, targets) for words, targets in result if words or targets]
+
+
+def substitution_end(text: str, start: int) -> int:
+    """Find the parenthesis that closes a command substitution.
+
+    Args:
+        text: Shell text.
+        start: Index right after the opening ``$(``.
+
+    Returns:
+        The index of the closing parenthesis, or the end of the text when the
+        substitution never closes. Quoted parentheses do not count.
+    """
+    depth = 1
+    quote = ""
+    index = start
+    while index < len(text):
+        char = text[index]
+        if quote == "'":
+            quote = "" if char == "'" else quote
+        elif char == "\\":
+            index += 1
+        elif text.startswith("$(", index):
+            index = substitution_end(text, index + 2)
+        elif quote == '"':
+            quote = "" if char == '"' else quote
+        elif char in "'\"":
+            quote = char
+        elif char in "()":
+            depth += 1 if char == "(" else -1
+            if depth == 0:
+                return index
+        index += 1
+    return len(text)
+
+
+def substitutions(text: str, quoting: bool = True) -> list[str]:
+    """List the outermost command substitutions the shell would run.
+
+    Args:
+        text: Shell text without comments.
+        quoting: Whether quotes have their usual meaning. In a heredoc body they
+            are plain characters.
+
+    Returns:
+        The commands inside ``$(...)`` and backticks, except in single quotes,
+        where the shell does not run them.
+    """
+    result: list[str] = []
+    quote = ""
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote == "'":
+            quote = "" if char == "'" else quote
+        elif char == "\\":
+            index += 1
+        elif text.startswith("$(", index):
+            end = substitution_end(text, index + 2)
+            result.append(text[index + 2 : end])
+            index = end
+        elif char == "`":
+            end = text.find("`", index + 1)
+            end = len(text) if end == -1 else end
+            result.append(text[index + 1 : end])
+            index = end
+        elif quoting and char in "'\"" and quote in {"", char}:
+            quote = "" if quote else char
+        index += 1
+    return result
 
 
 def flag_values(args: list[str], flags: set[str], cluster: re.Pattern[str] | None = None) -> list[str]:
@@ -416,6 +636,19 @@ def message_values(words: list[str]) -> list[str] | None:
     if head == "orca" and len(words) > 2 and words[1] == "orchestration" and words[2] in ORCA_MESSAGE_ACTIONS:
         return flag_values(words[3:], ORCA_MESSAGE_FLAGS)
     return None
+
+
+def gh_reads(words: list[str]) -> bool:
+    """Tell whether a command only reads a GitHub PR or issue.
+
+    Args:
+        words: An unwrapped simple command.
+
+    Returns:
+        True for ``gh pr|issue view|list|checks|diff|status``, whose arguments,
+        such as a ``--jq`` filter, are never executed.
+    """
+    return words[0] == "gh" and len(words) > 2 and words[1] in {"pr", "issue"} and words[2] in GH_READ_ACTIONS
 
 
 def mentions(tokens: list[str]) -> int:
@@ -548,64 +781,108 @@ def reads_hosts(words: list[str]) -> bool:
     return head in HOST_READERS or bool(REPO_SCRIPT.fullmatch(words[0]))
 
 
-def classify(command: str, depth: int = 0) -> str:
+def output_is_data(parts: list[tuple[list[str], list[str]]]) -> bool:
+    """Tell whether a command only handles expanded text as data.
+
+    Args:
+        parts: Output of :func:`segments` for the whole command.
+
+    Returns:
+        True when every command given a variable or a substitution is known not
+        to execute its arguments. A bare assignment runs nothing.
+    """
+    for raw, _ in parts:
+        words = unwrap(raw)
+        expanded = any("$" in word or "`" in word for word in words)
+        if expanded and os.path.basename(words[0]) not in DATA_COMMANDS:
+            return False
+    return True
+
+
+def classify_segment(raw: list[str], depth: int) -> Finding:
+    """Judge one simple command.
+
+    Args:
+        raw: The words of the simple command.
+        depth: Nesting level of shell scripts and command substitutions.
+
+    Returns:
+        The finding for this command. A mention of ``railway`` that is not
+        accounted for makes it ``unclear``, or ``write`` when its words spell out
+        a recognized write.
+    """
+    words = unwrap(raw)
+    found = Finding("none")
+    accounted = 0
+    if words:
+        head = os.path.basename(words[0])
+        script = shell_script(words)
+        messages = message_values(words)
+        if script is not None:
+            found = classify(script, depth + 1)
+            accounted = mentions([script])
+        elif is_railway(words[0]):
+            found = railway_call(words[1:])
+            accounted = mentions(raw)
+        elif head in NON_EXECUTING:
+            accounted = mentions(raw)
+        elif gh_reads(words):
+            accounted = mentions(words)
+        elif messages is not None:
+            accounted = mentions(messages)
+        elif reads_hosts(words):
+            accounted = host_mentions(words)
+        elif head in HTTP_CLIENTS and mentions(words):
+            return Finding("write")
+    if accounted < mentions(raw):
+        name = words[0] if words else raw[0]
+        detail = f"`railway` appears in the arguments of `{name}`, which the guard cannot rule out running"
+        return max(found, unconfirmed(" ".join(raw), detail), key=lambda finding: RANK[finding.kind])
+    return found
+
+
+def classify(command: str, depth: int = 0) -> Finding:
     """Classify a shell command by the Railway calls it makes.
 
     Every mention of ``railway`` must be accounted for: as part of a parsed
-    read-only ``railway`` call, as an argument of a command that never executes
-    its arguments, as message text of a commit, PR or orchestration message, as
-    a service hostname read by :func:`reads_hosts`, or as a redirection target.
-    Any mention left over makes the command a write.
+    ``railway`` call, as an argument of a command that never executes its
+    arguments, as message text of a commit, PR or orchestration message, as a
+    service hostname read by :func:`reads_hosts`, or as a redirection target.
+    The whole command is always inspected, so a recognized write outranks
+    anything unclear next to it.
 
     Args:
         command: The shell command about to run.
         depth: Nesting level of shell scripts and command substitutions.
 
     Returns:
-        ``"none"`` when it never runs Railway, ``"read"`` when every Railway call
-        is a parsed read-only call, ``"write"`` otherwise.
+        The most serious finding in the command.
     """
     if "railway" not in command:
-        return "none"
+        return Finding("none")
     text = strip_comments(drop_inert_heredocs(command).replace("\\\n", ""))
     tokens = tokenize(text)
-    if tokens is None or depth > 5:
-        return "write"
-    for a, b in SUBSTITUTION.findall(text):
-        nested = a or b
-        if "railway" in nested and classify(nested, depth + 1) != "read":
-            return "write"
-    found = "none"
-    accounted = 0
-    for raw, targets in segments(tokens):
-        accounted += mentions(targets)
+    if tokens is None:
+        return unconfirmed(text, "its quotes do not balance, so it cannot be parsed")
+    if depth > 5:
+        return unconfirmed(text, "it nests too many shells or substitutions")
+    parts = segments(tokens)
+    findings = [Finding("none")]
+    for nested in substitutions(text):
+        if "railway" in nested:
+            finding = classify(nested, depth + 1)
+            only_hosts = host_mentions([nested]) == mentions([nested])
+            if finding.kind == "none" and not (only_hosts and output_is_data(parts)):
+                detail = f"the output of `$({nested})` could be run as a command; run it outside `$(...)`"
+                finding = unconfirmed(text, detail)
+            findings.append(finding)
+    for raw, _ in parts:
         words = unwrap(raw)
-        if not words:
-            continue
-        if reads_stdin(words):
-            return "write"
-        head = os.path.basename(words[0])
-        script = shell_script(words)
-        messages = message_values(words)
-        if script is not None:
-            result = classify(script, depth + 1)
-            if result == "write":
-                return "write"
-            if result == "read":
-                found = "read"
-            accounted += mentions([script])
-        elif is_railway(words[0]):
-            if railway_writes(words[1:]):
-                return "write"
-            found = "read"
-            accounted += mentions(raw)
-        elif head in NON_EXECUTING:
-            accounted += mentions(raw)
-        elif messages is not None:
-            accounted += mentions(messages)
-        elif reads_hosts(words):
-            accounted += host_mentions(words)
-    return "write" if accounted < mentions(tokens) else found
+        if words and reads_stdin(words):
+            detail = f"`{words[0]}` runs a script from standard input next to a mention of `railway`"
+            findings.append(unconfirmed(command, detail))
+        findings.append(classify_segment(raw, depth))
+    return max(findings, key=lambda finding: RANK[finding.kind])
 
 
 def git(cwd: str, *args: str) -> str:
@@ -639,20 +916,20 @@ def in_main_checkout(cwd: str) -> bool:
     return os.path.realpath(os.path.dirname(common)) == os.path.realpath(top)
 
 
-def verdict(orchestrator: bool, reason: str) -> dict:
+def verdict(decision: str, reason: str) -> dict:
     """Build the PreToolUse output that stops a command.
 
     Args:
-        orchestrator: Whether the session runs in the main checkout.
+        decision: ``"ask"`` for a permission prompt or ``"deny"``.
         reason: Why the command is stopped.
 
     Returns:
-        ``ask`` for the orchestrator, ``deny`` for anyone else.
+        The hook output Claude Code expects.
     """
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "ask" if orchestrator else "deny",
+            "permissionDecision": decision,
             "permissionDecisionReason": reason,
         }
     }
@@ -672,6 +949,23 @@ def orchestrator_session() -> bool:
         return False
 
 
+def names_script() -> str:
+    """Locate the script that lists variable names.
+
+    Returns:
+        The absolute path of ``scripts/railway-names`` in the session's checkout,
+        quoted for the shell. An absolute path runs the reviewed script whatever
+        the current directory is.
+
+    Raises:
+        RuntimeError: If git cannot resolve the checkout.
+    """
+    top = git(os.environ["CLAUDE_PROJECT_DIR"], "rev-parse", "--show-toplevel")
+    if not top:
+        raise RuntimeError("git could not locate the checkout")
+    return shlex.quote(os.path.join(top, "scripts", "railway-names"))
+
+
 def decide(command: str) -> dict | None:
     """Build the hook's permission decision for a command.
 
@@ -682,11 +976,17 @@ def decide(command: str) -> dict | None:
         The PreToolUse output with ``ask`` or ``deny``, or None to let the
         command through untouched.
     """
-    if classify(command) != "write":
+    finding = classify(command)
+    if finding.kind in {"none", "read"}:
         return None
-    orchestrator = orchestrator_session()
-    reason = (ASK_REASON if orchestrator else DENY_REASON).format(command=command)
-    return verdict(orchestrator, reason)
+    if not orchestrator_session():
+        return verdict("deny", DENY_REASON.format(command=command))
+    if finding.kind == "write":
+        return verdict("ask", ASK_REASON.format(command=command))
+    script = names_script()
+    if re.fullmatch(f"{re.escape(script)} {NAMES_ARGUMENT} {NAMES_ARGUMENT}", command):
+        return None
+    return verdict("deny", REFUSE_REASON.format(detail=finding.detail, script=script))
 
 
 def main() -> int:
@@ -704,7 +1004,7 @@ def main() -> int:
             raise TypeError("tool_input.command is not a string")
         decision = decide(command)
     except Exception as error:
-        decision = verdict(orchestrator_session(), UNCHECKED_REASON.format(error=error))
+        decision = verdict("ask" if orchestrator_session() else "deny", UNCHECKED_REASON.format(error=error))
     if decision is not None:
         print(json.dumps(decision))
     return 0

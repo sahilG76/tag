@@ -49,13 +49,9 @@ struct FriendsScreen: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ZStack {
-                Theme.colors.ground.ignoresSafeArea()
-                VStack(spacing: 0) {
-                    header
-                    content
-                }
-            }
+            content
+                .floatingHeader { header }
+                .background(Theme.colors.ground.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: FriendsRoute.self, destination: destination)
         }
@@ -130,8 +126,7 @@ struct FriendsScreen: View {
         .frame(minHeight: 44)
         .padding(.leading, FeedLayout.margin)
         .padding(.trailing, Theme.Spacing.space3)
-        .padding(.top, 20)
-        .padding(.bottom, 10)
+        .padding(.bottom, Theme.Spacing.space3)
     }
 
     /// Opens the friends list: the friends icon with a dot while requests wait.
@@ -152,7 +147,8 @@ struct FriendsScreen: View {
                 .foregroundStyle(Theme.colors.text)
                 .padding(.horizontal, Theme.Spacing.space2)
                 .frame(minWidth: 44, minHeight: 44)
-                .contentShape(.rect)
+                .contentShape(.capsule)
+                .glassEffect(.regular.interactive(), in: .capsule)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)

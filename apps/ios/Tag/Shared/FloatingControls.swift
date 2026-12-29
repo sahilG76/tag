@@ -16,10 +16,36 @@ extension View {
         modifier(FloatingControls(rowHeight: rowHeight, controls: controls()))
     }
 
+    /// Runs a page with a system navigation bar edge to edge, like ``floatingControls(rowHeight:_:)`` with the bar's own buttons.
+    func edgeToEdgePage() -> some View {
+        modifier(FloatingControls(rowHeight: 0, controls: EmptyView()))
+    }
+
+    /// Hands a control in the page over to its floating copy once it scrolls up to the floating controls, and back.
+    ///
+    /// Only one of the two is ever there to see, tap or read with VoiceOver.
+    ///
+    /// - Parameters:
+    ///   - isFloating: Whether the floating copy has taken over.
+    ///   - rowHeight: The height of the floating controls' row.
+    func handsOver(to isFloating: Binding<Bool>, rowHeight: CGFloat = 0) -> some View {
+        opacity(isFloating.wrappedValue ? 0 : 1)
+            .allowsHitTesting(!isFloating.wrappedValue)
+            .accessibilityHidden(isFloating.wrappedValue)
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .named(FloatingControlsSpace.name)).minY < rowHeight } action: { isUp in
+                withAnimation(.snappy(duration: 0.25)) { isFloating.wrappedValue = isUp }
+            }
+    }
+
     /// Puts a control on Liquid Glass, dark enough for its light icon over any photo.
     func glassControl(in shape: some Shape) -> some View {
         glassEffect(.regular.tint(Theme.colors.ground.opacity(0.7)).interactive(), in: shape)
     }
+}
+
+/// The coordinates of a page with floating controls: 0 is the bottom of the status bar or the navigation bar.
+private enum FloatingControlsSpace {
+    nonisolated static let name = "floatingControls"
 }
 
 /// The first row of a page with ``SwiftUI/View/floatingControls(rowHeight:_:)``: its title, which scrolls away, beside room for the controls.
@@ -121,6 +147,7 @@ private struct FloatingControls<Controls: View>: ViewModifier {
     func body(content: Content) -> some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .coordinateSpace(.named(FloatingControlsSpace.name))
             .onScrollPhaseChange { _, phase in page.byHand = phase == .interacting || phase == .decelerating }
             .onScrollGeometryChange(for: CGFloat.self) { page in
                 let end = page.contentSize.height + page.contentInsets.bottom - page.bounds.height

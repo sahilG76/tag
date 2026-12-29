@@ -112,6 +112,7 @@ private struct StagedProfile: View {
                         let photo = Self.columns[column][row]
                         CoverPhoto(image: photo.image, cdnWidth: .compact)
                             .aspectRatio(1 / photo.boxRatio, contentMode: .fit)
+                            .clipShape(.rect(cornerRadius: PhotoGrid.welcomeRadius))
                     }
                 }
                 .frame(maxWidth: .infinity)

@@ -162,7 +162,8 @@ struct ProductGridPlaceholder: View {
     var body: some View {
         ScrollView {
             MasonryGrid(items: PlaceholderCard.all, layout: layout, aspectRatio: \.aspectRatio) { placeholder in
-                Theme.colors.surfaceRaised
+                RoundedRectangle(cornerRadius: PhotoGrid.cardRadius)
+                    .fill(Theme.colors.surfaceRaised)
                     .aspectRatio(placeholder.aspectRatio, contentMode: .fit)
                     .padding(.bottom, layout.estimatedDetailsHeight)
             }

@@ -170,6 +170,7 @@ struct ProfileSearchView: View {
                                 .containerRelativeFrame(.horizontal, count: 4, spacing: PhotoGrid.gap)
                                 .frame(height: 120)
                                 .background(Theme.colors.surfaceRaised)
+                                .clipShape(.rect(cornerRadius: PhotoGrid.cardRadius))
                                 .contentShape(.rect)
                         }
                         .accessibilityLabel(product.title)

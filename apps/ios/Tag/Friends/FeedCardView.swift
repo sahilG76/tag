@@ -88,6 +88,7 @@ private struct FeedProductView: View {
                     TagButton(product: product, size: .feed, source: .feed)
                         .padding(TagButton.Size.feed.inset)
                 }
+                .clipShape(.rect(cornerRadius: PhotoGrid.feedRadius))
                 .padding(.bottom, 6)
             Group {
                 Text(product.title)

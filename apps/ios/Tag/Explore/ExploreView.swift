@@ -42,11 +42,11 @@ struct ExploreScreen: View {
             content
                 .floatingControls { controls }
                 .background(Theme.colors.ground.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: ProductCard.self) { TagDetailView(product: $0) }
-            .navigationDestination(for: Route.self) { _ in
-                SearchView(backend: searchBackend, accountID: session.userID?.uuidString.lowercased())
-            }
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(for: ProductCard.self) { TagDetailView(product: $0) }
+                .navigationDestination(for: Route.self) { _ in
+                    SearchView(backend: searchBackend, accountID: session.userID?.uuidString.lowercased())
+                }
         }
         .task { await feed.loadIfNeeded() }
         .postingToasts(feed.toast, to: tags)

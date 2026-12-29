@@ -28,7 +28,7 @@ xcodebuild test -project Tag.xcodeproj -scheme Tag \
 Release builds always use production. Debug builds keep the environment they were last started with or switched to, until it changes. The first launch uses production.
 
 - At launch: pass `-apiBaseURL <url>`, e.g. `xcrun simctl launch <simulator> com.sahbuilds.tag -apiBaseURL http://localhost:3000`, or run `scripts/verify-ios --api <url>`. It wins over the remembered environment and replaces it. `scripts/verify-ios --api production` goes back to production, and so does leaving `--api` out.
-- In the app: tap the TEST badge, or Profile → Settings → API environment (debug). Paste a PR environment's `api` URL (from the PR's Railway deployment) → Use this PR environment, or choose Use production.
+- In the app: Profile → Settings → API environment (debug). Paste a PR environment's `api` URL (from the PR's Railway deployment) → Use this PR environment, or choose Use production.
 
 Away from production, a tiny TEST badge under the Dynamic Island names the environment, e.g. `TEST · PR 76` or `TEST · this Mac`. It floats over the page and takes no room. A tap hides it until the app is next launched or the environment changes. When the test server doesn't answer `GET /v1/health` at launch, after a switch or on returning to the app, a screen says so and offers Switch to production. Each API address keeps its own session, so switching back finds its account still signed in.
 

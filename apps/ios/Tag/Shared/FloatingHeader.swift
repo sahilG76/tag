@@ -118,7 +118,7 @@ private struct FloatingHeader<Header: View>: ViewModifier {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onScrollPhaseChange { _, phase in model.change(to: phase) }
             .onScrollGeometryChange(for: CGFloat.self) { page in
-                let end = page.contentSize.height + page.contentInsets.bottom - page.containerSize.height
+                let end = page.contentSize.height + page.contentInsets.bottom - page.bounds.height
                 return min(page.contentOffset.y, end) + page.contentInsets.top
             } action: { _, position in
                 model.scroll(to: position)

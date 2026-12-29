@@ -58,7 +58,7 @@ struct FriendBoardView: View {
                 .foregroundStyle(Theme.colors.text)
             Text("\(owner.firstName)'s board")
                 .font(Theme.Typography.caption.font)
-                .foregroundStyle(Theme.colors.muted)
+                .foregroundStyle(Theme.colors.text)
         }
         .lineLimit(1)
         .accessibilityElement(children: .combine)

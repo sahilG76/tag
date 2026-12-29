@@ -22,17 +22,16 @@ struct FriendProfileView: View {
     }
 
     var body: some View {
-        ZStack {
-            Theme.colors.ground.ignoresSafeArea()
+        Group {
             if model.phase == .notAvailable {
                 NotAvailableMessage(title: "This profile isn't available")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                VStack(spacing: 0) {
-                    header
-                    content
-                }
+                content
+                    .floatingHeader { header }
             }
         }
+        .background(Theme.colors.ground.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if model.phase != .notAvailable {

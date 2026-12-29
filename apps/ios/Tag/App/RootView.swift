@@ -30,6 +30,8 @@ struct RootView: View {
 }
 
 private struct Tabs: View {
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
     @State private var selection: AppTab
     @State private var tags: TagStore
     @State private var recentlyViewed: RecentlyViewed
@@ -67,6 +69,7 @@ private struct Tabs: View {
                 }
             }
         }
+        .tabBarMinimizeBehavior(voiceOver || switchControl ? .never : .onScrollDown)
         .tint(Theme.colors.text)
         .environment(tags)
         .environment(tags.boards)

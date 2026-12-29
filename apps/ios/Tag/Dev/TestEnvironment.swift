@@ -36,7 +36,7 @@ enum TestServerStatus: Equatable, Sendable {
 }
 
 extension View {
-    /// Away from production, names the environment in a badge in its own strip above this view, and covers the view with
+    /// Away from production, names the environment in a badge in its own strip at the top of this view, and covers the view with
     /// a way back to production when the test server doesn't answer.
     ///
     /// Dismissing the badge gives its strip to the view until the app is next launched or the environment changes.
@@ -69,27 +69,33 @@ private struct TestEnvironmentModifier: ViewModifier {
         failure?.environment == api.environment ? failure : nil
     }
 
+    private var shownBadge: String? {
+        badgeDismissed ? nil : api.environment.testName
+    }
+
     func body(content: Content) -> some View {
-        VStack(spacing: 0) {
-            if let name = api.environment.testName, !badgeDismissed {
-                TestBadge(name: name) {
-                    switchingEnvironment = true
-                } dismiss: {
-                    badgeDismissed = true
-                }
-            }
-            content
-                .accessibilityHidden(currentFailure != nil)
-                .overlay {
-                    if let name = api.environment.testName, let currentFailure {
-                        TestServerUnavailableView(name: name, status: currentFailure.status) {
-                            attempt += 1
-                        } switchToProduction: {
-                            api.switchTo(.production)
-                        }
+        content
+            .accessibilityHidden(currentFailure != nil)
+            .overlay {
+                if let name = api.environment.testName, let currentFailure {
+                    TestServerUnavailableView(name: name, status: currentFailure.status) {
+                        attempt += 1
+                    } switchToProduction: {
+                        api.switchTo(.production)
                     }
                 }
-        }
+            }
+            .overlay(alignment: .top) {
+                if let name = shownBadge {
+                    TestBadge(name: name) {
+                        switchingEnvironment = true
+                    } dismiss: {
+                        badgeDismissed = true
+                    }
+                    .offset(y: -TestBadge.stripHeight)
+                }
+            }
+            .background(TopStrip(height: shownBadge == nil ? 0 : TestBadge.stripHeight).accessibilityHidden(true))
         .background(Theme.colors.ground, ignoresSafeAreaEdges: .all)
         .onChange(of: api.environment) { badgeDismissed = false }
         .sheet(isPresented: $switchingEnvironment) { DevEnvironmentView() }
@@ -108,8 +114,32 @@ private struct TestEnvironmentModifier: ViewModifier {
     }
 }
 
+/// Lowers the top safe area of the whole window, so every screen, tab and navigation bar leaves room for a strip there.
+private struct TopStrip: UIViewRepresentable {
+    let height: CGFloat
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+
+    func updateUIView(_ probe: Probe, context: Context) { probe.height = height }
+
+    final class Probe: UIView {
+        var height: CGFloat = 0 {
+            didSet { apply() }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            apply()
+        }
+
+        private func apply() {
+            window?.rootViewController?.additionalSafeAreaInsets.top = height
+        }
+    }
+}
+
 private struct TestBadge: View {
-    private static let stripHeight: CGFloat = 24
+    static let stripHeight: CGFloat = 24
     private static let capsuleHeight: CGFloat = 20
     private static let dismissWidth: CGFloat = 24
     private static let dismissReachAbove: CGFloat = 8

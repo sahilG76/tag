@@ -54,7 +54,7 @@ struct BoardView: View {
             content
         }
         .measuresToastFloor()
-        .safeAreaInset(edge: .bottom) { floatingButton }
+        .safeAreaBar(edge: .bottom) { floatingButton }
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(model.isEditing)
         .toolbarVisibility(.hidden, for: .tabBar)
@@ -92,7 +92,7 @@ struct BoardView: View {
                     .lineLimit(1)
                 Text(model.headerSubtitle)
                     .font(Theme.Typography.caption.font)
-                    .foregroundStyle(Theme.colors.muted)
+                    .foregroundStyle(Theme.colors.text)
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)

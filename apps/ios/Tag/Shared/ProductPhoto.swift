@@ -2,6 +2,34 @@ import DesignTokens
 import NukeUI
 import SwiftUI
 
+/// An uncropped product photo centered in the space it is given, with a blurred reflection of it filling any room left around it.
+struct ExtendedProductPhoto: View {
+    let image: ProductImage?
+    let cdnWidth: CDNWidth
+
+    var body: some View {
+        GeometryReader { space in
+            let photo = Self.photoSize(aspectRatio: image?.aspectRatio ?? ProductPhoto.fallbackAspectRatio, in: space.size)
+            ProductPhoto(image: image, cdnWidth: cdnWidth)
+                .backgroundExtensionEffect()
+                .safeAreaPadding(.horizontal, (space.size.width - photo.width) / 2)
+                .safeAreaPadding(.vertical, (space.size.height - photo.height) / 2)
+        }
+        .clipped()
+    }
+
+    /// The largest size a photo fits at without cropping.
+    ///
+    /// - Parameters:
+    ///   - aspectRatio: The photo's width divided by its height.
+    ///   - space: The space to fit it in.
+    /// - Returns: The photo's size.
+    static func photoSize(aspectRatio: CGFloat, in space: CGSize) -> CGSize {
+        let width = min(space.width, space.height * aspectRatio)
+        return CGSize(width: width, height: width / aspectRatio)
+    }
+}
+
 /// A full, uncropped product photo at its own aspect ratio.
 ///
 /// Until the photo loads it shows the blurhash, or a neutral fill when there is no blurhash or no photo at all.

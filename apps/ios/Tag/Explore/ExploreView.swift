@@ -39,13 +39,9 @@ struct ExploreScreen: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                Theme.colors.ground.ignoresSafeArea()
-                VStack(spacing: 0) {
-                    header
-                    content
-                }
-            }
+            content
+                .floatingHeader { header }
+                .background(Theme.colors.ground.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: ProductCard.self) { TagDetailView(product: $0) }
             .navigationDestination(for: Route.self) { _ in
@@ -75,17 +71,15 @@ struct ExploreScreen: View {
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(Theme.colors.text)
                     .frame(width: 44, height: 44)
-                    .background(Theme.colors.surface, in: .circle)
-                    .overlay { Circle().strokeBorder(Theme.colors.lineStrong) }
                     .contentShape(.circle)
+                    .glassEffect(.regular.interactive(), in: .circle)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Search")
         }
         .frame(minHeight: 44)
         .padding(.horizontal, Theme.Spacing.space6)
-        .padding(.top, Theme.Spacing.space6)
-        .padding(.bottom, Theme.Spacing.space4)
+        .padding(.bottom, Theme.Spacing.space3)
     }
 
     @ViewBuilder private var content: some View {

@@ -64,17 +64,19 @@ struct ProfileScreen: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ZStack {
-                Theme.colors.ground.ignoresSafeArea()
+            Group {
+                switch section {
+                case .boards: boardsSection
+                case .tags: tagsSection
+                }
+            }
+            .floatingHeader {
                 VStack(spacing: 0) {
                     header
                     navigationRow
-                    switch section {
-                    case .boards: boardsSection
-                    case .tags: tagsSection
-                    }
                 }
             }
+            .background(Theme.colors.ground.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: BoardSummary.self) { board in
                 BoardView(
@@ -151,7 +153,6 @@ struct ProfileScreen: View {
         }
         .frame(height: 56)
         .padding(.horizontal, Theme.Spacing.space6)
-        .padding(.top, Theme.Spacing.space6)
     }
 
     private func identity(_ profile: AccountProfile) -> some View {

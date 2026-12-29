@@ -58,7 +58,7 @@ struct WelcomeView: View {
 }
 
 /// The staged "rio's Tags" preview above Welcome's words: the owner chip over a Compact masonry of product photos that
-/// fills the room left and is fully faded into the ground where the words start. It needs ``minHeight`` to fit the chip
+/// starts at the top edge of the screen, fills the room left and is fully faded into the ground where the words start. It needs ``minHeight`` to fit the chip
 /// and some of the photos.
 private struct StagedProfile: View {
     private static let minHeight: CGFloat = 120
@@ -89,14 +89,15 @@ private struct StagedProfile: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.space3) {
+        ZStack(alignment: .topLeading) {
+            photos
+                .ignoresSafeArea(edges: .top)
             ownerChip
                 .padding(.leading, 14)
-            photos
+                .padding(.top, Theme.Spacing.space2)
         }
-        .padding(.top, Theme.Spacing.space2)
         .frame(minHeight: Self.minHeight, idealHeight: Self.minHeight, maxHeight: .infinity, alignment: .top)
-        .clipped()
+        .statusBarFade()
         .accessibilityHidden(true)
     }
 

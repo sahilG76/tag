@@ -25,7 +25,7 @@ struct LayoutPicker: View {
             }
         }
         .padding(3)
-        .background(Theme.colors.surfaceRaised, in: .capsule)
+        .glassEffect(.regular, in: .capsule)
         .sensoryFeedback(.selection, trigger: selection)
     }
 }

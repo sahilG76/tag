@@ -219,6 +219,97 @@ def test_a_department_the_feed_omits_keeps_its_stored_value(db: Connection, sour
     assert rows(db)["1"]["department"] == ["men"]
 
 
+def womens_store(size: int = 100) -> list[FeedProduct]:
+    return [product(f"known-{number}", product_type="Dresses", department=["women"]) for number in range(size)]
+
+
+def test_a_missing_department_is_read_from_the_product_type_title_or_url(db: Connection, source_id: UUID) -> None:
+    write_feed(
+        db,
+        source_id,
+        [
+            product("type", product_type="Women:Bras"),
+            product("title", title="Men's Tee"),
+            product("url", handle="boxy-tee-mens"),
+            product("none"),
+        ],
+    )
+
+    stored = rows(db)
+    assert {key: stored[key]["department"] for key in ("type", "title", "url", "none")} == {
+        "type": ["women"],
+        "title": ["men"],
+        "url": ["men"],
+        "none": [],
+    }
+
+
+def test_tags_and_stored_departments_win_over_the_text(db: Connection, source_id: UUID) -> None:
+    write_feed(db, source_id, [product("tagged", title="Women's Tee", department=["unisex"]), product("labeled")])
+    db.execute("update products set department = '{unisex}' where external_id = 'labeled'")
+
+    write_feed(db, source_id, [product("tagged", department=["unisex"]), product("labeled", title="Women's Tee")])
+
+    assert {key: row["department"] for key, row in rows(db).items()} == {"tagged": ["unisex"], "labeled": ["unisex"]}
+
+
+def test_clothing_without_a_department_gets_its_stores_and_other_products_do_not(
+    db: Connection, source_id: UUID
+) -> None:
+    feed = [
+        product("dress", product_type="Dresses"),
+        product("mens", product_type="Men's Shirts"),
+        product("vase", product_type="Home", title="Vase"),
+        product("hat", product_type="Hats", title="Hat"),
+    ]
+
+    write_feed(db, source_id, [*womens_store(), *feed])
+
+    stored = rows(db)
+    assert {item.external_id: stored[item.external_id]["department"] for item in feed} == {
+        "dress": ["women"],
+        "mens": ["men"],
+        "vase": [],
+        "hat": [],
+    }
+
+
+def test_clothing_at_a_mixed_store_stays_without_a_department(db: Connection, source_id: UUID) -> None:
+    mens = [product(f"mens-{number}", department=["men"]) for number in range(20)]
+
+    write_feed(db, source_id, [*womens_store(), *mens, product("dress", product_type="Dresses")])
+
+    assert rows(db)["dress"]["department"] == []
+
+
+def test_a_stores_home_goods_do_not_count_toward_its_department(db: Connection, source_id: UUID) -> None:
+    vases = [product(f"vase-{n}", product_type="Home", title="Vase", department=["unisex"]) for n in range(50)]
+
+    write_feed(db, source_id, [*womens_store(), *vases, product("dress", product_type="Dresses")])
+
+    assert rows(db)["dress"]["department"] == ["women"]
+
+
+def test_a_listed_product_the_run_did_not_read_gets_a_department_too(db: Connection, source_id: UUID) -> None:
+    write_feed(db, source_id, [product("unread", product_type="Dresses")])
+
+    write_feed(db, source_id, womens_store(), complete=False)
+
+    assert rows(db)["unread"]["department"] == ["women"]
+
+
+def test_one_stores_department_does_not_reach_another_store(db: Connection, source_id: UUID) -> None:
+    other = db.execute(
+        "insert into sources (kind, name, domain) values ('shopify', 'Other', 'other.example.com') returning id"
+    ).fetchone()
+    assert other is not None
+    write_feed(db, other[0], [product("elsewhere", product_type="Dresses")])
+
+    write_feed(db, source_id, womens_store())
+
+    assert rows(db)["elsewhere"]["department"] == []
+
+
 def test_a_repeated_external_id_keeps_the_first(db: Connection, source_id: UUID) -> None:
     report = write_feed(db, source_id, [product("1"), product("1", title="Duplicate")])
 

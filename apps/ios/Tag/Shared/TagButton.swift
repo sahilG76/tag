@@ -66,14 +66,7 @@ struct TagMark: View {
 
     var body: some View {
         Canvas { context, size in
-            let scale = min(size.width / Self.viewBox.width, size.height / Self.viewBox.height)
-            let offset = CGPoint(
-                x: (size.width - Self.viewBox.width * scale) / 2,
-                y: (size.height - Self.viewBox.height * scale) / 2
-            )
-            let transform = Self.markTransform
-                .concatenating(CGAffineTransform(scaleX: scale, y: scale))
-                .concatenating(CGAffineTransform(translationX: offset.x, y: offset.y))
+            let (transform, scale) = Self.fit(in: size)
             let lineWidth = (filled ? 18 : 16) * scale
             let round = StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
             let shading = GraphicsContext.Shading.foreground
@@ -89,19 +82,35 @@ struct TagMark: View {
         .accessibilityHidden(true)
     }
 
+    /// Leans the mark's paths and centers them in a box, as large as they fit.
+    /// - Parameter size: The box to fill.
+    /// - Returns: The transform for ``loop`` and ``tagShape``, and its scale for line widths.
+    static func fit(in size: CGSize) -> (transform: CGAffineTransform, scale: CGFloat) {
+        let scale = min(size.width / viewBox.width, size.height / viewBox.height)
+        let transform = markTransform
+            .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+            .concatenating(CGAffineTransform(
+                translationX: (size.width - viewBox.width * scale) / 2,
+                y: (size.height - viewBox.height * scale) / 2
+            ))
+        return (transform, scale)
+    }
+
     private static let viewBox = CGSize(width: 270, height: 300)
 
     private static let markTransform = CGAffineTransform(translationX: -50, y: -100)
         .concatenating(CGAffineTransform(rotationAngle: 26 * .pi / 180))
         .concatenating(CGAffineTransform(translationX: 50 + 70, y: 100 + 66))
 
-    private static let loop = Path { path in
+    /// The loop the tag hangs from.
+    static let loop = Path { path in
         path.move(to: CGPoint(x: 50, y: 4))
         path.addCurve(to: CGPoint(x: 132, y: -30), control1: CGPoint(x: 50, y: -44), control2: CGPoint(x: 124, y: -72))
         path.addCurve(to: CGPoint(x: 58, y: 44), control1: CGPoint(x: 138, y: 2), control2: CGPoint(x: 92, y: 32))
     }
 
-    private static let tagShape = Path { path in
+    /// The tag's outline, before it leans.
+    static let tagShape = Path { path in
         path.move(to: CGPoint(x: 41, y: 0))
         path.addLine(to: CGPoint(x: 59, y: 0))
         path.addLine(to: CGPoint(x: 59, y: 29))

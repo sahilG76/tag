@@ -34,6 +34,7 @@ private struct Tabs: View {
     @State private var tags: TagStore
     @State private var recentlyViewed: RecentlyViewed
     @State private var account: AccountStore
+    @State private var toastFloors: [AppTab: CGFloat] = [:]
 
     init(initialTab: AppTab, accountID: String?, account: any AccountBackend, makeTags: (String?) -> TagStore) {
         _selection = State(initialValue: initialTab)
@@ -47,16 +48,22 @@ private struct Tabs: View {
             Tab("Friends", systemImage: "person.2", value: AppTab.friends) {
                 SentryTracedView("Friends") {
                     FriendsFeedView()
+                        .measuresToastFloor()
+                        .onToastFloorChange { toastFloors[.friends] = $0 }
                 }
             }
             Tab("Explore", systemImage: "safari", value: AppTab.explore) {
                 SentryTracedView("Explore") {
                     ExploreView()
+                        .measuresToastFloor()
+                        .onToastFloorChange { toastFloors[.explore] = $0 }
                 }
             }
             Tab("Profile", systemImage: "square.grid.2x2", value: AppTab.profile) {
                 SentryTracedView("Profile") {
                     ProfileView { selection = .explore }
+                        .measuresToastFloor()
+                        .onToastFloorChange { toastFloors[.profile] = $0 }
                 }
             }
         }
@@ -65,7 +72,7 @@ private struct Tabs: View {
         .environment(tags.boards)
         .environment(recentlyViewed)
         .environment(account)
-        .tagging(tags)
+        .tagging(tags, toastFloor: toastFloors[selection] ?? 0)
         .preferredColorScheme(.dark)
         .onOpenURL { url in
             if let tab = AppTab(deepLink: url) { selection = tab }

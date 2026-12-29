@@ -33,6 +33,7 @@ struct MakeProfileView: View {
         .onChange(of: model.username) { model.usernameChanged() }
         .onChange(of: photoItem) {
             guard let item = photoItem else { return }
+            photoItem = nil
             Task { await model.pickPhoto(try? await item.loadTransferable(type: Data.self)) }
         }
     }
@@ -105,9 +106,9 @@ struct MakeProfileView: View {
                 photoCircle
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(model.shownPhoto == nil ? "Add a photo" : "Change photo")
-            if model.photoFailed {
-                InlineError(message: MakeProfileModel.photoFailedMessage)
+            .accessibilityLabel(model.hasPhoto ? "Change photo" : "Add a photo")
+            if let failure = model.photoFailure {
+                InlineError(message: failure.message)
             }
         }
         .frame(maxWidth: .infinity)
@@ -126,6 +127,9 @@ struct MakeProfileView: View {
                     Circle().fill(Theme.colors.ground.opacity(0.5))
                     ProgressView().tint(Theme.colors.text)
                 }
+            } else if let photoKey = model.savedPhotoKey {
+                ProfileAvatar(name: model.name, photoKey: photoKey, size: 80)
+                    .contentShape(.circle)
             } else {
                 Circle()
                     .fill(Theme.colors.surface)

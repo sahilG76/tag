@@ -4,15 +4,20 @@ import UIKit
 
 /// The 3D zip tag from the "Zip tag · 3D viewer" artboard, turning around its vertical axis.
 ///
-/// It is built from the artboard's own planes in the artboard's own units. ``size`` and ``angle`` apply at once, for
+/// It is built from the artboard's own planes in the artboard's own units. ``height`` and ``angle`` apply at once, for
 /// a finger to drive. The spin and the springs run in Core Animation, off the main thread, on layers of their own,
 /// so either can start or stop without the tag jumping.
 final class ZipTagView: UIView {
     /// How long one full turn takes once the spin has settled, in seconds.
-    static let turnDuration = 1.2
+    ///
+    /// The average speed of Material 3's loading indicator, which turns 140° every 650 ms.
+    static let turnDuration = 0.65 * 360 / 140
 
     /// The artboard's resting Turn (Y), in radians.
     static let restingAngle = 40 * CGFloat.pi / 180
+
+    /// The most room the tag takes from top to bottom over a full turn, as a share of ``height``.
+    static let turningRoom: CGFloat = 1.11
 
     private static let steadySpeed = 2 * CGFloat.pi / turnDuration
     private static let settling = 0.25
@@ -24,9 +29,11 @@ final class ZipTagView: UIView {
     private let extraTurn = CATransformLayer()
     private var isSpinning = false
 
-    /// How large the tag is, where 1 is its normal size.
-    var size: CGFloat = 1 {
-        didSet { withoutAnimation { stage.transform = CATransform3DMakeScale(size, size, 1) } }
+    private let tallest: CGFloat
+
+    /// How tall the whole tag stands, strap included, in points.
+    var height: CGFloat {
+        didSet { withoutAnimation { stage.transform = CATransform3DMakeScale(height / tallest, height / tallest, 1) } }
     }
 
     /// How far the tag is turned around its vertical axis, in radians, apart from what the spin adds.
@@ -34,17 +41,19 @@ final class ZipTagView: UIView {
         didSet { withoutAnimation { turntable.transform = CATransform3DMakeRotation(angle, 0, 1, 0) } }
     }
 
-    /// The size on screen right now, springs included.
-    var visibleSize: CGFloat {
-        size * (rebound.presentation()?.value(forKeyPath: "transform.scale.x") as? CGFloat ?? 1)
+    /// The height on screen right now, springs included.
+    var visibleHeight: CGFloat {
+        height * (rebound.presentation()?.value(forKeyPath: "transform.scale.x") as? CGFloat ?? 1)
     }
 
-    /// Creates the tag.
-    /// - Parameter height: How tall the whole tag stands at its normal size, strap included, in points.
-    init(height: CGFloat) {
-        super.init(frame: CGRect(x: 0, y: 0, width: height, height: height))
+    /// Creates the tag at its tallest.
+    /// - Parameter tallest: The tallest the tag will stand, in points. It is drawn sharp for that height.
+    init(tallest: CGFloat) {
+        self.tallest = tallest
+        height = tallest
+        super.init(frame: CGRect(x: 0, y: 0, width: tallest, height: tallest))
         isUserInteractionEnabled = false
-        let model = ZipTagModel(unit: height / ZipTagModel.height)
+        let model = ZipTagModel(unit: tallest / ZipTagModel.height)
 
         for layer in [rebound, stage] {
             layer.bounds = bounds
@@ -102,20 +111,17 @@ final class ZipTagView: UIView {
         extraTurn.add(extra, forKey: "spin")
     }
 
-    /// Changes ``size`` and springs to it from the size on screen.
-    /// - Parameters:
-    ///   - newSize: The size to end on.
-    ///   - speed: How fast the tag is already growing, in sizes per second.
-    func spring(to newSize: CGFloat, speed: CGFloat = 0) {
-        let ratio = visibleSize / max(newSize, 0.01)
+    /// Changes ``height`` and springs to it from the height on screen.
+    /// - Parameter newHeight: The height to end on, in points.
+    func spring(to newHeight: CGFloat) {
+        let ratio = visibleHeight / max(newHeight, 1)
         rebound.removeAnimation(forKey: "spring")
-        size = newSize
-        guard newSize > 0.01, abs(ratio - 1) > 0.001 else { return }
-        let spring = CASpringAnimation(perceptualDuration: 0.45, bounce: 0.35)
+        height = newHeight
+        guard newHeight > 1, abs(ratio - 1) > 0.001 else { return }
+        let spring = CASpringAnimation(perceptualDuration: 0.3, bounce: 0.1)
         spring.keyPath = "transform.scale"
         spring.fromValue = ratio
         spring.toValue = 1
-        spring.initialVelocity = max(-20, min(20, speed / newSize / (1 - ratio)))
         spring.duration = spring.settlingDuration
         rebound.add(spring, forKey: "spring")
     }
@@ -148,8 +154,8 @@ final class ZipTagView: UIView {
     /// The artboard's 1100 perspective, which it applies outside its 0.8 scale.
     var viewingDistance: CGFloat { 1100 / 0.8 * unit }
 
-    /// How far below the middle the origin sits for the whole tag to look centered.
-    var centerOffset: CGFloat { 32 * unit }
+    /// How far below the middle the origin sits for the tag to reach as far up as down over a full turn.
+    var centerOffset: CGFloat { 72 * unit }
 
     private let base = UIColor(Theme.colors.lavender)
 
@@ -271,7 +277,7 @@ final class ZipTagView: UIView {
         }.cgImage
     }
 
-    private var scale: CGFloat { 4.5 }
+    private var scale: CGFloat { 4 }
 
     private func place(_ layer: CALayer, width: CGFloat, height: CGFloat) {
         layer.bounds = CGRect(x: 0, y: 0, width: width * unit, height: height * unit)

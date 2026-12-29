@@ -14,6 +14,7 @@ struct BoardCardView: View {
         VStack(alignment: .leading, spacing: 0) {
             BoardCover(cover: board.cover, layout: layout)
                 .frame(height: layout.coverHeight)
+                .clipShape(.rect(cornerRadius: layout.coverRadius))
                 .overlay(alignment: .topTrailing) {
                     if let toggleVisibility { visibilityChip(toggleVisibility) }
                 }

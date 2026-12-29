@@ -210,6 +210,7 @@ struct BoardView: View {
         ScrollView {
             MasonryGrid(items: PlaceholderCard.all, layout: layout, aspectRatio: \.aspectRatio) { _ in
                 ProductPhoto(image: nil, cdnWidth: layout.cdnWidth)
+                    .clipShape(.rect(cornerRadius: PhotoGrid.cardRadius))
             }
             .padding(.top, 46)
         }

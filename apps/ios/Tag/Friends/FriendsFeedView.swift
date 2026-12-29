@@ -379,7 +379,7 @@ private struct FeedPlaceholder: View {
                         ScrollView(.horizontal) {
                             HStack(spacing: PhotoGrid.gap) {
                                 ForEach(0..<3, id: \.self) { _ in
-                                    Rectangle()
+                                    RoundedRectangle(cornerRadius: PhotoGrid.feedRadius)
                                         .frame(width: FeedLayout.photoSize.width, height: FeedLayout.photoSize.height)
                                 }
                             }

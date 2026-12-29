@@ -363,6 +363,7 @@ struct ProfileScreen: View {
                 ScrollView {
                     MasonryGrid(items: PlaceholderCard.all, layout: tagsLayout, aspectRatio: \.aspectRatio) { _ in
                         ProductPhoto(image: nil, cdnWidth: tagsLayout.cdnWidth)
+                            .clipShape(.rect(cornerRadius: PhotoGrid.cardRadius))
                     }
                     .padding(.top, 68)
                     .accessibilityElement()
@@ -434,6 +435,7 @@ struct BoardsPlaceholderGrid: View {
                     VStack(alignment: .leading, spacing: Theme.Spacing.space2) {
                         BoardCover(cover: [], layout: layout)
                             .frame(height: layout.coverHeight)
+                            .clipShape(.rect(cornerRadius: layout.coverRadius))
                         RoundedRectangle(cornerRadius: 4)
                             .fill(Theme.colors.surfaceRaised)
                             .frame(width: 90, height: 12)

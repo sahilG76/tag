@@ -19,6 +19,7 @@ struct ProductCardView: View {
                     TagButton(product: product, size: layout.tagButtonSize, source: source)
                         .padding(layout.tagButtonSize.inset)
                 }
+                .clipShape(.rect(cornerRadius: PhotoGrid.cardRadius))
             if layout.showsDetails {
                 details
             }

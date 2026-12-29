@@ -31,6 +31,7 @@ struct SavedTagCardView: View {
                             .padding(layout.tagButtonSize.inset)
                     }
                 }
+                .clipShape(.rect(cornerRadius: PhotoGrid.cardRadius))
             if layout.showsDetails {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(product.title)

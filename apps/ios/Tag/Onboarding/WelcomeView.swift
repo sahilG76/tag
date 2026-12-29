@@ -7,8 +7,10 @@ struct WelcomeView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            StagedProfile()
-                .frame(maxHeight: .infinity, alignment: .top)
+            ViewThatFits(in: .vertical) {
+                StagedProfile()
+                Color.clear
+            }
             VStack(alignment: .leading, spacing: Theme.Spacing.space3) {
                 Text("tag")
                     .font(Theme.Typography.display.font)
@@ -27,7 +29,6 @@ struct WelcomeView: View {
             .padding(.bottom, Theme.Spacing.space6)
             .layoutPriority(1)
         }
-        .ignoresSafeArea(edges: .top)
         .background(Theme.colors.ground.ignoresSafeArea())
     }
 
@@ -59,9 +60,12 @@ struct WelcomeView: View {
     }
 }
 
-/// The staged "rio's Tags" preview behind Welcome: a Compact masonry of product photos, fully faded into the
-/// ground where the words below it start.
+/// The staged "rio's Tags" preview above Welcome's words: the owner chip over a Compact masonry of product photos that
+/// fills the room left and is fully faded into the ground where the words start. It needs ``minHeight`` to fit the chip
+/// and some of the photos.
 private struct StagedProfile: View {
+    private static let minHeight: CGFloat = 120
+
     private static let columns: [[StagedPhoto]] = [
         [
             StagedPhoto(boxRatio: 1.25, photo: "p/c5458f60beaf3d06c2d119ba6f696d1d729135cbed03322a64dcdb62d7f13eee", width: 1366, height: 1708),
@@ -88,6 +92,18 @@ private struct StagedProfile: View {
     ]
 
     var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.space3) {
+            ownerChip
+                .padding(.leading, 14)
+            photos
+        }
+        .padding(.top, Theme.Spacing.space2)
+        .frame(minHeight: Self.minHeight, idealHeight: Self.minHeight, maxHeight: .infinity, alignment: .top)
+        .clipped()
+        .accessibilityHidden(true)
+    }
+
+    private var photos: some View {
         HStack(alignment: .top, spacing: 6) {
             ForEach(Self.columns.indices, id: \.self) { column in
                 VStack(spacing: 6) {
@@ -103,19 +119,12 @@ private struct StagedProfile: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.top, 104)
-        .frame(minHeight: 0, maxHeight: 520, alignment: .top)
-        .overlay(alignment: .topLeading) {
-            ownerChip
-                .padding(.leading, 14)
-                .padding(.top, 62)
-        }
+        .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .bottom) {
             LinearGradient(colors: [Theme.colors.ground.opacity(0), Theme.colors.ground], startPoint: .top, endPoint: .bottom)
                 .frame(height: 200)
         }
         .clipped()
-        .accessibilityHidden(true)
     }
 
     private var ownerChip: some View {

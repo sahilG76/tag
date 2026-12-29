@@ -1,7 +1,7 @@
 import DesignTokens
 import SwiftUI
 
-/// The save sheet: pick any boards (last used checked for a new Tag), + New board, or Skip to keep it in Tags only.
+/// The save sheet: pick any boards (none checked for a new Tag), + New board, or Skip to keep it in Tags only.
 /// A product tagged already reopens it with its boards checked and Remove from my Tags at the bottom.
 ///
 /// Board rows stay disabled until the checks are set, so a late load never overwrites a pick. Editing a Tag waits for
@@ -300,11 +300,7 @@ struct SaveSheet: View {
 
     private func seed() {
         guard !seeded else { return }
-        let initial: [String]? = switch mode {
-        case .new: tags.lastUsedBoardIDs
-        case .edit: tags.boardIDs(for: request.product.id)
-        }
-        guard let initial, case .loaded(let boards) = tags.boardsPhase else { return }
+        guard let initial = tags.initiallyCheckedBoardIDs(for: request.product.id, mode: mode), case .loaded(let boards) = tags.boardsPhase else { return }
         let known = Set(boards.map(\.id))
         checked = Set(initial).intersection(known)
         seeded = true

@@ -30,8 +30,6 @@ struct RootView: View {
 }
 
 private struct Tabs: View {
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
     @State private var selection: AppTab
     @State private var tags: TagStore
     @State private var recentlyViewed: RecentlyViewed
@@ -50,19 +48,25 @@ private struct Tabs: View {
                 SentryTracedView("Friends") {
                     FriendsFeedView()
                 }
+                .tabBarFade()
+                .toolbarColorScheme(.dark, for: .tabBar)
             }
             Tab("Explore", systemImage: "safari", value: AppTab.explore) {
                 SentryTracedView("Explore") {
                     ExploreView()
                 }
+                .tabBarFade()
+                .toolbarColorScheme(.dark, for: .tabBar)
             }
             Tab("Profile", systemImage: "square.grid.2x2", value: AppTab.profile) {
                 SentryTracedView("Profile") {
                     ProfileView { selection = .explore }
                 }
+                .tabBarFade()
+                .toolbarColorScheme(.dark, for: .tabBar)
             }
         }
-        .tabBarMinimizeBehavior(voiceOver || switchControl ? .never : .onScrollDown)
+        .slidingTabBar()
         .tint(Theme.colors.text)
         .environment(tags)
         .environment(tags.boards)

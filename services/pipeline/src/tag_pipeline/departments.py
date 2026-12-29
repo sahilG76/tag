@@ -2,9 +2,9 @@
 
 `from_product` uses the product alone: a missing department comes from its own text (`named`), and one that the
 product's own text shows is women's becomes women's. `from_store` then uses the store's clothing: clothing and shoes
-with none (`is_clothing`) get the store's department (`of_store`), unisex products at a women's store become women's,
-and so do products marked both unisex and women's, unless the store sells mostly men's (`is_mostly_mens`). A product
-marked men's always keeps its departments.
+with none (`is_clothing`) get the store's department (`of_store`), products at a women's store that are unisex or have
+none become women's, and so do products marked both unisex and women's, unless the store sells mostly men's
+(`is_mostly_mens`). A product marked men's always keeps its departments.
 """
 
 import re
@@ -57,11 +57,16 @@ _ACCESSORY = re.compile(
     re.VERBOSE,
 )
 _KIDS_OR_PETS = re.compile(r"\b(?:girls|girl's|boys|boy's|kids?|toddlers?|infants?|newborns?|children|pets?)\b")
+_GIFT_CARD = re.compile(r"\bgift[ -]?cards?\b")
 _WOMENS_CODE = re.compile(r"/f$")
 
 
 def _plain(text: str) -> str:
     return text.lower().replace("\u2019", "'")
+
+
+def _is_for_no_adult(kind: str, name: str) -> bool:
+    return any(_KIDS_OR_PETS.search(text) or _GIFT_CARD.search(text) for text in (kind, name))
 
 
 def _words(text: str, words: dict[str, str]) -> set[str]:
@@ -100,10 +105,10 @@ def is_clothing(product_type: str, title: str) -> bool:
         title: Product title.
 
     Returns:
-        False for accessories, home, beauty, kids' and pets' products, and when neither text says.
+        False for accessories, home, beauty, kids' and pets' products and gift cards, and when neither text says.
     """
     kind, name = _plain(product_type), _plain(title)
-    if _KIDS_OR_PETS.search(kind) or _KIDS_OR_PETS.search(name):
+    if _is_for_no_adult(kind, name):
         return False
     if _CLOTHING.search(kind):
         return True
@@ -113,7 +118,7 @@ def is_clothing(product_type: str, title: str) -> bool:
 
 def _is_worn_or_carried(product_type: str, title: str) -> bool:
     kind, name = _plain(product_type), _plain(title)
-    if _KIDS_OR_PETS.search(kind) or _KIDS_OR_PETS.search(name):
+    if _is_for_no_adult(kind, name):
         return False
     return bool(_CLOTHING.search(kind)) or not _HOME_OR_BEAUTY.search(f"{kind} {name}")
 
@@ -156,15 +161,16 @@ def from_store(
         mostly_mens: Whether the store sells mostly men's, from `is_mostly_mens`.
 
     Returns:
-        The store's department for clothing and shoes with none, and for unisex products at a women's store,
-        accessories included but not home, beauty, kids' or pets' products. Women alone for products marked both
-        unisex and women's, unless the store sells mostly men's. Otherwise `department`.
+        The store's department for clothing and shoes with none. Women alone for products at a women's store that are
+        unisex or have none, accessories included but not home, beauty, kids' or pets' products or gift cards. Women
+        alone for products marked both unisex and women's, unless the store sells mostly men's. Otherwise
+        `department`.
     """
-    if not department:
-        return store if is_clothing(product_type, title) else []
     if set(department) == {"unisex", "women"} and not mostly_mens:
         return ["women"]
-    if department == ["unisex"] and store == ["women"] and _is_worn_or_carried(product_type, title):
+    if department in ([], ["unisex"]) and store == ["women"] and _is_worn_or_carried(product_type, title):
+        return store
+    if not department and is_clothing(product_type, title):
         return store
     return department
 

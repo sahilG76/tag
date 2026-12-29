@@ -139,7 +139,8 @@ def test_a_missing_department_that_the_type_names_mens_stays_mens() -> None:
         ("", "Matte Patched Platform Boots"),
     ],
 )
-def test_unisex_clothing_and_accessories_at_a_womens_store_become_womens(product_type: str, title: str) -> None:
+def test_clothing_and_accessories_at_a_womens_store_become_womens(product_type: str, title: str) -> None:
+    assert departments.from_store([], ["women"], product_type, title) == ["women"]
     assert departments.from_store(["unisex"], ["women"], product_type, title) == ["women"]
 
 
@@ -152,9 +153,15 @@ def test_unisex_clothing_and_accessories_at_a_womens_store_become_womens(product
         ("STAUD PET", "Beaded Dog Collar"),
         ("Pet Clothes", "Fair Isle Pet T Shirt"),
         ("Kids Tops", "Mini Tee"),
+        ("Gift Cards", "Bad Elf Gift Card"),
+        ("", "E-Gift Card"),
+        ("Giftcard", "Denim Jacket Fund"),
     ],
 )
-def test_unisex_home_beauty_kids_and_pet_products_at_a_womens_store_stay_unisex(product_type: str, title: str) -> None:
+def test_home_beauty_kids_pet_products_and_gift_cards_at_a_womens_store_do_not_change(
+    product_type: str, title: str
+) -> None:
+    assert departments.from_store([], ["women"], product_type, title) == []
     assert departments.from_store(["unisex"], ["women"], product_type, title) == ["unisex"]
 
 
@@ -179,3 +186,8 @@ def test_a_store_sells_mostly_mens_when_over_half_its_one_department_clothing_is
     assert departments.is_mostly_mens([["men"]] * 51 + [["women"]] * 49 + [["unisex", "women"]] * 50)
     assert not departments.is_mostly_mens([["men"]] * 50 + [["women"]] * 50)
     assert not departments.is_mostly_mens([["men"]] * 99 + [["unisex", "women"]] * 50)
+
+
+@pytest.mark.parametrize("store", [[], ["men"], ["unisex"]])
+def test_accessories_without_a_department_at_any_other_store_stay_without_one(store: list[str]) -> None:
+    assert departments.from_store([], store, "Sunglasses", "Cat Eye Sunglasses") == []

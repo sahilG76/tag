@@ -302,7 +302,7 @@ def test_unisex_products_at_a_mixed_store_stay_unisex(db: Connection, source_id:
     assert rows(db)["jeans"]["department"] == ["unisex"]
 
 
-def test_clothing_without_a_department_gets_its_stores_and_other_products_do_not(
+def test_products_without_a_department_at_a_womens_store_become_womens_except_home_goods_and_gift_cards(
     db: Connection, source_id: UUID
 ) -> None:
     feed = [
@@ -310,6 +310,7 @@ def test_clothing_without_a_department_gets_its_stores_and_other_products_do_not
         product("mens", product_type="Men's Shirts"),
         product("vase", product_type="Home", title="Vase"),
         product("hat", product_type="Hats", title="Hat"),
+        product("gift-card", product_type="Gift Cards", title="Gift Card", department=["unisex"]),
     ]
 
     write_feed(db, source_id, [*womens_store(), *feed])
@@ -319,7 +320,8 @@ def test_clothing_without_a_department_gets_its_stores_and_other_products_do_not
         "dress": ["women"],
         "mens": ["men"],
         "vase": [],
-        "hat": [],
+        "hat": ["women"],
+        "gift-card": ["unisex"],
     }
 
 

@@ -48,7 +48,7 @@ enum TagPull {
     static let growth = largestHeight / fullPull
 
     /// How far the tag turns for each point pulled, in radians.
-    static let turnPerPoint = 1.8 * CGFloat.pi / 180
+    static let turnPerPoint = 2.1 * CGFloat.pi / 180
 
     /// The height while a pull hasn't been let go: nothing at rest, then in proportion to the pull up to the largest.
     static func height(pulled reveal: CGFloat) -> CGFloat {

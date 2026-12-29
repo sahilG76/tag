@@ -94,7 +94,6 @@ private struct StagedProfile: View {
                 .ignoresSafeArea(edges: .top)
             ownerChip
                 .padding(.leading, 14)
-                .padding(.top, Theme.Spacing.space2)
         }
         .frame(minHeight: Self.minHeight, idealHeight: Self.minHeight, maxHeight: .infinity, alignment: .top)
         .statusBarFade()

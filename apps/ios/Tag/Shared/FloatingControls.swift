@@ -5,20 +5,20 @@ extension View {
     /// Floats a page's essential controls as Liquid Glass at the top right, while everything else scrolls up past them and
     /// the Dynamic Island to the top edge of the screen.
     ///
-    /// At rest they line up with the page's first row, a ``TitleRow``, and a pull to refresh takes them along. Inside a
-    /// `TabView` with ``slidingTabBar()``, the tab bar slides away as the page scrolls down and comes back once it scrolls up
-    /// a little or reaches the top. It stays while VoiceOver or Switch Control is on.
+    /// At rest they line up with the page's first row, a ``TitleRow``, and a pull to refresh takes them along.
     ///
     /// - Parameters:
     ///   - rowHeight: The height of the page's first row.
     ///   - controls: The controls, each a ``SwiftUI/View/glassControl(in:)``.
     func floatingControls(rowHeight: CGFloat = 44, @ViewBuilder _ controls: () -> some View) -> some View {
-        modifier(FloatingControls(rowHeight: rowHeight, controls: controls()))
+        modifier(FloatingControls(rowHeight: rowHeight, hasTabBar: true, controls: controls()))
     }
 
     /// Runs a page with a system navigation bar edge to edge, like ``floatingControls(rowHeight:_:)`` with the bar's own buttons.
-    func edgeToEdgePage() -> some View {
-        modifier(FloatingControls(rowHeight: 0, controls: EmptyView()))
+    ///
+    /// - Parameter hasTabBar: Whether the tab bar shows on this page.
+    func edgeToEdgePage(hasTabBar: Bool = true) -> some View {
+        modifier(FloatingControls(rowHeight: 0, hasTabBar: hasTabBar, controls: EmptyView()))
     }
 
     /// Floats a bar such as a search field over the top of a page that otherwise runs edge to edge.
@@ -72,120 +72,48 @@ struct TitleRow<Title: View, Controls: View>: View {
     }
 }
 
-/// Whether the tab bar is away for how a page has scrolled.
-struct TabBarScroll: Equatable {
-    /// How far a page scrolls down before the bar leaves, in points.
-    static let leaveDistance: CGFloat = 24
-    /// How far a page scrolls up before the bar comes back, in points.
-    static let returnDistance: CGFloat = 12
-
-    private(set) var isAway = false
-    private var position: CGFloat = 0
-    private var movedDown: CGFloat = 0
-    private var movedUp: CGFloat = 0
-
-    /// Follows the page to a new position.
-    ///
-    /// - Parameters:
-    ///   - newPosition: How far the page has scrolled from its top. Stretching past either end isn't scrolling.
-    ///   - byHand: Whether a finger moved the page. Only that sends the bar away.
-    mutating func scroll(to newPosition: CGFloat, byHand: Bool) {
-        let moved = newPosition - position
-        position = newPosition
-        if newPosition <= 0 {
-            comeBack()
-        } else if moved > 0 {
-            movedUp = 0
-            if byHand { movedDown += moved }
-            if movedDown >= Self.leaveDistance { isAway = true }
-        } else {
-            movedUp -= moved
-            if movedUp >= Self.returnDistance { comeBack() }
-        }
-    }
-
-    /// Brings the bar back.
-    mutating func comeBack() {
-        isAway = false
-        movedDown = 0
-        movedUp = 0
-    }
-}
-
-/// Follows a page's scrolling apart from the page, so only the controls and the tab bar redraw.
-@MainActor @Observable private final class PageScroll {
+/// Follows how far a page is pulled apart from the page, so only the controls redraw.
+@MainActor @Observable private final class PagePull {
     /// How far the page is pulled down past its top, in points.
-    private(set) var pull: CGFloat = 0
-    @ObservationIgnored var tabBar: TabBarSlide?
-    @ObservationIgnored var keepsTabBar = false
+    private(set) var distance: CGFloat = 0
     /// Where the page's top rests. A scroll view's own insets grow while it refreshes.
     @ObservationIgnored var safeAreaTop: CGFloat = 0
-    @ObservationIgnored var byHand = false
-    @ObservationIgnored private var tabBarScroll = TabBarScroll()
 
-    func scroll(to position: CGFloat) {
-        let newPull = max(0, -position)
-        if newPull != pull { pull = newPull }
-        tabBarScroll.scroll(to: position, byHand: byHand)
-        syncTabBar()
-    }
-
-    func showTabBar() {
-        tabBarScroll.comeBack()
-        syncTabBar()
-    }
-
-    private func syncTabBar() {
-        let isAway = tabBarScroll.isAway && !keepsTabBar
-        if let tabBar, tabBar.isAway != isAway { tabBar.isAway = isAway }
+    func scroll(to offset: CGFloat) {
+        let newDistance = max(0, -(offset + safeAreaTop))
+        if newDistance != distance { distance = newDistance }
     }
 }
 
 private struct FloatingControls<Controls: View>: ViewModifier {
     let rowHeight: CGFloat
+    let hasTabBar: Bool
     let controls: Controls
 
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
-    @Environment(TabBarSlide.self) private var tabBar: TabBarSlide?
-    @State private var page = PageScroll()
+    @State private var pull = PagePull()
 
     func body(content: Content) -> some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .coordinateSpace(.named(FloatingControlsSpace.name))
-            .onScrollPhaseChange { _, phase in page.byHand = phase == .interacting || phase == .decelerating }
-            .onScrollGeometryChange(for: CGFloat.self) { page in
-                let end = page.contentSize.height + page.contentInsets.bottom - page.bounds.height
-                return min(page.contentOffset.y, max(end, -page.contentInsets.top))
-            } action: { _, offset in
-                page.scroll(to: offset + page.safeAreaTop)
-            }
-            .onGeometryChange(for: CGFloat.self, of: \.safeAreaInsets.top) { page.safeAreaTop = $0 }
-            .scrollEdgeEffectHidden(true, for: .vertical)
+            .onScrollGeometryChange(for: CGFloat.self, of: \.contentOffset.y) { pull.scroll(to: $1) }
+            .onGeometryChange(for: CGFloat.self, of: \.safeAreaInsets.top) { pull.safeAreaTop = $0 }
+            .scrollEdgeEffectHidden(true, for: .top)
             .statusBarFade()
             .overlay(alignment: .topTrailing) {
-                PulledControls(page: page, controls: controls.frame(height: rowHeight))
+                PulledControls(pull: pull, controls: controls.frame(height: rowHeight))
             }
-            .onChange(of: voiceOver || switchControl, initial: true) { _, keeps in
-                page.keepsTabBar = keeps
-                page.showTabBar()
-            }
-            .onAppear {
-                page.tabBar = tabBar
-                page.showTabBar()
-            }
-            .onDisappear { page.showTabBar() }
+            .toolbarVisibility(hasTabBar ? .automatic : .hidden, for: .tabBar)
     }
 }
 
 private struct PulledControls<Controls: View>: View {
-    let page: PageScroll
+    let pull: PagePull
     let controls: Controls
 
     var body: some View {
         GlassEffectContainer { controls }
             .padding(.trailing, Theme.Spacing.space4)
-            .offset(y: page.pull)
+            .offset(y: pull.distance)
     }
 }

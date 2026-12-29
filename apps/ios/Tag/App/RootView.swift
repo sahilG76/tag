@@ -46,28 +46,20 @@ private struct Tabs: View {
         TabView(selection: $selection) {
             Tab("Friends", systemImage: "person.2", value: AppTab.friends) {
                 SentryTracedView("Friends") {
-                    FriendsFeedView()
+                    FriendsFeedView().tint(Theme.colors.text)
                 }
-                .tabBarFade()
-                .toolbarColorScheme(.dark, for: .tabBar)
             }
             Tab("Explore", systemImage: "safari", value: AppTab.explore) {
                 SentryTracedView("Explore") {
-                    ExploreView()
+                    ExploreView().tint(Theme.colors.text)
                 }
-                .tabBarFade()
-                .toolbarColorScheme(.dark, for: .tabBar)
             }
             Tab("Profile", systemImage: "square.grid.2x2", value: AppTab.profile) {
                 SentryTracedView("Profile") {
-                    ProfileView { selection = .explore }
+                    ProfileView { selection = .explore }.tint(Theme.colors.text)
                 }
-                .tabBarFade()
-                .toolbarColorScheme(.dark, for: .tabBar)
             }
         }
-        .slidingTabBar()
-        .tint(Theme.colors.text)
         .environment(tags)
         .environment(tags.boards)
         .environment(recentlyViewed)

@@ -30,7 +30,7 @@ enum MasonryColumns {
     static func distribute(aspectRatios: [CGFloat], width: CGFloat, layout: GridLayout) -> [[Int]] {
         guard width > 0 else { return [] }
         let count = layout.columns
-        let columnWidth = max((width - layout.columnSpacing * CGFloat(count - 1)) / CGFloat(count), 1)
+        let columnWidth = max((width - PhotoGrid.gap * CGFloat(count - 1)) / CGFloat(count), 1)
         let fixedHeight = layout.estimatedDetailsHeight + layout.rowSpacing
         let heights = aspectRatios.map { columnWidth / max($0, 0.01) + fixedHeight }
         return distribute(heights: heights, columns: count)
@@ -49,7 +49,7 @@ struct MasonryGrid<Item: Identifiable, Card: View>: View {
     @State private var width: CGFloat = 0
 
     var body: some View {
-        HStack(alignment: .top, spacing: layout.columnSpacing) {
+        HStack(alignment: .top, spacing: PhotoGrid.gap) {
             ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
                 LazyVStack(spacing: layout.rowSpacing) {
                     ForEach(column) { card($0) }

@@ -78,6 +78,7 @@ struct ProfileSearchView: View {
                         .foregroundStyle(Theme.colors.muted)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
+                        .padding(.horizontal, PhotoGrid.headerInset)
                         .padding(.vertical, 48)
                 }
                 if !model.results.tags.isEmpty { matchingTags }
@@ -92,7 +93,6 @@ struct ProfileSearchView: View {
             VStack(alignment: .leading, spacing: 0, content: sections)
                 .padding(.bottom, 96)
         }
-        .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
         .scrollDismissesKeyboard(.immediately)
     }
 
@@ -112,6 +112,7 @@ struct ProfileSearchView: View {
             .foregroundStyle(Theme.colors.text)
             .accessibilityAddTraits(.isHeader)
             .padding(.leading, 4)
+            .padding(.horizontal, PhotoGrid.headerInset)
             .padding(.top, 22)
             .padding(.bottom, 10)
     }
@@ -123,6 +124,7 @@ struct ProfileSearchView: View {
             sectionTitle("Your Tags")
             Spacer()
             LayoutPicker(selection: $layout)
+                .padding(.trailing, PhotoGrid.headerInset)
                 .padding(.top, 12)
         }
         MasonryGrid(
@@ -151,6 +153,7 @@ struct ProfileSearchView: View {
                 result(opening: board) { BoardRow(board: board) }
             }
         }
+        .padding(.horizontal, PhotoGrid.headerInset)
     }
 
     // MARK: - Recently viewed
@@ -159,15 +162,15 @@ struct ProfileSearchView: View {
         if !recentlyViewed.products.isEmpty {
             sectionTitle("Recently viewed")
             ScrollView(.horizontal) {
-                LazyHStack(spacing: Theme.Spacing.space2) {
+                LazyHStack(spacing: PhotoGrid.gap) {
                     ForEach(recentlyViewed.products) { product in
                         result(opening: product) {
                             Color.clear
                                 .overlay { ProductPhoto(image: product.image, cdnWidth: .compact) }
-                                .containerRelativeFrame(.horizontal, count: 4, spacing: Theme.Spacing.space2)
+                                .containerRelativeFrame(.horizontal, count: 4, spacing: PhotoGrid.gap)
                                 .frame(height: 120)
                                 .background(Theme.colors.surfaceRaised)
-                                .clipShape(.rect(cornerRadius: Theme.Radius.md))
+                                .clipShape(.rect(cornerRadius: PhotoGrid.cardRadius))
                                 .contentShape(.rect)
                         }
                         .accessibilityLabel(product.title)

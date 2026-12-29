@@ -106,7 +106,7 @@ struct FriendBoardView: View {
                 products: model.products, layout: layout, source: .friendBoard,
                 hasMore: false, loadMoreFailed: false, loadMore: {}
             ) {
-                title
+                title.padding(.horizontal, PhotoGrid.headerInset)
                 HStack {
                     Text(model.countLabel)
                         .font(.custom(Theme.Typography.family, size: 13))
@@ -115,6 +115,7 @@ struct FriendBoardView: View {
                     LayoutPicker(selection: $layout)
                         .handsOver(to: $switchFloats)
                 }
+                .padding(.horizontal, PhotoGrid.headerInset)
                 .padding(.bottom, Theme.Spacing.space3)
             }
             .tagRefreshable { await reload() }

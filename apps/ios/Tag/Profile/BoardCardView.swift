@@ -14,7 +14,7 @@ struct BoardCardView: View {
         VStack(alignment: .leading, spacing: 0) {
             BoardCover(cover: board.cover, layout: layout)
                 .frame(height: layout.coverHeight)
-                .clipShape(.rect(cornerRadius: layout == .compact ? Theme.Radius.md : 16))
+                .clipShape(.rect(cornerRadius: layout.coverRadius))
                 .overlay(alignment: .topTrailing) {
                     if let toggleVisibility { visibilityChip(toggleVisibility) }
                 }
@@ -28,7 +28,7 @@ struct BoardCardView: View {
                     .foregroundStyle(Theme.colors.muted)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, PhotoGrid.textInset)
             .padding(.top, Theme.Spacing.space2)
             .accessibilityElement(children: .combine)
         }
@@ -57,13 +57,12 @@ struct BoardCover: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let gap: CGFloat = 2
-            let large = cover.count > 1 ? (proxy.size.width - gap) * 0.6 : proxy.size.width
-            HStack(spacing: gap) {
+            let large = cover.count > 1 ? (proxy.size.width - PhotoGrid.coverGap) * 0.6 : proxy.size.width
+            HStack(spacing: PhotoGrid.coverGap) {
                 CoverPhoto(image: cover.first, cdnWidth: layout.cdnWidth)
                     .frame(width: large)
                 if cover.count > 1 {
-                    VStack(spacing: gap) {
+                    VStack(spacing: PhotoGrid.coverGap) {
                         CoverPhoto(image: cover[1], cdnWidth: .compact)
                         if cover.count > 2 {
                             CoverPhoto(image: cover[2], cdnWidth: .compact)

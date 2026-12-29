@@ -125,7 +125,7 @@ struct ExploreScreen: View {
             ranking: { feed.requestID(for: $0.id) },
             viewed: { viewed.record($0, requestID: $1) }
         ) {
-            title
+            title.padding(.horizontal, PhotoGrid.headerInset)
         }
         .tagRefreshable { await Task { await feed.refresh() }.value }
     }

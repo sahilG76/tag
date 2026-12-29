@@ -31,7 +31,7 @@ struct SavedTagCardView: View {
                             .padding(layout.tagButtonSize.inset)
                     }
                 }
-                .clipShape(.rect(cornerRadius: Theme.Radius.md))
+                .clipShape(.rect(cornerRadius: PhotoGrid.cardRadius))
             if layout.showsDetails {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(product.title)
@@ -47,7 +47,7 @@ struct SavedTagCardView: View {
                     }
                 }
                 .lineLimit(1)
-                .padding(.horizontal, 2)
+                .padding(.horizontal, PhotoGrid.textInset)
             }
         }
         .accessibilityElement(children: .ignore)

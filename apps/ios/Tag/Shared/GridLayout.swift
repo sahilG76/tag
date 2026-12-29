@@ -1,6 +1,24 @@
 import DesignTokens
 import SwiftUI
 
+/// The measurements every photo grid and row shares: rounded photos run to the screen's edges, and the gap between them matches the phone's black frame.
+enum PhotoGrid {
+    /// The gap between photos next to each other, about as wide as the phone's black frame beside the outer ones.
+    static let gap: CGFloat = 10
+    /// The gap between the photos inside one board's cover.
+    static let coverGap: CGFloat = 2
+    /// The corners of a product photo in a grid.
+    static let cardRadius = Theme.Radius.md
+    /// The corners of a photo in a Friends feed row.
+    static let feedRadius: CGFloat = 14
+    /// The corners of a photo in Welcome's staged grid.
+    static let welcomeRadius: CGFloat = 10
+    /// The space between a photo's edge and the text below it, which keeps text off the screen's edges.
+    static let textInset: CGFloat = 10
+    /// The space between the screen's edges and the titles and controls above a grid.
+    static let headerInset = Theme.Spacing.space4
+}
+
 /// How densely a grid of product cards is laid out: Compact, Default or Wide.
 enum GridLayout: String, CaseIterable, Identifiable, Sendable {
     case compact
@@ -47,14 +65,14 @@ enum GridLayout: String, CaseIterable, Identifiable, Sendable {
         self == .compact ? .compact : .regular
     }
 
-    /// The gap between columns.
-    var columnSpacing: CGFloat {
-        self == .compact ? Theme.Spacing.space2 : Theme.Spacing.space3
+    /// The gap between cards in a column. Below a title it is wide enough for the title to belong to its own photo.
+    var rowSpacing: CGFloat {
+        showsDetails ? Theme.Spacing.space6 : PhotoGrid.gap
     }
 
-    /// The gap between cards in a column.
-    var rowSpacing: CGFloat {
-        self == .compact ? Theme.Spacing.space2 : Theme.Spacing.space4
+    /// The corners of a board's cover.
+    var coverRadius: CGFloat {
+        self == .compact ? PhotoGrid.cardRadius : 16
     }
 
     /// The height of a card's title and price · store, used to balance columns before cards are measured.

@@ -177,7 +177,6 @@ struct ProfileSearchView: View {
                     }
                 }
             }
-            .contentMargins(.horizontal, PhotoGrid.gap, for: .scrollContent)
             .scrollIndicators(.hidden)
             .frame(height: 120)
         }

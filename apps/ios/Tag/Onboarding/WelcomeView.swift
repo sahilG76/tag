@@ -115,7 +115,6 @@ private struct StagedProfile: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, PhotoGrid.gap)
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .bottom) {
             LinearGradient(colors: [Theme.colors.ground.opacity(0), Theme.colors.ground], startPoint: .top, endPoint: .bottom)

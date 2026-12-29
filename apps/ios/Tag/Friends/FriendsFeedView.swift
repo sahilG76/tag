@@ -384,7 +384,6 @@ private struct FeedPlaceholder: View {
                                 }
                             }
                         }
-                        .contentMargins(.horizontal, PhotoGrid.gap, for: .scrollContent)
                         .scrollIndicators(.hidden)
                     }
                     .foregroundStyle(Theme.colors.surfaceRaised)

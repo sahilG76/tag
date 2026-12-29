@@ -1,10 +1,12 @@
 import DesignTokens
 import SwiftUI
 
-/// The measurements every photo grid and row shares: rounded photos a hairline apart, and the same hairline from the screen's edges.
+/// The measurements every photo grid and row shares: rounded photos run to the screen's edges, and the gap between them matches the phone's black frame.
 enum PhotoGrid {
-    /// The gap between photos next to each other, and between photos and the screen's edges.
-    static let gap: CGFloat = 2
+    /// The gap between photos next to each other, about as wide as the phone's black frame beside the outer ones.
+    static let gap: CGFloat = 10
+    /// The gap between the photos inside one board's cover.
+    static let coverGap: CGFloat = 2
     /// The corners of a product photo in a grid.
     static let cardRadius = Theme.Radius.md
     /// The corners of a photo in a Friends feed row.

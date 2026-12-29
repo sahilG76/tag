@@ -79,7 +79,7 @@ describe("rerank fillers", () => {
 });
 
 describe("scoreOf", () => {
-  const none = { taste: 0, category: 0, brand: 0, freshness: 0, seen: 0, lean: 1 };
+  const none = { taste: 0, category: 0, brand: 0, freshness: 0, seen: 0 };
 
   it("weighs each feature", () => {
     expect(scoreOf({ ...none, taste: 2 })).toBe(2);
@@ -87,10 +87,5 @@ describe("scoreOf", () => {
     expect(scoreOf({ ...none, brand: 2 })).toBe(0.8);
     expect(scoreOf({ ...none, freshness: 0.5 })).toBe(0.1);
     expect(scoreOf({ ...none, seen: 2 })).toBe(-0.3);
-  });
-
-  it("lifts a positive score by the lean and leaves a negative one alone", () => {
-    expect(scoreOf({ ...none, taste: 2, lean: 1.25 })).toBe(2.5);
-    expect(scoreOf({ ...none, seen: 2, lean: 1.25 })).toBe(-0.3);
   });
 });

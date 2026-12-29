@@ -243,6 +243,25 @@ describe("taste routes", () => {
       expect(await leanFor(userId)).toBeNull();
     });
 
+    it("ends the viewer's rankings when the browse choice changes, and only then", async () => {
+      const rankings = async () =>
+        (
+          await db
+            .selectFrom("feed_snapshots")
+            .select("user_id")
+            .where("user_id", "=", userId)
+            .execute()
+        ).length;
+      await putTaste({ labelIds: fivePicks, browseLean: ["men", "unisex"] });
+      await db.insertInto("feed_snapshots").values({ user_id: userId, product_ids: [] }).execute();
+
+      await putTaste({ labelIds: fivePicks, browseLean: ["unisex", "men"] });
+      expect(await rankings()).toBe(1);
+
+      await putTaste({ labelIds: fivePicks, browseLean: null });
+      expect(await rankings()).toBe(0);
+    });
+
     it("replaces earlier picks and keeps scores already in the taste vector", async () => {
       await putTaste({ labelIds: fivePicks });
       await db

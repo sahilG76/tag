@@ -4,7 +4,7 @@ import { recordServed } from "./impressions.js";
 import { rankingConfig } from "./ranking-config.js";
 import { type RankedProduct, rerank } from "./rerank.js";
 import { type ProductCard, productCardColumns, toProductCard } from "./routes/product-card.js";
-import { brandDimId, brandKey, browseLeanMultiplier, decayedScore, topTaste } from "./taste.js";
+import { brandDimId, brandKey, decayedScore, topTaste } from "./taste.js";
 
 const { candidates, score: weights, snapshot: snapshotConfig } = rankingConfig;
 
@@ -20,8 +20,6 @@ export interface ScoreFeatures {
   freshness: number;
   /** Times it was in the viewer's feed in the last 14 days. */
   seen: number;
-  /** The browse-lean multiplier. */
-  lean: number;
   score: number;
 }
 
@@ -30,8 +28,8 @@ export interface Viewer {
   id: string;
   topLabels: string[];
   topBrands: string[];
-  lean: string[] | null;
-  lifetimeTags: number;
+  /** The departments they picked under "What do you usually browse?", null for everything. */
+  browse: string[] | null;
   /** Fixes the random products until the viewer is next served a page. */
   seed: string;
 }
@@ -47,20 +45,18 @@ interface ScoredProduct extends RankedProduct {
 }
 
 /**
- * Combines a product's features into its score (Tech Spec §6.2 step 2). The browse lean multiplies
- * a positive score and leaves a negative one alone.
+ * Combines a product's features into its score (Tech Spec §6.2 step 2).
  *
  * @param features - The features without the score.
  * @returns The score, rounded so equal products tie exactly.
  */
 export function scoreOf(features: Omit<ScoreFeatures, "score">): number {
-  const base =
+  const total =
     features.taste +
     weights.category * features.category +
     weights.brand * features.brand +
     weights.freshness * features.freshness -
     weights.seen * features.seen;
-  const total = base + (features.lean - 1) * Math.max(0, base);
   return Math.round(total * 1e6) / 1e6;
 }
 
@@ -72,7 +68,7 @@ export function scoreOf(features: Omit<ScoreFeatures, "score">): number {
  * @returns The viewer.
  */
 export async function loadViewer(db: Db, userId: string): Promise<Viewer> {
-  const [labels, brands, profile, tags, lastServed] = await Promise.all([
+  const [labels, brands, profile, lastServed] = await Promise.all([
     topTaste(db, userId, "label", candidates.topLabels),
     topTaste(db, userId, "brand", candidates.topBrands),
     db
@@ -80,11 +76,6 @@ export async function loadViewer(db: Db, userId: string): Promise<Viewer> {
       .select("browse_lean")
       .where("user_id", "=", userId)
       .executeTakeFirst(),
-    db
-      .selectFrom("tags")
-      .select((eb) => eb.fn.countAll<string>().as("count"))
-      .where("user_id", "=", userId)
-      .executeTakeFirstOrThrow(),
     db
       .selectFrom("impressions")
       .select("request_id")
@@ -98,19 +89,25 @@ export async function loadViewer(db: Db, userId: string): Promise<Viewer> {
     id: userId,
     topLabels: labels.map((entry) => entry.dimId),
     topBrands: brands.map((entry) => entry.dimId),
-    lean: profile?.browse_lean ?? null,
-    lifetimeTags: Number(tags.count),
+    browse: profile?.browse_lean ?? null,
     seed: `${userId}:${lastServed?.request_id ?? ""}`,
   };
 }
 
-function showable(viewerId: string) {
+function inBrowse({ browse }: Viewer) {
+  if (!browse) return sql<boolean>`true`;
+  const shown = [...new Set([...browse, "unisex"])];
+  return sql<boolean>`(products.department = '{}' or products.department && ${sql.val(shown)}::text[])`;
+}
+
+function showable(viewer: Viewer) {
   return sql<boolean>`(
     products.listed and products.availability = 'available'
     and products.image_key is not null and products.image_w is not null and products.image_h is not null
     and not exists (
-      select 1 from tags where tags.user_id = ${viewerId} and tags.product_id = products.id
+      select 1 from tags where tags.user_id = ${viewer.id} and tags.product_id = products.id
     )
+    and ${inBrowse(viewer)}
   )`;
 }
 
@@ -119,8 +116,9 @@ function brandMost(total: number) {
 }
 
 /**
- * Finds the products to score (Tech Spec §6.2 step 1): listed, available, with a photo and not
- * tagged by the viewer.
+ * Finds the products to score (Tech Spec §6.2 step 1): listed, available, with a photo, not
+ * tagged by the viewer and in what they browse. Unisex products and ones with no department are in
+ * every choice.
  *
  * @param db - The database.
  * @param viewer - The viewer.
@@ -152,7 +150,7 @@ export async function findCandidates(db: Db, viewer: Viewer): Promise<Candidates
                 ),
               ])
               .where(sql<boolean>`products.label_ids && ${sql.val(viewer.topLabels)}::uuid[]`)
-              .where(showable(viewer.id))
+              .where(showable(viewer))
               .groupBy("products.id"),
           )
           .selectFrom((eb) =>
@@ -180,7 +178,7 @@ export async function findCandidates(db: Db, viewer: Viewer): Promise<Candidates
           .selectFrom("products")
           .select("id")
           .where(brandDimId(sql.ref("products.brand")), "in", viewer.topBrands)
-          .where(showable(viewer.id))
+          .where(showable(viewer))
           .orderBy("first_seen_at", "desc")
           .orderBy("id")
           .limit(candidates.brand)
@@ -198,7 +196,7 @@ export async function findCandidates(db: Db, viewer: Viewer): Promise<Candidates
             "place",
           ),
         ])
-        .where(showable(viewer.id))
+        .where(showable(viewer))
         .where(sql<boolean>`products.id <> all(${sql.val(matched)}::uuid[])`)
         .as("placed"),
     )
@@ -228,7 +226,6 @@ export async function scoreProducts(
   const { rows } = await sql<{
     id: string;
     brand_key: string;
-    department: string[];
     freshness: number;
     taste: number;
     category: boolean;
@@ -239,7 +236,6 @@ export async function scoreProducts(
     select
       products.id,
       ${brandKey()} as brand_key,
-      products.department,
       greatest(0, 1 - extract(epoch from now() - products.first_seen_at)::float8 / 86400 / ${sql.lit(weights.freshnessDays)}) as freshness,
       coalesce(label_match.taste, 0) as taste,
       coalesce(label_match.category, false) as category,
@@ -283,7 +279,6 @@ export async function scoreProducts(
         brand: row.brand,
         freshness: row.freshness,
         seen: row.seen,
-        lean: browseLeanMultiplier(row.department, viewer.lean, viewer.lifetimeTags),
       };
       const score = scoreOf(parts);
       return [
@@ -302,7 +297,7 @@ export async function scoreProducts(
 
 /**
  * Ranks a viewer's feed. The same data gives the same order. Random products past the exploration
- * share fill what taste matches leave open, by score, then browse lean, then their random order.
+ * share fill what taste matches leave open, by score, then their random order.
  *
  * @param db - The database.
  * @param viewer - The viewer.
@@ -316,9 +311,7 @@ export async function rankFeed(db: Db, viewer: Viewer): Promise<string[]> {
       const product = scored.get(id);
       return product ? [product] : [];
     });
-  const fillers = pick(random.slice(candidates.random)).sort(
-    (a, b) => b.score - a.score || b.features.lean - a.features.lean,
-  );
+  const fillers = pick(random.slice(candidates.random)).sort((a, b) => b.score - a.score);
   return rerank(
     pick(matched),
     fillers,
@@ -379,8 +372,9 @@ export async function findSnapshot(
 }
 
 /**
- * Serves one page of a snapshot and logs its impressions. Products tagged, unlisted, sold out or
- * left without a photo since the ranking are skipped, and later ones fill the page.
+ * Serves one page of a snapshot and logs its impressions. Products tagged, unlisted, sold out,
+ * left without a photo or outside what the viewer browses since the ranking are skipped, and later
+ * ones fill the page.
  *
  * @param db - The database.
  * @param viewer - The viewer.
@@ -401,7 +395,7 @@ export async function servePage(
     .selectFrom("products")
     .select(productCardColumns)
     .where(sql<boolean>`products.id = any(${sql.val(remaining)}::uuid[])`)
-    .where(showable(viewer.id))
+    .where(showable(viewer))
     .execute();
   const byId = new Map(rows.map((row) => [row.id, row]));
   const shown = snapshot.productIds.flatMap((id, index) => {

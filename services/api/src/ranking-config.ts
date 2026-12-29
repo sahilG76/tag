@@ -10,12 +10,6 @@ export const rankingConfig = {
     /** Days for a stored score to halve. */
     halfLifeDays: 45,
   },
-  browseLean: {
-    /** Extra weight on leaned departments before the first Tag. */
-    boost: 0.25,
-    /** Lifetime Tags that halve the boost. */
-    fadeTags: 20,
-  },
   candidates: {
     /** Products scored for one snapshot. */
     total: 1000,

@@ -1,4 +1,5 @@
 import { z } from "@hono/zod-openapi";
+import { sql } from "kysely";
 import type { Auth } from "../auth/auth.js";
 import type { Db } from "../db.js";
 import { requireSession, type SessionEnv } from "../middleware/session.js";
@@ -56,7 +57,7 @@ const TasteSchema = z
       }),
     browseLean: z.array(z.enum(departments)).min(1).nullable().optional().openapi({
       description:
-        'The departments picked under "What do you usually browse?". Null or missing means no lean, and clears an earlier one.',
+        'The departments picked under "What do you usually browse?". Explore shows only products in these, unisex ones and ones with no department. Null or missing means everything, and clears an earlier choice.',
     }),
   })
   .openapi("Taste");
@@ -70,7 +71,7 @@ const SavedTasteSchema = z
     browseLean: z
       .array(z.enum(departments))
       .nullable()
-      .openapi({ description: "The departments leaned toward, null for no lean." }),
+      .openapi({ description: "The departments Explore is limited to, null for everything." }),
   })
   .openapi("SavedTaste");
 
@@ -79,11 +80,11 @@ const getTasteRoute = defineRoute({
   path: "/me/taste",
   operationId: "getTaste",
   tags: ["me"],
-  summary: "Read your taste picks and browse lean",
+  summary: "Read your taste picks and browse choice",
   security: sessionSecurity,
   responses: {
     200: {
-      description: "The current picks and lean.",
+      description: "The current picks and browse choice.",
       content: { "application/json": { schema: SavedTasteSchema } },
     },
     ...sessionResponses,
@@ -107,14 +108,14 @@ const putTasteRoute = defineRoute({
   path: "/me/taste",
   operationId: "putTaste",
   tags: ["onboarding"],
-  summary: "Save taste picks and the browse lean",
-  description: `Saves the picks and the lean, in onboarding or later. Each newly picked label adds ${SEED_SCORE} to its score in the taste vector, each label no longer picked loses what is left of the ${SEED_SCORE} it added, and labels picked both times keep their score. What Tags have added stays.`,
+  summary: "Save taste picks and the browse choice",
+  description: `Saves the picks and the browse choice, in onboarding or later. Each newly picked label adds ${SEED_SCORE} to its score in the taste vector, each label no longer picked loses what is left of the ${SEED_SCORE} it added, and labels picked both times keep their score. What Tags have added stays.`,
   security: sessionSecurity,
   request: {
     body: { required: true, content: { "application/json": { schema: TasteSchema } } },
   },
   responses: {
-    204: { description: "The picks and lean are saved." },
+    204: { description: "The picks and browse choice are saved." },
     ...sessionResponses,
     409: {
       description: "The user has no profile yet: make the profile first.",
@@ -210,6 +211,19 @@ export function tasteRoutes({ db, auth }: TasteRoutesDeps) {
       if (error) return c.json({ error }, 422);
 
       const saved = await db.transaction().execute(async (trx) => {
+        await trx
+          .deleteFrom("feed_snapshots")
+          .where("user_id", "=", userId)
+          .where((eb) =>
+            eb.exists(
+              eb
+                .selectFrom("profiles")
+                .select("user_id")
+                .where("user_id", "=", userId)
+                .where(sql<boolean>`browse_lean is distinct from ${sql.val(browseLean)}::text[]`),
+            ),
+          )
+          .execute();
         const profile = await trx
           .updateTable("profiles")
           .set({ browse_lean: browseLean })

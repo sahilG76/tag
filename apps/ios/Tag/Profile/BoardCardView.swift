@@ -57,12 +57,12 @@ struct BoardCover: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let large = cover.count > 1 ? (proxy.size.width - PhotoGrid.gap) * 0.6 : proxy.size.width
-            HStack(spacing: PhotoGrid.gap) {
+            let large = cover.count > 1 ? (proxy.size.width - PhotoGrid.coverGap) * 0.6 : proxy.size.width
+            HStack(spacing: PhotoGrid.coverGap) {
                 CoverPhoto(image: cover.first, cdnWidth: layout.cdnWidth)
                     .frame(width: large)
                 if cover.count > 1 {
-                    VStack(spacing: PhotoGrid.gap) {
+                    VStack(spacing: PhotoGrid.coverGap) {
                         CoverPhoto(image: cover[1], cdnWidth: .compact)
                         if cover.count > 2 {
                             CoverPhoto(image: cover[2], cdnWidth: .compact)

@@ -136,7 +136,6 @@ struct FriendProfileView: View {
                 .accessibilityHint("Opens the board")
             }
         }
-        .padding(.horizontal, PhotoGrid.gap)
         .padding(.bottom, 96)
     }
 }

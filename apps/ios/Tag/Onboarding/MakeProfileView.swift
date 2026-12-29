@@ -33,6 +33,7 @@ struct MakeProfileView: View {
         .onChange(of: model.username) { model.usernameChanged() }
         .onChange(of: photoItem) {
             guard let item = photoItem else { return }
+            photoItem = nil
             Task { await model.pickPhoto(try? await item.loadTransferable(type: Data.self)) }
         }
     }

@@ -275,6 +275,7 @@ struct MakeProfileModelTests {
         let model = makeModel()
         await model.pickPhoto(Data("not an image".utf8))
         #expect(model.photoFailure == .unreadable)
+        #expect(model.photoFailure?.message == "Couldn't read that photo. Try another.")
         #expect(model.photo == nil)
     }
 
@@ -283,6 +284,7 @@ struct MakeProfileModelTests {
         let model = makeModel()
         await model.pickPhoto(try #require(Self.pngData()))
         #expect(model.photoFailure == .uploadFailed)
+        #expect(model.photoFailure?.message == "Couldn't upload your photo. Try again.")
         #expect(model.photo == nil)
         #expect(model.uploadingPhoto == nil)
     }

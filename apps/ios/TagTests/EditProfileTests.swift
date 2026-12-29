@@ -155,6 +155,7 @@ struct EditProfileModelTests {
         let model = EditProfileModel(account: account)
         await model.pickPhoto(Self.photo)
         #expect(model.photoFailure == .uploadFailed)
+        #expect(model.photoFailure?.message == "Couldn't upload your photo. Try again.")
         #expect(model.fields.photo?.key == "u/1/old")
         #expect(!model.hasChanges)
     }
@@ -163,6 +164,7 @@ struct EditProfileModelTests {
         let model = EditProfileModel(account: account)
         await model.pickPhoto(Data("not an image".utf8))
         #expect(model.photoFailure == .unreadable)
+        #expect(model.photoFailure?.message == "Couldn't read that photo. Try another.")
         #expect(model.fields.photo?.key == "u/1/old")
     }
 

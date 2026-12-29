@@ -45,7 +45,8 @@ final class MakeProfileModel {
         /// Red inline copy under the photo.
         var message: String {
             switch self {
-            case .unreadable, .uploadFailed: "Couldn't upload that photo. Try another."
+            case .unreadable: "Couldn't read that photo. Try another."
+            case .uploadFailed: "Couldn't upload your photo. Try again."
             }
         }
     }

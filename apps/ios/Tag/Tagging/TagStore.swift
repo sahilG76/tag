@@ -99,23 +99,18 @@ final class TagStore {
 
     @ObservationIgnored private let backend: any TaggingBackend
     @ObservationIgnored private let sharePrompt: SharePrompt
-    @ObservationIgnored private let defaults: UserDefaults
     private var entries: [String: Entry] = [:]
     private var boardsVersions: [String: Int] = [:]
     private var boardChangesInFlight: [String: Int] = [:]
-
-    private static let lastBoardsKey = "tagging.lastBoardIDs"
 
     /// - Parameters:
     ///   - backend: Makes the Tag and board calls.
     ///   - boards: The viewer's boards, shared with Profile.
     ///   - sharePrompt: Records the one-time "Share with friends?" prompt for the signed-in account.
-    ///   - defaults: Where the last used boards are remembered.
-    init(backend: any TaggingBackend, boards: BoardsModel, sharePrompt: SharePrompt, defaults: UserDefaults = .standard) {
+    init(backend: any TaggingBackend, boards: BoardsModel, sharePrompt: SharePrompt) {
         self.backend = backend
         self.boards = boards
         self.sharePrompt = sharePrompt
-        self.defaults = defaults
     }
 
     /// Where the save sheet's boards are: the shared boards list's phase and boards.
@@ -172,9 +167,17 @@ final class TagStore {
         return confirmed.boardIDs
     }
 
-    /// The boards the last save used, which the save sheet checks for a new Tag.
-    var lastUsedBoardIDs: [String] {
-        defaults.stringArray(forKey: Self.lastBoardsKey) ?? []
+    /// The boards the save sheet opens with checked: none for a new Tag, and a saved Tag's own boards when editing it.
+    ///
+    /// - Parameters:
+    ///   - productID: The product.
+    ///   - mode: Whether the sheet is for a new Tag or a saved one.
+    /// - Returns: The boards' ids, or `nil` while a saved Tag's boards aren't known.
+    func initiallyCheckedBoardIDs(for productID: String, mode: SheetRequest.Mode) -> [String]? {
+        switch mode {
+        case .new: []
+        case .edit: boardIDs(for: productID)
+        }
     }
 
     // MARK: - The Tag button
@@ -383,7 +386,6 @@ final class TagStore {
             guard let self else { return }
             let current = boardsVersion(for: productID) == startVersion && !isBoardsChangePending(for: productID)
             entries[productID]?.confirmed = Confirmed(tagged: true, tagID: tag.id, boardIDs: current ? tag.boardIDs : nil)
-            if !ids.isEmpty { defaults.set(ids, forKey: Self.lastBoardsKey) }
             if request.mode == .new {
                 Analytics.capture(.tagSaved, properties: ["source": request.source.rawValue, "boards": ids.count])
             }

@@ -100,7 +100,8 @@ describe("Explore", () => {
 
   beforeAll(async () => {
     mock = await mockProviders();
-    ({ app } = testApp(db, mock));
+    const exploreLimiter = new FixedWindowLimiter(1000, 60_000);
+    ({ app } = testApp(db, mock, {}, { exploreLimiter }));
     me = await signIn();
     other = await signIn();
     await db
@@ -302,7 +303,8 @@ describe("Explore", () => {
     expect(rows.map((row) => row.product_id)).toEqual(page.products.map((product) => product.id));
     expect(rows.map((row) => row.rank)).toEqual([1, 2, 3]);
     expect(rows[0]).toMatchObject({ surface: "explore", request_id: page.requestId });
-    expect(rows[0]?.features).toMatchObject({ taste: expect.any(Number), seen: 0, lean: 1 });
+    expect(rows[0]?.features).toMatchObject({ taste: expect.any(Number), seen: 0 });
+    expect(rows[0]?.features).not.toHaveProperty("lean");
 
     const id = page.products[0]?.id as string;
     const scored = await scoreProducts(db, await loadViewer(db, me.id), [id]);
@@ -327,48 +329,118 @@ describe("Explore", () => {
     expect(scored.get(a)?.features.seen).toBe(1);
   });
 
-  it("applies the browse lean and the brand's taste", async () => {
-    await db
-      .updateTable("profiles")
-      .set({ browse_lean: ["women"] })
-      .where("user_id", "=", me.id)
-      .execute();
+  it("applies the brand's taste", async () => {
     const id = products[0]?.id as string;
-    await db
-      .updateTable("products")
-      .set({ department: ["women"] })
-      .where("id", "=", id)
-      .execute();
     await db
       .insertInto("user_taste")
       .values({ user_id: me.id, dim: "brand", dim_id: "explore brand 0", score: 2 })
       .execute();
     const features = (await scoreProducts(db, await loadViewer(db, me.id), [id])).get(id)?.features;
-    expect(features?.lean).toBe(1.25);
     expect(features?.brand).toBeCloseTo(2, 4);
   });
 
-  it("fills the feed by lean and moves seen products down when nothing matches taste", async () => {
-    const leaned: string[] = products.slice(0, 200).map((product) => product.id);
-    const setLeaned = (department: string[]) =>
-      db.updateTable("products").set({ department }).where("id", "in", leaned).execute();
-    await setLeaned(["women"]);
-    await db
-      .updateTable("profiles")
-      .set({ browse_lean: ["women"] })
-      .where("user_id", "=", me.id)
-      .execute();
-    const fillers = async () =>
-      (await ranking()).filter((id, index) => index % 8 !== 7 && styleOf.has(id));
-
-    const first = (await fillers()).slice(0, 60);
-    expect(first.filter((id) => !leaned.includes(id))).toEqual([]);
-
+  it("moves seen products down when nothing matches taste", async () => {
     const page = await explore("?limit=24");
     const seen = page.products.map((product) => product.id);
-    const next = (await fillers()).slice(0, 60);
-    expect(next.filter((id) => seen.includes(id))).toEqual([]);
-    await setLeaned([]);
+    const fillers = (await ranking()).filter((id, index) => index % 8 !== 7 && styleOf.has(id));
+    expect(fillers.slice(0, 60).filter((id) => seen.includes(id))).toEqual([]);
+  });
+
+  describe("with a browse choice", () => {
+    const kinds = {
+      men: ["men"],
+      women: ["women"],
+      unisex: ["unisex"],
+      none: [],
+      menAndWomen: ["men", "women"],
+      womenAndUnisex: ["women", "unisex"],
+    };
+    type Kind = keyof typeof kinds;
+    const kindNames = Object.keys(kinds) as Kind[];
+    const kindOf = new Map(
+      products.map(({ id }, i) => [id as string, kindNames[Math.floor(i / 2) % 6] as Kind]),
+    );
+    const kindsIn = (ids: string[]) =>
+      new Set(ids.flatMap((id) => (kindOf.has(id) ? [kindOf.get(id) as Kind] : [])));
+
+    const choose = (browse_lean: string[] | null) =>
+      db.updateTable("profiles").set({ browse_lean }).where("user_id", "=", me.id).execute();
+    const setDepartments = (departmentOf: (kind: Kind) => string[]) =>
+      Promise.all(
+        kindNames.map((kind) =>
+          db
+            .updateTable("products")
+            .set({ department: departmentOf(kind) })
+            .where(
+              "id",
+              "in",
+              [...kindOf].filter(([, of]) => of === kind).map(([id]) => id),
+            )
+            .execute(),
+        ),
+      );
+
+    beforeAll(() => setDepartments((kind) => kinds[kind]));
+    afterAll(() => setDepartments(() => []));
+
+    const forMen: Kind[] = ["men", "unisex", "none", "menAndWomen", "womenAndUnisex"];
+    const forWomen: Kind[] = ["women", "unisex", "none", "menAndWomen", "womenAndUnisex"];
+    const table: [string, string[] | null, Kind[]][] = [
+      ["Menswear", ["men"], forMen],
+      ["Womenswear", ["women"], forWomen],
+      ["Unisex", ["unisex"], ["unisex", "none", "womenAndUnisex"]],
+      ["Menswear and Unisex", ["men", "unisex"], forMen],
+      ["Menswear and Womenswear", ["men", "women"], kindNames],
+      ["Everything", null, kindNames],
+    ];
+
+    it.each(table)(
+      "%s shows only what it covers, in every part of the feed",
+      async (_, lean, shown) => {
+        await choose(lean);
+        const room = Math.min(
+          300,
+          [...kindOf.values()].filter((kind) => shown.includes(kind)).length,
+        );
+
+        const untrained = await findCandidates(db, await loadViewer(db, me.id));
+        expect(kindsIn(untrained.random)).toEqual(new Set(shown));
+
+        await pickTaste([minimal]);
+        await db
+          .insertInto("user_taste")
+          .values({ user_id: me.id, dim: "brand", dim_id: "explore brand 1", score: 2 })
+          .execute();
+        const { matched, random } = await findCandidates(db, await loadViewer(db, me.id));
+        expect(kindsIn(matched)).toEqual(new Set(shown));
+        expect(kindsIn(random)).toEqual(new Set(shown));
+
+        const feed = await wholeFeed();
+        expect(kindsIn(feed)).toEqual(new Set(shown));
+        expect(feed.length).toBeGreaterThanOrEqual(room);
+      },
+    );
+
+    it("does not fade as the viewer tags", async () => {
+      await choose(["men"]);
+      await db
+        .insertInto("tags")
+        .values(
+          products
+            .slice(0, 60)
+            .map(({ id }) => ({ user_id: me.id, product_id: id, source: "explore" as const })),
+        )
+        .execute();
+      expect(kindsIn(await wholeFeed())).toEqual(new Set(forMen));
+    });
+
+    it("applies a changed choice to a ranking made before it", async () => {
+      const first = await explore("?limit=5");
+      await choose(["women"]);
+      const second = await explore(`?limit=50&cursor=${first.nextCursor}`);
+      expect(second.products).toHaveLength(50);
+      expect(kindsIn(second.products.map((product) => product.id))).toEqual(new Set(forWomen));
+    });
   });
 
   it("gives a large and a small brand similar room among the candidates", async () => {

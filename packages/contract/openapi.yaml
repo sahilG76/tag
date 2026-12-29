@@ -973,7 +973,7 @@ components:
     SavedTaste:
       properties:
         browseLean:
-          description: The departments leaned toward, null for no lean.
+          description: The departments Explore is limited to, null for everything.
           items:
             enum:
               - men
@@ -1171,8 +1171,10 @@ components:
     Taste:
       properties:
         browseLean:
-          description: The departments picked under "What do you usually browse?". Null or
-            missing means no lean, and clears an earlier one.
+          description: The departments picked under "What do you usually browse?". Explore
+            shows only products in these, unisex ones and ones with no
+            department. Null or missing means everything, and clears an earlier
+            choice.
           items:
             enum:
               - men
@@ -2815,7 +2817,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SavedTaste"
-          description: The current picks and lean.
+          description: The current picks and browse choice.
         "400":
           content:
             application/json:
@@ -2837,13 +2839,13 @@ paths:
           description: The app is older than the minimum supported version and must update.
       security:
         - bearerAuth: []
-      summary: Read your taste picks and browse lean
+      summary: Read your taste picks and browse choice
       tags:
         - me
     put:
-      description: Saves the picks and the lean, in onboarding or later. Each newly
-        picked label adds 1 to its score in the taste vector, each label no
-        longer picked loses what is left of the 1 it added, and labels picked
+      description: Saves the picks and the browse choice, in onboarding or later. Each
+        newly picked label adds 1 to its score in the taste vector, each label
+        no longer picked loses what is left of the 1 it added, and labels picked
         both times keep their score. What Tags have added stays.
       operationId: putTaste
       requestBody:
@@ -2854,7 +2856,7 @@ paths:
         required: true
       responses:
         "204":
-          description: The picks and lean are saved.
+          description: The picks and browse choice are saved.
         "400":
           content:
             application/json:
@@ -2889,7 +2891,7 @@ paths:
           description: The app is older than the minimum supported version and must update.
       security:
         - bearerAuth: []
-      summary: Save taste picks and the browse lean
+      summary: Save taste picks and the browse choice
       tags:
         - onboarding
   /v1/me/username:

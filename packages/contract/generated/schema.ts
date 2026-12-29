@@ -490,11 +490,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read your taste picks and browse lean */
+        /** Read your taste picks and browse choice */
         get: operations["getTaste"];
         /**
-         * Save taste picks and the browse lean
-         * @description Saves the picks and the lean, in onboarding or later. Each newly picked label adds 1 to its score in the taste vector, each label no longer picked loses what is left of the 1 it added, and labels picked both times keep their score. What Tags have added stays.
+         * Save taste picks and the browse choice
+         * @description Saves the picks and the browse choice, in onboarding or later. Each newly picked label adds 1 to its score in the taste vector, each label no longer picked loses what is left of the 1 it added, and labels picked both times keep their score. What Tags have added stays.
          */
         put: operations["putTaste"];
         post?: never;
@@ -1254,7 +1254,7 @@ export interface components {
             retryAfter: number;
         };
         SavedTaste: {
-            /** @description The departments leaned toward, null for no lean. */
+            /** @description The departments Explore is limited to, null for everything. */
             browseLean: ("men" | "women" | "unisex")[] | null;
             /** @description The picked label ids, in the order of `GET /v1/onboarding/labels`. Picks that are no longer on that list are left out, so there can be fewer than were saved. Empty before the first save. */
             labelIds: string[];
@@ -1344,7 +1344,7 @@ export interface components {
             tags: components["schemas"]["Tag"][];
         };
         Taste: {
-            /** @description The departments picked under "What do you usually browse?". Null or missing means no lean, and clears an earlier one. */
+            /** @description The departments picked under "What do you usually browse?". Explore shows only products in these, unisex ones and ones with no department. Null or missing means everything, and clears an earlier choice. */
             browseLean?: ("men" | "women" | "unisex")[] | null;
             /** @description Picked label ids from `GET /v1/onboarding/labels`: at least 5 distinct, with at least one style and one category. Replaces earlier picks. */
             labelIds: string[];
@@ -3138,7 +3138,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The current picks and lean. */
+            /** @description The current picks and browse choice. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3189,7 +3189,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The picks and lean are saved. */
+            /** @description The picks and browse choice are saved. */
             204: {
                 headers: {
                     [name: string]: unknown;

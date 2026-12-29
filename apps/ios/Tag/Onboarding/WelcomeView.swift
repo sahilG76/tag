@@ -12,10 +12,7 @@ struct WelcomeView: View {
                 Color.clear
             }
             VStack(alignment: .leading, spacing: Theme.Spacing.space3) {
-                Text("tag")
-                    .font(Theme.Typography.display.font)
-                    .foregroundStyle(Theme.colors.text)
-                    .accessibilityLabel("Tag")
+                TagLogo()
                 Text("Your taste,\nall in one place.")
                     .font(Theme.Typography.title.font)
                     .foregroundStyle(Theme.colors.text)

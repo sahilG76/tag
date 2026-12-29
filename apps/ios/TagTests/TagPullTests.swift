@@ -4,22 +4,29 @@ import Testing
 @testable import Tag
 
 @Suite struct TagPullTests {
-    @Test func reachesNormalSizeWhereThePageRefreshes() {
-        #expect(TagPull.size(pulled: 0) == 0)
-        #expect(TagPull.size(pulled: TagPull.threshold) == 1)
-        #expect(TagPull.size(settled: TagPull.restingReveal) == 1)
+    @Test func restsAt44PointsAndGrowsTo166() {
+        #expect(TagPull.height(pulled: 0) == 0)
+        #expect(TagPull.height(settled: 0) == 0)
+        #expect(TagPull.height(settled: TagPull.restingReveal) == 44)
+        #expect(TagPull.height(pulled: TagPull.fullPull) == 166)
+        #expect(TagPull.height(pulled: 600) == 166)
+        #expect(TagPull.height(settled: 600) == 166)
     }
 
-    @Test func growsWithEveryPointPulledUpToACap() {
-        let sizes = (0...600).map { TagPull.size(pulled: CGFloat($0)) }
-        let steps = zip(sizes.dropFirst(), sizes).map(-)
-        #expect(steps.allSatisfy { $0 > 0 })
-        #expect(sizes.allSatisfy { $0 < 1 + TagPull.stretch })
+    @Test func growsBySameAmountForEveryPointPulled() {
+        let heights = (0...Int(TagPull.fullPull)).map { TagPull.height(pulled: CGFloat($0)) }
+        let steps = zip(heights.dropFirst(), heights).map(-)
+        #expect(steps.allSatisfy { abs($0 - TagPull.growth) < 0.0001 })
     }
 
-    @Test func passesTheThresholdWithoutAStep() {
-        let before = TagPull.size(pulled: TagPull.threshold) - TagPull.size(pulled: TagPull.threshold - 1)
-        let after = TagPull.size(pulled: TagPull.threshold + 1) - TagPull.size(pulled: TagPull.threshold)
-        #expect(abs(before - after) < 0.0002)
+    @Test func growsAsFastWhenPulledAgain() {
+        let growth = TagPull.height(settled: 121) - TagPull.height(settled: 120)
+        #expect(abs(growth - TagPull.growth) < 0.0001)
+    }
+
+    @Test func alwaysFitsTheOpenSpace() {
+        let reveals = (1...600).map { CGFloat($0) }
+        #expect(reveals.allSatisfy { TagPull.height(pulled: $0) * ZipTagView.turningRoom < $0 })
+        #expect(reveals.allSatisfy { TagPull.height(settled: $0) * ZipTagView.turningRoom < $0 })
     }
 }

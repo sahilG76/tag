@@ -50,6 +50,7 @@ struct TagDetailView: View {
             .statusBarFade()
         }
         .background(Theme.colors.ground)
+        .measuresToastFloor()
         .safeAreaBar(edge: .bottom) { viewAtStore }
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarVisibility(.hidden, for: .tabBar)

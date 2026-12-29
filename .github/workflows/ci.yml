@@ -59,7 +59,7 @@ jobs:
           area ios apps/ios/Tag.xcodeproj/project.pbxproj '^(apps/ios/|packages/contract/openapi\.yaml$|packages/tokens/generated/Theme\.swift$)'
           area db db/package.json '^(db/|services/api/src/schema\.ts|services/pipeline/src/tag_pipeline/schema\.py)'
           area pipeline services/pipeline/pyproject.toml '^(services/pipeline/|db/)'
-          area hooks .claude/hooks/guard_railway.py '^(\.claude/hooks/|scripts/railway-names$)'
+          area hooks .claude/hooks/guard_railway.py '^(\.claude/hooks/|\.agents/hooks/|scripts/railway-names$)'
 
   tokens:
     name: tokens
@@ -349,6 +349,30 @@ jobs:
       - uses: actions/checkout@v7
       - name: Test
         run: python3 -m unittest discover -s .claude/hooks -v
+      - name: Test the Antigravity wrapper
+        run: python3 -m unittest discover -s .agents/hooks -v
+
+  commit-emails:
+    name: commit-emails
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Every new commit uses an allowed address
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [[ -n "$BASE_REF" ]]; then
+            commits=("$HEAD_SHA" --not "$BASE_SHA" "origin/$BASE_REF")
+          elif git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            commits=("$HEAD_SHA" --not "$BASE_SHA")
+          else
+            commits=(-1 "$HEAD_SHA")
+          fi
+          python3 .claude/hooks/commit_emails.py "${commits[@]}"
 
   gitleaks:
     name: gitleaks
@@ -383,7 +407,7 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: [changes, gitleaks, tokens, api, contract, ios-api-client, ios, db, pipeline, hooks]
+    needs: [changes, gitleaks, commit-emails, tokens, api, contract, ios-api-client, ios, db, pipeline, hooks]
     runs-on: ubuntu-latest
     steps:
       - name: Every area that ran passed

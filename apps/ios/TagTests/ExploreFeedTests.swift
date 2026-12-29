@@ -321,7 +321,9 @@ private final class FakeExplore: ExploreBackend {
                 loadMore: {},
                 ranking: { _ in feed.ranking },
                 viewed: { feed.views.append("\($1)-\($0)") }
-            )
+            ) {
+                EmptyView()
+            }
         }
     }
 

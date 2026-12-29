@@ -40,7 +40,7 @@ private struct TabBarMover: UIViewRepresentable {
         override func didMoveToWindow() {
             super.didMoveToWindow()
             isUserInteractionEnabled = false
-            move()
+            Task { move() }
         }
 
         private func move() {

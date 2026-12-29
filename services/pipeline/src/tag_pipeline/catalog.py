@@ -192,25 +192,43 @@ def _shown(conn: Connection, source_id: UUID, store_name: str, feed: list[FeedPr
     return shown | {product.external_id for product in in_stock_first[:places]}
 
 
-def _fill_departments(conn: Connection, source_id: UUID) -> None:
+def set_departments(conn: Connection, source_id: UUID) -> int:
+    """Apply the rules in `departments` to a source's listed products.
+
+    The import runs it after each write and labeling after each batch, so neither leaves a department the rules
+    would change.
+
+    Args:
+        conn: Database connection, inside the caller's transaction.
+        source_id: The source.
+
+    Returns:
+        How many products got another department.
+    """
     listed = conn.execute(
         "select id, product_type, title, handle, department from products where source_id = %s and listed order by id",
         (source_id,),
     ).fetchall()
-    missing = [row for row in listed if not row[4]]
-    if not missing:
-        return
-    clothing = {
-        product_id for product_id, product_type, title, *_ in listed if departments.is_clothing(product_type, title)
-    }
-    store = departments.of_store([row[4] for row in listed if row[4] and row[0] in clothing])
-    filled = [
-        (department, product_id)
-        for product_id, product_type, title, handle, _ in missing
-        if (department := departments.named(product_type, title, handle) or (store if product_id in clothing else []))
+    own = [
+        departments.from_product(stored, product_type, title, handle)
+        for _, product_type, title, handle, stored in listed
+    ]
+    known = [
+        department
+        for department, (_, product_type, title, *_) in zip(own, listed, strict=True)
+        if department and departments.is_clothing(product_type, title)
+    ]
+    store = departments.of_store(known)
+    mostly_mens = departments.is_mostly_mens(known)
+    changes = [
+        (department, product_id, stored)
+        for own_department, (product_id, product_type, title, _, stored) in zip(own, listed, strict=True)
+        if (department := departments.from_store(own_department, store, product_type, title, mostly_mens=mostly_mens))
+        != stored
     ]
     with conn.cursor() as cur:
-        cur.executemany("update products set department = %s where id = %s and department = '{}'", filled)
+        cur.executemany("update products set department = %s where id = %s and department = %s", changes)
+    return len(changes)
 
 
 def write_feed(
@@ -227,7 +245,7 @@ def write_feed(
     Every product is upserted with `last_seen_at` at the run's time. It is listed only when valid and within
     `config.STORE_PRODUCT_CAP`: tagged products first, then in stock, then sold out, each in feed order. Price,
     availability and listing update every run; a department the feed doesn't give keeps its stored value, and
-    a listed product that still has none gets one from the rules in `departments`, when they give one.
+    the rules in `departments` then fill in or correct those of the source's listed products.
     Products not read keep their listing until `store_cap.enforce`.
 
     Only a complete read says anything about missing products: an available product missing from this complete
@@ -296,7 +314,7 @@ def write_feed(
                 changed += is_changed and not is_new
                 if not cur.nextset():
                     break
-        _fill_departments(conn, source_id)
+        set_departments(conn, source_id)
         unavailable = 0
         if complete and previous_run is not None:
             unavailable = conn.execute(

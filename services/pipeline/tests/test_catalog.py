@@ -244,16 +244,65 @@ def test_a_missing_department_is_read_from_the_product_type_title_or_url(db: Con
     }
 
 
-def test_tags_and_stored_departments_win_over_the_text(db: Connection, source_id: UUID) -> None:
-    write_feed(db, source_id, [product("tagged", title="Women's Tee", department=["unisex"]), product("labeled")])
+def test_stored_departments_win_over_the_text_unless_the_title_names_women(db: Connection, source_id: UUID) -> None:
+    feed = [
+        product("tagged", title="Men's Tee", department=["unisex"]),
+        product("tagged-womens", title="Women's Tee", department=["unisex"]),
+        product("labeled"),
+    ]
+    write_feed(db, source_id, feed)
     db.execute("update products set department = '{unisex}' where external_id = 'labeled'")
 
-    write_feed(db, source_id, [product("tagged", department=["unisex"]), product("labeled", title="Women's Tee")])
+    write_feed(db, source_id, [*feed[:2], product("labeled", title="Men's Tee")])
 
-    assert {key: row["department"] for key, row in rows(db).items()} == {"tagged": ["unisex"], "labeled": ["unisex"]}
+    assert {key: row["department"] for key, row in rows(db).items()} == {
+        "tagged": ["unisex"],
+        "tagged-womens": ["women"],
+        "labeled": ["unisex"],
+    }
 
 
-def test_clothing_without_a_department_gets_its_stores_and_other_products_do_not(
+def test_unisex_products_at_a_womens_store_become_womens_on_every_import(db: Connection, source_id: UUID) -> None:
+    feed = [
+        *womens_store(),
+        product("jeans", product_type="Jeans", department=["unisex"]),
+        product("bag", product_type="Bags", department=["unisex"]),
+        product("mens", product_type="Jeans", department=["men", "unisex"]),
+        product("vase", product_type="Home", title="Vase", department=["unisex"]),
+    ]
+
+    for _ in range(2):
+        write_feed(db, source_id, feed)
+
+        stored = rows(db)
+        assert {key: stored[key]["department"] for key in ("jeans", "bag", "mens", "vase")} == {
+            "jeans": ["women"],
+            "bag": ["women"],
+            "mens": ["men", "unisex"],
+            "vase": ["unisex"],
+        }
+
+
+def test_products_marked_unisex_and_womens_stay_so_only_at_a_mostly_mens_store(db: Connection, source_id: UUID) -> None:
+    both = product("both", department=["unisex", "women"])
+    mens = [product(f"mens-{number}", department=["men"]) for number in range(100)]
+
+    write_feed(db, source_id, [both])
+    assert rows(db)["both"]["department"] == ["women"]
+
+    write_feed(db, source_id, [both, *mens])
+    assert rows(db)["both"]["department"] == ["unisex", "women"]
+
+
+def test_unisex_products_at_a_mixed_store_stay_unisex(db: Connection, source_id: UUID) -> None:
+    mens = [product(f"mens-{number}", department=["men"]) for number in range(20)]
+
+    write_feed(db, source_id, [*womens_store(), *mens, product("jeans", product_type="Jeans", department=["unisex"])])
+
+    assert rows(db)["jeans"]["department"] == ["unisex"]
+
+
+def test_products_without_a_department_at_a_womens_store_become_womens_except_home_goods_and_gift_cards(
     db: Connection, source_id: UUID
 ) -> None:
     feed = [
@@ -261,6 +310,7 @@ def test_clothing_without_a_department_gets_its_stores_and_other_products_do_not
         product("mens", product_type="Men's Shirts"),
         product("vase", product_type="Home", title="Vase"),
         product("hat", product_type="Hats", title="Hat"),
+        product("gift-card", product_type="Gift Cards", title="Gift Card", department=["unisex"]),
     ]
 
     write_feed(db, source_id, [*womens_store(), *feed])
@@ -270,7 +320,8 @@ def test_clothing_without_a_department_gets_its_stores_and_other_products_do_not
         "dress": ["women"],
         "mens": ["men"],
         "vase": [],
-        "hat": [],
+        "hat": ["women"],
+        "gift-card": ["unisex"],
     }
 
 

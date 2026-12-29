@@ -2,7 +2,7 @@ import { type Expression, type Kysely, type RawBuilder, sql } from "kysely";
 import type { Database, Db } from "./db.js";
 import { rankingConfig } from "./ranking-config.js";
 
-const { taste, browseLean } = rankingConfig;
+const { taste } = rankingConfig;
 
 /** Something a person did with a Tag that moves their taste. */
 export type TasteEvent = keyof typeof taste.eventWeights;
@@ -92,24 +92,6 @@ export async function topTaste(
     .orderBy("dim_id")
     .limit(limit)
     .execute();
-}
-
-/**
- * The soft multiplier for products in the departments a person usually browses. It fades as they
- * tag more.
- *
- * @param departments - The product's departments.
- * @param lean - The person's `browse_lean`, null when they skipped it.
- * @param lifetimeTags - How many products they have tagged.
- * @returns 1 outside the lean, more inside it.
- */
-export function browseLeanMultiplier(
-  departments: readonly string[],
-  lean: readonly string[] | null,
-  lifetimeTags: number,
-): number {
-  if (!lean?.some((department) => departments.includes(department))) return 1;
-  return 1 + browseLean.boost / (1 + lifetimeTags / browseLean.fadeTags);
 }
 
 /**

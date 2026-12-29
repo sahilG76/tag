@@ -167,8 +167,7 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         store = TagStore(
             backend: backend,
             boards: BoardsModel(backend: backend, defaults: defaults),
-            sharePrompt: SharePrompt(accountID: nil, defaults: defaults),
-            defaults: defaults
+            sharePrompt: SharePrompt(accountID: nil, defaults: defaults)
         )
     }
 
@@ -330,7 +329,6 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         #expect(store.toast?.kind == .success)
         #expect(store.savedTagID(for: "p1") == "t1")
         #expect(store.boardIDs(for: "p1") == ["b1"])
-        #expect(store.lastUsedBoardIDs == ["b1"])
     }
 
     @Test func savesToSeveralBoards() async {
@@ -342,8 +340,32 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         #expect(store.toast?.message == "Tagged to 2 boards")
     }
 
+    @Test(arguments: [TagSource.explore, .search, .feed, .friendBoard, .detail])
+    func aNewTagStartsWithNoBoardsCheckedAfterASaveToSeveral(source: TagSource) async throws {
+        store.tapTagButton(product("p1"), source: .explore)
+        store.save(to: [summer, desk])
+        await settleToast()
+
+        store.tapTagButton(product("p2"), source: source)
+
+        let sheet = try #require(store.sheet)
+        #expect(sheet.mode == .new)
+        #expect(store.initiallyCheckedBoardIDs(for: sheet.product.id, mode: sheet.mode) == [])
+    }
+
+    @Test func editingASavedTagStartsWithItsBoardsChecked() async throws {
+        store.tapTagButton(product(), source: .explore)
+        store.save(to: [summer, desk])
+        await settleToast()
+
+        store.tapTagButton(product(), source: .explore)
+
+        let sheet = try #require(store.sheet)
+        #expect(sheet.mode == .edit)
+        #expect(store.initiallyCheckedBoardIDs(for: sheet.product.id, mode: sheet.mode) == ["b1", "b2"])
+    }
+
     @Test func skipSavesToTagsOnly() async {
-        defaults.set(["b2"], forKey: "tagging.lastBoardIDs")
         store.tapTagButton(product(), source: .explore)
 
         store.save(to: [])
@@ -351,7 +373,6 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         await settleToast()
         #expect(backend.taggingCalls == ["tag p1 [] explore"])
         #expect(store.toast?.message == "Saved to your Tags · private")
-        #expect(store.lastUsedBoardIDs == ["b2"])
     }
 
     @Test func newBoardIsCreatedAndChecked() async {
@@ -690,8 +711,7 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         let store = TagStore(
             backend: backend,
             boards: BoardsModel(backend: backend, defaults: defaults),
-            sharePrompt: SharePrompt(accountID: "u1", defaults: defaults),
-            defaults: defaults
+            sharePrompt: SharePrompt(accountID: "u1", defaults: defaults)
         )
         await store.loadBoards()
 
@@ -791,8 +811,7 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         let store = TagStore(
             backend: backend,
             boards: BoardsModel(backend: backend, defaults: defaults),
-            sharePrompt: SharePrompt(accountID: "u2", defaults: defaults),
-            defaults: defaults
+            sharePrompt: SharePrompt(accountID: "u2", defaults: defaults)
         )
         backend.saved["p0"] = makeTag(id: "t0", productID: "p0", boardIDs: ["b1"])
         await store.loadBoards()

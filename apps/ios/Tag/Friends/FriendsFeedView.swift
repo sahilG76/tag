@@ -134,31 +134,25 @@ struct FriendsScreen: View {
         .padding(.bottom, 10)
     }
 
-    /// Opens the friends list: the friends icon with a dot while requests wait, and how many friends there are.
+    /// Opens the friends list: the friends icon with a dot while requests wait.
     private var friendsButton: some View {
         NavigationLink(value: FriendsRoute.friends) {
-            HStack(spacing: 7) {
-                Image(systemName: "person.2")
-                    .font(.system(size: 19, weight: .medium))
-                    .overlay(alignment: .topTrailing) {
-                        if !requests.incoming.isEmpty {
-                            Circle()
-                                .fill(Theme.colors.oliveText)
-                                .frame(width: 9, height: 9)
-                                .padding(2)
-                                .background(Theme.colors.ground, in: .circle)
-                                .offset(x: 5, y: -5)
-                        }
+            Image(systemName: "person.2")
+                .font(.system(size: 19, weight: .medium))
+                .overlay(alignment: .topTrailing) {
+                    if !requests.incoming.isEmpty {
+                        Circle()
+                            .fill(Theme.colors.oliveText)
+                            .frame(width: 9, height: 9)
+                            .padding(2)
+                            .background(Theme.colors.ground, in: .circle)
+                            .offset(x: 5, y: -5)
                     }
-                if !friends.friends.isEmpty {
-                    Text("\(friends.friends.count)")
-                        .font(.custom(Theme.Typography.family, size: 15).weight(.bold))
                 }
-            }
-            .foregroundStyle(Theme.colors.text)
-            .padding(.horizontal, Theme.Spacing.space2)
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(.rect)
+                .foregroundStyle(Theme.colors.text)
+                .padding(.horizontal, Theme.Spacing.space2)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)

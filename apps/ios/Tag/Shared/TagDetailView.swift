@@ -47,7 +47,7 @@ struct TagDetailView: View {
             }
             .scrollEdgeEffectHidden(true, for: .top)
             .ignoresSafeArea(edges: .top)
-            .overlay(alignment: .top) { statusBarFade(height: screen.safeAreaInsets.top) }
+            .statusBarFade()
         }
         .background(Theme.colors.ground)
         .safeAreaBar(edge: .bottom) { viewAtStore }
@@ -65,14 +65,6 @@ struct TagDetailView: View {
             if tagID != nil { Task { await load() } }
         }
         .fullScreenCover(item: $storePage) { SafariView(url: $0.url).ignoresSafeArea() }
-    }
-
-    /// Keeps the clock and Back readable over any photo. The system's own fade turns light over light photos, under a white clock.
-    private func statusBarFade(height: CGFloat) -> some View {
-        LinearGradient(colors: [Theme.colors.ground.opacity(0.75), Theme.colors.ground.opacity(0)], startPoint: .top, endPoint: .bottom)
-            .frame(height: height)
-            .ignoresSafeArea(edges: .top)
-            .allowsHitTesting(false)
     }
 
     private var detail: ProductDetail? {

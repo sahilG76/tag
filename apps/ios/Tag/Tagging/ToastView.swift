@@ -49,8 +49,29 @@ struct ToastView: View {
 
 extension View {
     /// Shows the tagging toast, the save sheet and the "Share with friends?" prompt over this view, from the ``TagStore`` in the environment.
-    func tagging(_ tags: TagStore) -> some View {
-        modifier(TaggingPresenter(tags: tags))
+    ///
+    /// - Parameters:
+    ///   - tags: The app-wide store that holds the toasts and the open save sheet.
+    ///   - toastFloor: The height toasts sit above, measured by ``measuresToastFloor()``.
+    func tagging(_ tags: TagStore, toastFloor: CGFloat) -> some View {
+        modifier(TaggingPresenter(tags: tags, toastFloor: toastFloor))
+    }
+
+    /// Reports how much of the screen's bottom is taken by the tab bar, this view's floating button or the home indicator,
+    /// so toasts sit just above it. Apply it before the `safeAreaInset` that adds the button.
+    func measuresToastFloor() -> some View {
+        background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: ToastFloorKey.self, value: proxy.safeAreaInsets.bottom)
+            }
+        }
+    }
+
+    /// Reads the tallest floor measured by ``measuresToastFloor()`` in this view.
+    ///
+    /// - Parameter action: Told the floor's height from the bottom of the screen, each time it changes.
+    func onToastFloorChange(_ action: @escaping (CGFloat) -> Void) -> some View {
+        onPreferenceChange(ToastFloorKey.self, perform: action)
     }
 
     /// Shows the app's toasts at the bottom of this view, such as inside a sheet that would otherwise hide them.
@@ -58,16 +79,20 @@ extension View {
     /// - Parameters:
     ///   - tags: The app-wide store that holds the toasts.
     ///   - isVisible: Whether the toast counts down to hiding; a toast under the save sheet waits.
-    ///   - bottomPadding: Space below the toast, e.g. for the tab bar.
-    func tagToasts(_ tags: TagStore, isVisible: Bool = true, bottomPadding: CGFloat = Theme.Spacing.space4) -> some View {
+    ///   - floor: The height from the bottom of the screen that toasts sit above, or `nil` for the bottom safe area.
+    func tagToasts(_ tags: TagStore, isVisible: Bool = true, floor: CGFloat? = nil) -> some View {
         overlay(alignment: .bottom) {
-            if let toast = tags.toast {
-                ToastView(toast: toast, isVisible: isVisible) { tags.dismissToast(toast) }
-                    .padding(.bottom, bottomPadding)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .onAppear { AccessibilityNotification.Announcement(toast.message).post() }
-                    .id(toast.id)
+            ZStack {
+                if let toast = tags.toast {
+                    ToastView(toast: toast, isVisible: isVisible) { tags.dismissToast(toast) }
+                        .padding(.bottom, floor.map { $0 + Theme.Spacing.space2 } ?? Theme.Spacing.space4)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .onAppear { AccessibilityNotification.Announcement(toast.message).post() }
+                        .id(toast.id)
+                }
             }
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .ignoresSafeArea(edges: floor == nil ? [] : .bottom)
         }
         .animation(.snappy, value: tags.toast)
     }
@@ -96,12 +121,21 @@ extension TagStore.Toast {
     }
 }
 
+private struct ToastFloorKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 private struct TaggingPresenter: ViewModifier {
     let tags: TagStore
+    let toastFloor: CGFloat
 
     func body(content: Content) -> some View {
         content
-            .tagToasts(tags, isVisible: tags.sheet == nil, bottomPadding: 88)
+            .tagToasts(tags, isVisible: tags.sheet == nil, floor: toastFloor)
             .sheet(item: sheet) { request in
                 SaveSheet(request: request)
                     .environment(tags)

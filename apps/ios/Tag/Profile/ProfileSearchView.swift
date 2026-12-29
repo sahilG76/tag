@@ -31,16 +31,16 @@ struct ProfileSearchView: View {
         content
             .floatingBar { header }
             .background(Theme.colors.ground.ignoresSafeArea())
-        .swipeBackWithHiddenBar()
-        .onAppear {
-            guard opened else {
-                opened = true
-                typing = true
-                return
+            .swipeBackWithHiddenBar()
+            .onAppear {
+                guard opened else {
+                    opened = true
+                    typing = true
+                    return
+                }
+                if model.phase != .start { Task { await model.refresh() } }
             }
-            if model.phase != .start { Task { await model.refresh() } }
-        }
-        .onChange(of: tags.revision) { Task { await model.refresh() } }
+            .onChange(of: tags.revision) { Task { await model.refresh() } }
     }
 
     private var header: some View {

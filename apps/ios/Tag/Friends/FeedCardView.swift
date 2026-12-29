@@ -21,6 +21,7 @@ struct FeedCardView: View {
                     }
                 }
             }
+            .contentMargins(.horizontal, PhotoGrid.gap, for: .scrollContent)
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }

@@ -39,8 +39,8 @@ final class EditProfileModel {
     private(set) var usernameStatus: MakeProfileModel.UsernameStatus = .empty
     /// A picked photo still uploading.
     private(set) var uploadingPhoto: UIImage?
-    /// The last pick couldn't be read or uploaded.
-    private(set) var photoFailed = false
+    /// Why the last pick failed, or `nil` when it didn't.
+    private(set) var photoFailure: MakeProfileModel.PhotoFailure?
     private(set) var isSaving = false
     private(set) var saveError: String?
     private var saved: Fields
@@ -109,9 +109,9 @@ final class EditProfileModel {
     ///
     /// - Parameter data: The picked photo's data, in any format UIKit reads, or `nil` when it couldn't be read.
     func pickPhoto(_ data: Data?) async {
-        photoFailed = false
+        photoFailure = nil
         guard let data, let image = UIImage(data: data), let jpeg = MakeProfileModel.jpeg(from: image) else {
-            photoFailed = true
+            photoFailure = .unreadable
             return
         }
         uploadingPhoto = image
@@ -121,14 +121,14 @@ final class EditProfileModel {
         if let key {
             fields.photo = Photo(key: key, image: image)
         } else {
-            photoFailed = true
+            photoFailure = .uploadFailed
         }
     }
 
     /// Takes the photo off, along with one still uploading.
     func removePhoto() {
         uploadingPhoto = nil
-        photoFailed = false
+        photoFailure = nil
         fields.photo = nil
     }
 

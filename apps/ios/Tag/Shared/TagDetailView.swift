@@ -48,6 +48,7 @@ struct TagDetailView: View {
             .ignoresSafeArea(edges: .top)
         }
         .background(Theme.colors.ground)
+        .measuresToastFloor()
         .safeAreaInset(edge: .bottom) { viewAtStore }
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarVisibility(.hidden, for: .tabBar)

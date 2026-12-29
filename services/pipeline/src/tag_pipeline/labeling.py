@@ -35,6 +35,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from tag_pipeline import catalog
 from tag_pipeline.admin.sources import IMPORT_JOB_KIND
 from tag_pipeline.jobs import PermanentJobError, enqueue, enqueue_unless_pending
 from tag_pipeline.production import require_production
@@ -1146,8 +1147,9 @@ def collect_batch(conn: Connection, client: Anthropic, label_batch_id: UUID) -> 
 
     The results are written while the batch's row is locked and still `submitted`, so a batch is collected
     once even when two polls run at the same time. Products that failed keep their old labels, and their
-    `label_failures` count goes up (see `pending_products`). Once written, another `label_products` job is
-    queued to send the next batch.
+    `label_failures` count goes up (see `pending_products`). The rules in `departments` then run on the stores of
+    the labeled products, so an answer can't leave a department they would change. Once written, another
+    `label_products` job is queued to send the next batch.
 
     Requests Anthropic didn't run for billing or a spend limit are marked `untried` in the row's `items` and don't
     count as failures. The reason is logged and kept in `stop_reason`, and no job is queued, so the next nightly
@@ -1215,6 +1217,7 @@ def _collect_sent(
             return None
         label_version, items, _ = locked
         sent = {request_id(label_batch_id, index): item for index, item in enumerate(items)}
+        labeled_ids: list[UUID] = []
         failed_ids: list[UUID] = []
         untried_ids: list[UUID] = []
         problems: Counter[str] = Counter()
@@ -1240,6 +1243,7 @@ def _collect_sent(
             product_id = UUID(item["product_id"])
             if labels is not None and write_labels(conn, product_id, item["content_hash"], labels, label_version):
                 labeled += 1
+                labeled_ids.append(product_id)
                 continue
             problems[_problem(response)] += 1
             if failed_on_anthropics_side(response):
@@ -1247,6 +1251,11 @@ def _collect_sent(
                 untried_ids.append(product_id)
             else:
                 failed_ids.append(product_id)
+        labeled_sources = conn.execute(
+            "select distinct source_id from products where id = any(%s) order by source_id", (labeled_ids,)
+        ).fetchall()
+        for (source_id,) in labeled_sources:
+            catalog.set_departments(conn, source_id)
         failed_ids.extend(UUID(item["product_id"]) for item in sent.values())
         conn.execute(
             """

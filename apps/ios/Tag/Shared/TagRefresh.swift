@@ -30,29 +30,36 @@ private struct TagRefresh: ViewModifier {
     }
 }
 
-/// How large the tag is and how far it has turned for a distance pulled.
+/// How tall the tag is and how far it has turned for a distance pulled.
 enum TagPull {
-    /// How far the system lets a page be pulled before it refreshes, in points.
-    static let threshold: CGFloat = 144
-
     /// How much of the page the system keeps open while it refreshes, in points.
     static let restingReveal: CGFloat = 60
 
-    /// The most the tag can grow, as a share of its normal size.
-    static let stretch: CGFloat = 0.6
+    /// How tall the tag stands while the page rests open, in points.
+    static let restingHeight: CGFloat = 44
+
+    /// The tallest a pull makes the tag, in points.
+    static let largestHeight: CGFloat = 166
+
+    /// How far a pull moves the page for the tag to be at its largest, in points. A thumb gets this far on every iPhone.
+    static let fullPull: CGFloat = 190
+
+    /// How many points the tag grows for each point the page moves. Small enough for the turning tag to always fit the open space.
+    static let growth = largestHeight / fullPull
 
     /// How far the tag turns for each point pulled, in radians.
-    static let turnPerPoint = 2.5 * CGFloat.pi / 180
+    static let turnPerPoint = 1.8 * CGFloat.pi / 180
 
-    /// The size while a pull hasn't been let go: nothing at rest, normal at the threshold, then ever slower growth.
-    static func size(pulled reveal: CGFloat) -> CGFloat { size(reveal, normalAt: threshold) }
+    /// The height while a pull hasn't been let go: nothing at rest, then in proportion to the pull up to the largest.
+    static func height(pulled reveal: CGFloat) -> CGFloat {
+        min(largestHeight, max(0, reveal) * growth)
+    }
 
-    /// The size once the page has settled open: normal there, smaller as it closes and larger as it is pulled again.
-    static func size(settled reveal: CGFloat) -> CGFloat { size(reveal, normalAt: restingReveal) }
-
-    private static func size(_ reveal: CGFloat, normalAt normal: CGFloat) -> CGFloat {
-        guard reveal > normal else { return max(0, reveal) / normal }
-        return 1 + stretch * (1 - exp(-(reveal - normal) / (normal * stretch)))
+    /// The height once the page has settled open: resting there, smaller as it closes, and growing as a pull does when
+    /// it is pulled again.
+    static func height(settled reveal: CGFloat) -> CGFloat {
+        guard reveal > restingReveal else { return max(0, reveal) / restingReveal * restingHeight }
+        return min(largestHeight, restingHeight + (reveal - restingReveal) * growth)
     }
 }
 
@@ -71,9 +78,7 @@ enum TagPull {
         case closing
     }
 
-    private static let height: CGFloat = 52
-
-    private lazy var tag = ZipTagView(height: Self.height)
+    private lazy var tag = ZipTagView(tallest: TagPull.largestHeight)
     private weak var scrollView: UIScrollView?
     private weak var control: UIRefreshControl?
     private var offsetObservation: NSKeyValueObservation?
@@ -140,6 +145,7 @@ enum TagPull {
         if UIAccessibility.isReduceMotionEnabled {
             tag.center = CGPoint(x: control.bounds.midX, y: max(TagPull.restingReveal, reveal) / 2)
             tag.alpha = min(1, reveal / TagPull.restingReveal)
+            tag.height = TagPull.restingHeight
         } else {
             tag.center = CGPoint(x: control.bounds.midX, y: reveal / 2)
             tag.alpha = 1
@@ -188,18 +194,22 @@ enum TagPull {
     }
 
     private func resize(from previous: Phase) {
+        let settled = TagPull.height(settled: reveal)
+        let letGo = min(TagPull.restingHeight, settled)
         switch phase {
         case .pulling:
-            tag.size = TagPull.size(pulled: reveal)
+            tag.height = TagPull.height(pulled: reveal)
         case .spinning where previous != .spinning:
             tag.startSpinning(from: pullSpeed * TagPull.turnPerPoint)
-            tag.spring(to: min(1, TagPull.size(settled: reveal)), speed: pullSpeed / TagPull.threshold)
-        case .spinning:
-            tag.size = min(1, TagPull.size(settled: reveal))
-        case .heldAgain where previous == .spinning:
-            tag.spring(to: TagPull.size(settled: reveal))
-        case .heldAgain, .closing:
-            tag.size = TagPull.size(settled: reveal)
+            tag.spring(to: letGo)
+        case .closing where previous == .heldAgain:
+            tag.spring(to: letGo)
+        case .spinning, .closing:
+            tag.height = letGo
+        case .heldAgain where previous != .heldAgain:
+            tag.spring(to: settled)
+        case .heldAgain:
+            tag.height = settled
         }
     }
 }

@@ -77,7 +77,7 @@ Screens are the tabs from `docs/feature-map.md` (`Friends`, `Explore`, `Profile`
 - **Secrets** live in Railway variables. No secrets, keys, personal data or data dumps in the repo; the CI gitleaks job and GitHub push protection block them.
 - **Analytics** identifies users by user id only. Never send names, emails or phone numbers to PostHog or Sentry.
 - **Explore never labels taste** on cards. The only style label in the UI is on Tag detail, once saved.
-- **No gender gating.** Department is product metadata and an optional search filter only.
+- **Department follows what people pick.** Explore shows what they chose under "What do you usually browse?", plus unisex products and ones with no department. Nothing else is filtered by gender: search shows everything, with an optional Department filter.
 
 ## Comments and docstrings
 

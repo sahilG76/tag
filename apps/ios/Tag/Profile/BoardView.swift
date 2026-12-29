@@ -53,6 +53,7 @@ struct BoardView: View {
             Theme.colors.ground.ignoresSafeArea()
             content
         }
+        .measuresToastFloor()
         .safeAreaInset(edge: .bottom) { floatingButton }
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(model.isEditing)

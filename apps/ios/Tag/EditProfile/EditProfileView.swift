@@ -108,7 +108,7 @@ struct EditProfileView: View {
                 Button("Choose a new photo") { pickingPhoto = true }
                 Button("Remove photo", role: .destructive) { model.removePhoto() }
             }
-            if model.photoFailed { InlineError(message: MakeProfileModel.photoFailedMessage) }
+            if let failure = model.photoFailure { InlineError(message: failure.message) }
         }
         .frame(maxWidth: .infinity)
     }

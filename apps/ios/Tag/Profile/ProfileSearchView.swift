@@ -29,7 +29,7 @@ struct ProfileSearchView: View {
 
     var body: some View {
         content
-            .floatingHeader { header }
+            .floatingBar { header }
             .background(Theme.colors.ground.ignoresSafeArea())
         .swipeBackWithHiddenBar()
         .onAppear {
@@ -44,14 +44,16 @@ struct ProfileSearchView: View {
     }
 
     private var header: some View {
-        HStack(spacing: Theme.Spacing.space3) {
+        HStack(spacing: Theme.Spacing.space2) {
             SearchBar(prompt: Self.prompt, text: $model.text, typing: $typing) { Task { await model.submit() } }
             Button("Cancel") { dismiss() }
                 .buttonStyle(.plain)
                 .font(.custom(Theme.Typography.family, size: 15).weight(.bold))
                 .foregroundStyle(Theme.colors.text)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(.rect)
+                .padding(.horizontal, Theme.Spacing.space3)
+                .frame(minHeight: 44)
+                .contentShape(.capsule)
+                .glassControl(in: .capsule)
         }
         .padding(.horizontal, Theme.Spacing.space4)
     }

@@ -29,7 +29,7 @@ struct SearchView: View {
                 results
             }
         }
-        .floatingHeader { header }
+        .floatingBar { header }
         .background(Theme.colors.ground.ignoresSafeArea())
         .swipeBackWithHiddenBar()
         .sheet(isPresented: $filtering, onDismiss: { Task { await model.apply(draft) } }) {
@@ -49,15 +49,11 @@ struct SearchView: View {
     }
 
     private var header: some View {
-        VStack(spacing: Theme.Spacing.space3) {
-            HStack(spacing: Theme.Spacing.space2) {
-                backButton
-                SearchBar(prompt: "Search products", text: $model.text, typing: $typing) { Task { await model.submit() } }
-            }
-            .padding(.leading, Theme.Spacing.space2)
-            .padding(.trailing, Theme.Spacing.space4)
-            if model.phase != .start { chips }
+        HStack(spacing: Theme.Spacing.space2) {
+            backButton
+            SearchBar(prompt: "Search products", text: $model.text, typing: $typing) { Task { await model.submit() } }
         }
+        .padding(.horizontal, Theme.Spacing.space4)
     }
 
     private var backButton: some View {
@@ -68,7 +64,8 @@ struct SearchView: View {
                 .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(Theme.colors.text)
                 .frame(width: 44, height: 44)
-                .contentShape(.rect)
+                .contentShape(.circle)
+                .glassControl(in: .circle)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Back to Explore")
@@ -179,6 +176,7 @@ struct SearchView: View {
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .padding(.top, Theme.Spacing.space3)
     }
 
     private var filtersChip: some View {
@@ -206,21 +204,30 @@ struct SearchView: View {
     @ViewBuilder private var results: some View {
         switch model.phase {
         case .start, .loading:
-            ProductGridPlaceholder(layout: layout)
-                .padding(.top, Theme.Spacing.space8)
-                .accessibilityLabel("Searching")
+            VStack(spacing: 0) {
+                chips
+                ProductGridPlaceholder(layout: layout)
+                    .padding(.top, Theme.Spacing.space8)
+                    .accessibilityLabel("Searching")
+            }
         case .failed:
-            ProfileMessage(title: "Couldn't search", message: "Check your connection and try again.", actionTitle: "Retry") {
-                Task { await model.retry() }
+            VStack(spacing: 0) {
+                chips
+                ProfileMessage(title: "Couldn't search", message: "Check your connection and try again.", actionTitle: "Retry") {
+                    Task { await model.retry() }
+                }
             }
         case .loaded where model.products.isEmpty:
             let filtered = !model.filters.narrowing.isEmpty
-            ProfileMessage(
-                title: "Nothing for “\(model.query)”",
-                message: filtered ? "Try fewer filters or another search." : "Try another search.",
-                actionTitle: filtered ? "Clear filters" : nil,
-                action: filtered ? { clear { $0 = SearchFilters() } } : nil
-            )
+            VStack(spacing: 0) {
+                chips
+                ProfileMessage(
+                    title: "Nothing for “\(model.query)”",
+                    message: filtered ? "Try fewer filters or another search." : "Try another search.",
+                    actionTitle: filtered ? "Clear filters" : nil,
+                    action: filtered ? { clear { $0 = SearchFilters() } } : nil
+                )
+            }
         case .loaded:
             ProductResultsGrid(
                 products: model.products,
@@ -230,6 +237,8 @@ struct SearchView: View {
                 loadMoreFailed: model.loadMoreFailed,
                 loadMore: { await model.loadMore() }
             ) {
+                chips
+                    .padding(.horizontal, -Theme.Spacing.space4)
                 HStack(spacing: Theme.Spacing.space2) {
                     Text(summary)
                         .font(Theme.Typography.caption.font)

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 extension View {
-    /// Lets this `TabView`'s tab bar slide away together with a ``floatingHeader(_:)``.
+    /// Lets this `TabView`'s tab bar slide away as a page with ``SwiftUI/View/floatingControls(rowHeight:_:)`` scrolls down.
     ///
     /// Only the bar moves: the safe area stays, so pages never jump, and taps reach the cards where the bar was.
     func slidingTabBar() -> some View {

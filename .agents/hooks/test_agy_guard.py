@@ -14,6 +14,7 @@ from pathlib import Path
 
 ADAPTER = Path(__file__).with_name("agy_guard.py")
 REPO_ROOT = Path(__file__).resolve().parents[2]
+ALLOWED = "41550166+sahilG76@users.noreply.github.com"
 
 
 def run_adapter(payload: object) -> tuple[int, dict]:
@@ -71,7 +72,7 @@ def init_main_and_worktree(base: Path) -> tuple[Path, Path]:
     wt_dir = base / "worker"
     main_dir.mkdir()
     subprocess.run(["git", "init", "-b", "main", str(main_dir)], check=True, capture_output=True)
-    subprocess.run(["git", "-C", str(main_dir), "config", "user.email", "test@example.com"], check=True)
+    subprocess.run(["git", "-C", str(main_dir), "config", "user.email", ALLOWED], check=True)
     subprocess.run(["git", "-C", str(main_dir), "config", "user.name", "Test"], check=True)
     (main_dir / "README.md").write_text("hello\n")
     subprocess.run(["git", "-C", str(main_dir), "add", "README.md"], check=True)
@@ -115,6 +116,24 @@ class AgyGuardTests(unittest.TestCase):
             code, output = run_adapter(make_payload("git commit -m 'docs: recap'", str(main_dir)))
             self.assertEqual(code, 0)
             self.assertEqual(output["decision"], "allow")
+
+    def test_applies_the_commit_address_rules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            _, wt_dir = init_main_and_worktree(Path(tmp))
+            merge = f"gh pr merge 7 --squash --author-email {ALLOWED}"
+            for command in (
+                "gh pr merge 7 --squash",
+                "gh pr update-branch 7",
+                "git -c user.email=someone@example.com commit -m x",
+            ):
+                with self.subTest(command):
+                    _, output = run_adapter(make_payload(command, str(wt_dir)))
+                    self.assertEqual(output["decision"], "deny")
+                    self.assertIn(ALLOWED, output["reason"])
+            for command in (merge, f"{merge} --auto", "git commit -m x"):
+                with self.subTest(command):
+                    _, output = run_adapter(make_payload(command, str(wt_dir)))
+                    self.assertEqual(output["decision"], "allow")
 
     def test_railway_write_asks_in_main_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

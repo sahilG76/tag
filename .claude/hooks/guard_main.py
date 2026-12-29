@@ -1,14 +1,20 @@
-"""Claude Code PreToolUse hook that keeps agents off ``main``.
+"""Claude Code PreToolUse hook that keeps agents off ``main`` and other addresses off commits.
 
 Blocks commits made on ``main`` and pushes that would update ``main``, unless
 every change involved is under ``docs/session-recaps/`` (the orchestrator's
-recap commit). Blocking means exiting with status 2 and a reason on stderr.
+recap commit). Also blocks merges and commits that would carry an address other
+than the allowed one (``guard_email.py``). Blocking means exiting with status 2
+and a reason on stderr.
 """
+
+from __future__ import annotations
 
 import json
 import re
 import subprocess
 import sys
+
+import guard_email
 
 RECAPS = "docs/session-recaps/"
 REASON = (
@@ -16,6 +22,7 @@ REASON = (
     "open a PR (docs/factory.md). Only orchestrator recap files in docs/session-recaps/ "
     "may go straight to main."
 )
+UNCHECKED_REASON = "Blocked: the commit address guard could not check this command ({error}). Rewrite it more plainly."
 
 
 def git(cwd: str, *args: str) -> str:
@@ -74,6 +81,22 @@ def pushes_main(command: str, branch: str) -> bool:
     return False
 
 
+def address_refusal(command: str, cwd: str) -> str | None:
+    """Ask the address rules about a command, refusing it when they fail.
+
+    Args:
+        command: The shell command about to run.
+        cwd: The session's working directory.
+
+    Returns:
+        Why the command is refused, or None to allow it.
+    """
+    try:
+        return guard_email.refusal(command, cwd)
+    except Exception as error:
+        return UNCHECKED_REASON.format(error=type(error).__name__)
+
+
 def main() -> int:
     """Read the hook payload from stdin and decide whether to block the command.
 
@@ -83,6 +106,10 @@ def main() -> int:
     payload = json.load(sys.stdin)
     command = payload.get("tool_input", {}).get("command", "")
     cwd = payload.get("cwd") or "."
+    refused = address_refusal(command, cwd)
+    if refused:
+        print(refused, file=sys.stderr)
+        return 2
     if not re.search(r"\bgit\b", command):
         return 0
     branch = git(cwd, "rev-parse", "--abbrev-ref", "HEAD")

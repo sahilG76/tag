@@ -16,7 +16,7 @@ struct TastePicks: View {
                                 .buttonStyle(ChipButtonStyle(isOn: model.browse.contains(option)))
                         }
                     }
-                    Text("Pick any that apply. A starting lean for Explore, not a filter — it fades as you tag things you like.")
+                    Text("Pick any that apply. Explore shows only these, plus unisex.")
                         .font(Theme.Typography.caption.font)
                         .foregroundStyle(Theme.colors.muted)
                 }

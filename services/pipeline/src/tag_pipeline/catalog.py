@@ -11,7 +11,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
-from tag_pipeline import config, store_cap
+from tag_pipeline import config, departments, store_cap
 from tag_pipeline.colors import Color
 
 
@@ -192,6 +192,27 @@ def _shown(conn: Connection, source_id: UUID, store_name: str, feed: list[FeedPr
     return shown | {product.external_id for product in in_stock_first[:places]}
 
 
+def _fill_departments(conn: Connection, source_id: UUID) -> None:
+    listed = conn.execute(
+        "select id, product_type, title, handle, department from products where source_id = %s and listed order by id",
+        (source_id,),
+    ).fetchall()
+    missing = [row for row in listed if not row[4]]
+    if not missing:
+        return
+    clothing = {
+        product_id for product_id, product_type, title, *_ in listed if departments.is_clothing(product_type, title)
+    }
+    store = departments.of_store([row[4] for row in listed if row[4] and row[0] in clothing])
+    filled = [
+        (department, product_id)
+        for product_id, product_type, title, handle, _ in missing
+        if (department := departments.named(product_type, title, handle) or (store if product_id in clothing else []))
+    ]
+    with conn.cursor() as cur:
+        cur.executemany("update products set department = %s where id = %s and department = '{}'", filled)
+
+
 def write_feed(
     conn: Connection,
     source_id: UUID,
@@ -205,7 +226,8 @@ def write_feed(
 
     Every product is upserted with `last_seen_at` at the run's time. It is listed only when valid and within
     `config.STORE_PRODUCT_CAP`: tagged products first, then in stock, then sold out, each in feed order. Price,
-    availability and listing update every run; a department the feed doesn't give keeps its stored value.
+    availability and listing update every run; a department the feed doesn't give keeps its stored value, and
+    a listed product that still has none gets one from the rules in `departments`, when they give one.
     Products not read keep their listing until `store_cap.enforce`.
 
     Only a complete read says anything about missing products: an available product missing from this complete
@@ -274,6 +296,7 @@ def write_feed(
                 changed += is_changed and not is_new
                 if not cur.nextset():
                     break
+        _fill_departments(conn, source_id)
         unavailable = 0
         if complete and previous_run is not None:
             unavailable = conn.execute(

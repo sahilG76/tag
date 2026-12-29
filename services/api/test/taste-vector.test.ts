@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { browseLeanMultiplier, tagEvent, topTaste } from "../src/taste.js";
+import { tagEvent, topTaste } from "../src/taste.js";
 import { mockProviders, type ProviderMock, testApp } from "./auth.js";
 import { testDb } from "./db.js";
 
@@ -13,22 +13,6 @@ describe("tagEvent", () => {
     ["friend_board", 1, "friendBoard"],
   ] as const)("reads a Tag from %s on %i boards as %s", (source, boards, event) => {
     expect(tagEvent(source, boards)).toBe(event);
-  });
-});
-
-describe("browseLeanMultiplier", () => {
-  it.each([
-    [0, 1.25],
-    [20, 1.125],
-    [80, 1.05],
-  ])("fades with %i lifetime Tags to %f", (tags, expected) => {
-    expect(browseLeanMultiplier(["women", "unisex"], ["women"], tags)).toBeCloseTo(expected, 10);
-  });
-
-  it("is 1 outside the lean and with no lean", () => {
-    expect(browseLeanMultiplier(["men"], ["women"], 0)).toBe(1);
-    expect(browseLeanMultiplier([], ["women"], 0)).toBe(1);
-    expect(browseLeanMultiplier(["men"], null, 0)).toBe(1);
   });
 });
 

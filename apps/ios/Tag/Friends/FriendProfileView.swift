@@ -8,6 +8,8 @@ struct FriendProfileView: View {
     @State private var model: FriendProfileModel
     @State private var confirmingUnfriend = false
     @AppStorage("layout.friendBoards") private var layout: GridLayout = .default
+    /// Whether the layout switch has scrolled off the page and floats in the navigation bar.
+    @State private var switchFloats = false
 
     /// Told when the profile can no longer be seen, including after Unfriend.
     private let becameUnavailable: () -> Void
@@ -28,13 +30,17 @@ struct FriendProfileView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 content
-                    .floatingHeader { header }
+                    .edgeToEdgePage()
             }
         }
         .background(Theme.colors.ground.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if model.phase != .notAvailable {
+                if switchFloats {
+                    ToolbarItem(placement: .topBarTrailing) { LayoutPicker(selection: $layout) }
+                        .sharedBackgroundVisibility(.hidden)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu("More", systemImage: "ellipsis") {
                         Button("Unfriend", systemImage: "person.badge.minus", role: .destructive) { confirmingUnfriend = true }
@@ -74,33 +80,41 @@ struct FriendProfileView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
-        .padding(.horizontal, Theme.Spacing.space6)
-        .padding(.vertical, Theme.Spacing.space3)
+        .padding(.horizontal, Theme.Spacing.space2)
+        .padding(.bottom, Theme.Spacing.space3)
     }
 
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .loading, .notAvailable:
-            BoardsPlaceholderGrid(layout: layout, controlsHeight: 62)
+            VStack(spacing: 0) {
+                header.padding(.horizontal, Theme.Spacing.space4)
+                BoardsPlaceholderGrid(layout: layout, controlsHeight: 62)
+            }
         case .failed:
-            ProfileMessage(title: "Couldn't load this profile", message: "Check your connection and try again.", actionTitle: "Retry") {
-                Task { await model.load() }
+            VStack(spacing: 0) {
+                header.padding(.horizontal, Theme.Spacing.space4)
+                ProfileMessage(title: "Couldn't load this profile", message: "Check your connection and try again.", actionTitle: "Retry") {
+                    Task { await model.load() }
+                }
             }
         case .loaded:
             ScrollView {
+                header
                 if model.boards.isEmpty {
                     ProfileMessage(
                         title: "No boards yet",
                         message: "When \(model.friend.firstName) shares a board, it shows up here.",
                         actionTitle: nil, action: nil
                     )
-                    .containerRelativeFrame(.vertical) { height, _ in height * 0.8 }
+                    .containerRelativeFrame(.vertical) { height, _ in height * 0.7 }
                 } else {
                     HStack {
                         Spacer()
                         LayoutPicker(selection: $layout)
+                            .handsOver(to: $switchFloats)
                     }
-                    .padding(.vertical, Theme.Spacing.space3)
+                    .padding(.bottom, Theme.Spacing.space3)
                     boards
                 }
             }

@@ -21,6 +21,12 @@ extension View {
         modifier(FloatingControls(rowHeight: 0, controls: EmptyView()))
     }
 
+    /// Floats a bar such as a search field over the top of a page that otherwise runs edge to edge.
+    func floatingBar(@ViewBuilder _ bar: () -> some View) -> some View {
+        edgeToEdgePage()
+            .safeAreaInset(edge: .top, spacing: 0, content: bar)
+    }
+
     /// Hands a control in the page over to its floating copy once it scrolls up to the floating controls, and back.
     ///
     /// Only one of the two is ever there to see, tap or read with VoiceOver.

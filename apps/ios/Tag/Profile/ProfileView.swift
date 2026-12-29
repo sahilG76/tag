@@ -301,6 +301,7 @@ struct ProfileScreen: View {
                         .accessibilityHint("Opens the board")
                     }
                 }
+                .padding(.horizontal, PhotoGrid.gap)
                 .padding(.bottom, 96)
             }
             .tagRefreshable { await boards.load() }
@@ -443,6 +444,7 @@ struct BoardsPlaceholderGrid: View {
                     }
                 }
             }
+            .padding(.horizontal, PhotoGrid.gap)
             .padding(.top, controlsHeight)
             .accessibilityElement()
             .accessibilityLabel("Loading your boards")

@@ -1,9 +1,9 @@
 import DesignTokens
 import SwiftUI
 
-/// The measurements every photo grid and row shares: rounded photos run to the screen's edges, a hairline apart.
+/// The measurements every photo grid and row shares: rounded photos a hairline apart, and the same hairline from the screen's edges.
 enum PhotoGrid {
-    /// The gap between photos next to each other.
+    /// The gap between photos next to each other, and between photos and the screen's edges.
     static let gap: CGFloat = 2
     /// The corners of a product photo in a grid.
     static let cardRadius = Theme.Radius.md

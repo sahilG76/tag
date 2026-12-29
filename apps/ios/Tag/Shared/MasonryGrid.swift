@@ -59,6 +59,7 @@ struct MasonryGrid<Item: Identifiable, Card: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .top)
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        .padding(.horizontal, PhotoGrid.gap)
     }
 
     private var columns: [[Item]] {

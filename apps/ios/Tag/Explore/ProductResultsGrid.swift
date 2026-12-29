@@ -37,7 +37,7 @@ final class GridPlace {
         return held == cards.first?.productID ? nil : held
     }
 
-    /// Lets go of the held product once the viewer scrolls.
+    /// Lets go of the held product once the viewer scrolls, or goes to the top by tapping the clock.
     func release() {
         held = nil
     }
@@ -88,6 +88,9 @@ struct ProductResultsGrid<Header: View>: View {
             }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting { place.release() }
+            }
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top <= 0 } action: { _, isAtTop in
+                if isAtTop { place.release() }
             }
             .onChange(of: layout) { old, _ in
                 guard let productID = place.hold(in: drawn(in: old)) else { return }

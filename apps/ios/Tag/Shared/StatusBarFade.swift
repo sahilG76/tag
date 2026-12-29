@@ -11,24 +11,6 @@ extension View {
             EdgeFade(reach: 0, stops: [0.8, 0.65, 0], start: .top, end: .bottom)
         }
     }
-
-    /// Darkens what runs behind the tab bar and the home indicator, so the bar's glass stays dark over light photos.
-    ///
-    /// Apply it to a tab's content.
-    func tabBarFade() -> some View {
-        overlay(alignment: .bottom) { TabBarFade() }
-    }
-}
-
-private struct TabBarFade: View {
-    @Environment(TabBarSlide.self) private var tabBar: TabBarSlide?
-
-    var body: some View {
-        let isAway = tabBar?.isAway ?? false
-        EdgeFade(reach: Theme.Spacing.space8, stops: [0.95, 0.9, 0], start: .bottom, end: .top)
-            .opacity(isAway ? 0 : 1)
-            .animation(.snappy(duration: 0.25), value: isAway)
-    }
 }
 
 /// A fade into the ground at one edge of the screen.

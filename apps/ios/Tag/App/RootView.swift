@@ -48,33 +48,28 @@ private struct Tabs: View {
             Tab("Friends", systemImage: "person.2", value: AppTab.friends) {
                 SentryTracedView("Friends") {
                     FriendsFeedView()
+                        .tint(Theme.colors.text)
                         .measuresToastFloor()
                         .onToastFloorChange { toastFloors[.friends] = $0 }
                 }
-                .tabBarFade()
-                .toolbarColorScheme(.dark, for: .tabBar)
             }
             Tab("Explore", systemImage: "safari", value: AppTab.explore) {
                 SentryTracedView("Explore") {
                     ExploreView()
+                        .tint(Theme.colors.text)
                         .measuresToastFloor()
                         .onToastFloorChange { toastFloors[.explore] = $0 }
                 }
-                .tabBarFade()
-                .toolbarColorScheme(.dark, for: .tabBar)
             }
             Tab("Profile", systemImage: "square.grid.2x2", value: AppTab.profile) {
                 SentryTracedView("Profile") {
                     ProfileView { selection = .explore }
+                        .tint(Theme.colors.text)
                         .measuresToastFloor()
                         .onToastFloorChange { toastFloors[.profile] = $0 }
                 }
-                .tabBarFade()
-                .toolbarColorScheme(.dark, for: .tabBar)
             }
         }
-        .slidingTabBar()
-        .tint(Theme.colors.text)
         .environment(tags)
         .environment(tags.boards)
         .environment(recentlyViewed)

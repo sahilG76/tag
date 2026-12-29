@@ -55,12 +55,11 @@ struct BoardView: View {
             Theme.colors.ground.ignoresSafeArea()
             content
         }
-        .edgeToEdgePage()
+        .edgeToEdgePage(hasTabBar: false)
         .measuresToastFloor()
         .safeAreaBar(edge: .bottom) { floatingButton }
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(model.isEditing)
-        .toolbarVisibility(.hidden, for: .tabBar)
         .toolbar { toolbar }
         .postingToasts(model.toast, to: tags)
         .task { await model.load() }

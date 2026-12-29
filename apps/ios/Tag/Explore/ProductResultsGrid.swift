@@ -72,6 +72,8 @@ struct ProductResultsGrid<Header: View>: View {
     @ViewBuilder let header: Header
 
     @State private var place = GridPlace()
+    /// Whether the cards are laid out. Before that, the end of the grid is on screen without anyone scrolling to it.
+    @State private var hasCards = false
 
     /// How many cards before the end the next page starts loading.
     private var loadAhead: Int { 8 }
@@ -120,6 +122,7 @@ struct ProductResultsGrid<Header: View>: View {
                     Task { await loadMore() }
                 }
             }
+            .onGeometryChange(for: Bool.self) { $0.size.height > 0 } action: { hasCards = $0 }
             if loadMoreFailed {
                 VStack(spacing: Theme.Spacing.space2) {
                     Text("Couldn't load more")
@@ -129,7 +132,7 @@ struct ProductResultsGrid<Header: View>: View {
                         .buttonStyle(.bordered)
                         .tint(Theme.colors.lavender)
                 }
-            } else if hasMore {
+            } else if hasMore, hasCards {
                 ProgressView()
                     .tint(Theme.colors.muted)
                     .frame(minHeight: 44)

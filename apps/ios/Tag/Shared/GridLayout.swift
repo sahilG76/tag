@@ -1,6 +1,16 @@
 import DesignTokens
 import SwiftUI
 
+/// The measurements every photo grid and row shares: photos run to the screen's edges, a hairline apart.
+enum PhotoGrid {
+    /// The gap between photos next to each other.
+    static let gap: CGFloat = 2
+    /// The space between a photo's edge and the text below it, which keeps text off the screen's edges.
+    static let textInset: CGFloat = 10
+    /// The space between the screen's edges and the titles and controls above a grid.
+    static let headerInset = Theme.Spacing.space4
+}
+
 /// How densely a grid of product cards is laid out: Compact, Default or Wide.
 enum GridLayout: String, CaseIterable, Identifiable, Sendable {
     case compact
@@ -47,14 +57,9 @@ enum GridLayout: String, CaseIterable, Identifiable, Sendable {
         self == .compact ? .compact : .regular
     }
 
-    /// The gap between columns.
-    var columnSpacing: CGFloat {
-        self == .compact ? Theme.Spacing.space2 : Theme.Spacing.space3
-    }
-
-    /// The gap between cards in a column.
+    /// The gap between cards in a column. Below a title it is wide enough for the title to belong to its own photo.
     var rowSpacing: CGFloat {
-        self == .compact ? Theme.Spacing.space2 : Theme.Spacing.space4
+        showsDetails ? Theme.Spacing.space6 : PhotoGrid.gap
     }
 
     /// The height of a card's title and price · store, used to balance columns before cards are measured.

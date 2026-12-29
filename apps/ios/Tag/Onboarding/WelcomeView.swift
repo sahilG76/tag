@@ -105,21 +105,19 @@ private struct StagedProfile: View {
     }
 
     private var photos: some View {
-        HStack(alignment: .top, spacing: 6) {
+        HStack(alignment: .top, spacing: PhotoGrid.gap) {
             ForEach(Self.columns.indices, id: \.self) { column in
-                VStack(spacing: 6) {
+                VStack(spacing: PhotoGrid.gap) {
                     ForEach(Self.columns[column].indices, id: \.self) { row in
                         let photo = Self.columns[column][row]
                         CoverPhoto(image: photo.image, cdnWidth: .compact)
                             .aspectRatio(1 / photo.boxRatio, contentMode: .fit)
-                            .clipShape(.rect(cornerRadius: 10))
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 10)
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .bottom) {
             LinearGradient(colors: [Theme.colors.ground.opacity(0), Theme.colors.ground], startPoint: .top, endPoint: .bottom)

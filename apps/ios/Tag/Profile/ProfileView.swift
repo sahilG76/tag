@@ -286,8 +286,9 @@ struct ProfileScreen: View {
                     top
                     boardsControls
                 }
+                .padding(.horizontal, PhotoGrid.headerInset)
                 LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: boardsLayout.columnSpacing, alignment: .top), count: boardsLayout.columns),
+                    columns: Array(repeating: GridItem(.flexible(), spacing: PhotoGrid.gap, alignment: .top), count: boardsLayout.columns),
                     spacing: boardsLayout.rowSpacing
                 ) {
                     ForEach(boards.boards) { board in
@@ -302,7 +303,6 @@ struct ProfileScreen: View {
                 }
                 .padding(.bottom, 96)
             }
-            .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
             .tagRefreshable { await boards.load() }
         }
     }
@@ -363,13 +363,11 @@ struct ProfileScreen: View {
                 ScrollView {
                     MasonryGrid(items: PlaceholderCard.all, layout: tagsLayout, aspectRatio: \.aspectRatio) { _ in
                         ProductPhoto(image: nil, cdnWidth: tagsLayout.cdnWidth)
-                            .clipShape(.rect(cornerRadius: Theme.Radius.md))
                     }
                     .padding(.top, 68)
                     .accessibilityElement()
                     .accessibilityLabel("Loading your Tags")
                 }
-                .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
                 .scrollDisabled(true)
             }
         case .failed:
@@ -398,6 +396,7 @@ struct ProfileScreen: View {
                     .padding(.top, Theme.Spacing.space3)
                     .padding(.bottom, Theme.Spacing.space1)
                 }
+                .padding(.horizontal, PhotoGrid.headerInset)
                 MasonryGrid(items: tags.tags, layout: tagsLayout, aspectRatio: { $0.product.image?.aspectRatio ?? ProductPhoto.fallbackAspectRatio }) { tag in
                     NavigationLink(value: tag.product) {
                         SavedTagCardView(product: tag.product, layout: tagsLayout, caption: tag.whereLabel)
@@ -409,7 +408,6 @@ struct ProfileScreen: View {
                 }
                 .padding(.bottom, 96)
             }
-            .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
             .tagRefreshable { await tags.load() }
         }
     }
@@ -429,18 +427,17 @@ struct BoardsPlaceholderGrid: View {
     var body: some View {
         ScrollView {
             LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: layout.columnSpacing, alignment: .top), count: layout.columns),
+                columns: Array(repeating: GridItem(.flexible(), spacing: PhotoGrid.gap, alignment: .top), count: layout.columns),
                 spacing: layout.rowSpacing
             ) {
                 ForEach(0..<6, id: \.self) { _ in
                     VStack(alignment: .leading, spacing: Theme.Spacing.space2) {
                         BoardCover(cover: [], layout: layout)
                             .frame(height: layout.coverHeight)
-                            .clipShape(.rect(cornerRadius: layout == .compact ? Theme.Radius.md : 16))
                         RoundedRectangle(cornerRadius: 4)
                             .fill(Theme.colors.surfaceRaised)
                             .frame(width: 90, height: 12)
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, PhotoGrid.textInset)
                     }
                 }
             }
@@ -448,7 +445,6 @@ struct BoardsPlaceholderGrid: View {
             .accessibilityElement()
             .accessibilityLabel("Loading your boards")
         }
-        .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
         .scrollDisabled(true)
     }
 }

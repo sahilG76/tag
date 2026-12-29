@@ -177,7 +177,7 @@ struct BoardView: View {
 
     private var grid: some View {
         ScrollView {
-            title
+            title.padding(.horizontal, Theme.Spacing.space3)
             HStack {
                 Text(model.hint)
                     .font(.custom(Theme.Typography.family, size: 13))
@@ -186,6 +186,7 @@ struct BoardView: View {
                 LayoutPicker(selection: $layout)
                     .handsOver(to: $switchFloats)
             }
+            .padding(.horizontal, Theme.Spacing.space3)
             .padding(.bottom, Theme.Spacing.space3)
             if model.isEditing {
                 EditableBoardGrid(model: model, layout: layout, drag: drag)
@@ -200,7 +201,6 @@ struct BoardView: View {
                 .padding(.bottom, Theme.Spacing.space8)
             }
         }
-        .contentMargins(.horizontal, Theme.Spacing.space3, for: .scrollContent)
         .modifier(EdgeScrolling(drag: drag, position: $scroll))
         .tagRefreshable { await model.load() }
         .animation(.snappy, value: model.items)
@@ -210,11 +210,9 @@ struct BoardView: View {
         ScrollView {
             MasonryGrid(items: PlaceholderCard.all, layout: layout, aspectRatio: \.aspectRatio) { _ in
                 ProductPhoto(image: nil, cdnWidth: layout.cdnWidth)
-                    .clipShape(.rect(cornerRadius: Theme.Radius.md))
             }
             .padding(.top, 46)
         }
-        .contentMargins(.horizontal, Theme.Spacing.space3, for: .scrollContent)
         .scrollDisabled(true)
         .accessibilityLabel("Loading")
     }

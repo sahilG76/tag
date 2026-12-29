@@ -100,7 +100,7 @@ struct FriendProfileView: View {
             }
         case .loaded:
             ScrollView {
-                header
+                header.padding(.horizontal, PhotoGrid.headerInset)
                 if model.boards.isEmpty {
                     ProfileMessage(
                         title: "No boards yet",
@@ -114,18 +114,18 @@ struct FriendProfileView: View {
                         LayoutPicker(selection: $layout)
                             .handsOver(to: $switchFloats)
                     }
+                    .padding(.horizontal, PhotoGrid.headerInset)
                     .padding(.bottom, Theme.Spacing.space3)
                     boards
                 }
             }
-            .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
             .tagRefreshable { await Task { await model.load() }.value }
         }
     }
 
     private var boards: some View {
         LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: layout.columnSpacing, alignment: .top), count: layout.columns),
+            columns: Array(repeating: GridItem(.flexible(), spacing: PhotoGrid.gap, alignment: .top), count: layout.columns),
             spacing: layout.rowSpacing
         ) {
             ForEach(model.boards) { board in

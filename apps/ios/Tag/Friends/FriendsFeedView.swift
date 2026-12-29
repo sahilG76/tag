@@ -375,10 +375,11 @@ private struct FeedPlaceholder: View {
                             RoundedRectangle(cornerRadius: 4).frame(width: 140, height: 12)
                         }
                         .frame(minHeight: 44)
+                        .padding(.leading, FeedLayout.margin)
                         ScrollView(.horizontal) {
-                            HStack(spacing: 10) {
+                            HStack(spacing: PhotoGrid.gap) {
                                 ForEach(0..<3, id: \.self) { _ in
-                                    RoundedRectangle(cornerRadius: FeedLayout.photoRadius)
+                                    Rectangle()
                                         .frame(width: FeedLayout.photoSize.width, height: FeedLayout.photoSize.height)
                                 }
                             }
@@ -388,7 +389,6 @@ private struct FeedPlaceholder: View {
                     .foregroundStyle(Theme.colors.surfaceRaised)
                 }
             }
-            .padding(.leading, FeedLayout.margin)
         }
         .scrollDisabled(true)
         .accessibilityElement(children: .ignore)

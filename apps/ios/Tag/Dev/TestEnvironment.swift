@@ -87,8 +87,7 @@ private struct TestEnvironmentModifier: ViewModifier {
             }
             .overlay(alignment: .top) {
                 if let name = shownBadge {
-                    TestBadge(name: name) { badgeDismissed = true }
-                        .offset(y: TestBadge.offset(safeAreaTop: safeAreaTop))
+                    TestBadge(name: name, safeAreaTop: safeAreaTop) { badgeDismissed = true }
                 }
             }
             .onGeometryChange(for: CGFloat.self, of: \.safeAreaInsets.top) { safeAreaTop = $0 }
@@ -111,22 +110,26 @@ private struct TestEnvironmentModifier: ViewModifier {
 
 /// The environment's name on a tiny capsule that hides when tapped.
 struct TestBadge: View {
-    private static let height: CGFloat = 16
+    private static let height: CGFloat = 14
     private static let touchHeight: CGFloat = 44
     private static let maxWidth: CGFloat = 140
 
     let name: String
+    let safeAreaTop: CGFloat
     let dismiss: () -> Void
 
-    /// Where the badge goes from the top of the safe area: in the gap under a Dynamic Island or notch, or just below a plain
-    /// status bar, which leaves no gap.
+    /// Where the capsule's bottom edge goes from the top of the safe area.
+    ///
+    /// Under a Dynamic Island or notch it sits in the gap above the page's controls. A plain status bar leaves no gap, so
+    /// there it sits inside the bar, beside the clock.
     ///
     /// - Parameter safeAreaTop: The height of the top safe area.
-    /// - Returns: The offset of the badge's touch area, which reaches up from the capsule, away from the page's controls.
-    static func offset(safeAreaTop: CGFloat) -> CGFloat {
-        let hasGap = safeAreaTop > 2 * height
-        return (hasGap ? 2 : height) - touchHeight
+    /// - Returns: The distance down from the top of the safe area, negative inside a plain status bar.
+    static func bottom(safeAreaTop: CGFloat) -> CGFloat {
+        hasGap(safeAreaTop) ? 4 : (height - safeAreaTop) / 2
     }
+
+    private static func hasGap(_ safeAreaTop: CGFloat) -> Bool { safeAreaTop > 2 * height }
 
     var body: some View {
         Button(action: dismiss) {
@@ -146,6 +149,11 @@ struct TestBadge: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Test environment, \(name)")
         .accessibilityHint("Hides this badge")
+        .containerRelativeFrame(.horizontal, alignment: Self.hasGap(safeAreaTop) ? .center : .trailing) { width, _ in
+            Self.hasGap(safeAreaTop) ? width : width * 0.84
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .offset(y: Self.bottom(safeAreaTop: safeAreaTop) - Self.touchHeight)
     }
 }
 

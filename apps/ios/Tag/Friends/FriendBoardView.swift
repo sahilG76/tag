@@ -7,6 +7,7 @@ import SwiftUI
 struct FriendBoardView: View {
     @State private var model: FriendBoardModel
     @AppStorage("layout.friendBoard") private var layout: GridLayout = .default
+    @Environment(\.dynamicTypeSize) private var textSize
     /// Whether the layout switch has scrolled off the page and floats in the navigation bar.
     @State private var switchFloats = false
 
@@ -64,7 +65,7 @@ struct FriendBoardView: View {
                 .font(Theme.Typography.caption.font)
                 .foregroundStyle(Theme.colors.muted)
         }
-        .lineLimit(2)
+        .lineLimit(textSize.isAccessibilitySize ? nil : 2)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
         .frame(maxWidth: .infinity, alignment: .leading)

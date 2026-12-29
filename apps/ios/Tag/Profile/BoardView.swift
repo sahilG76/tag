@@ -10,6 +10,7 @@ struct BoardView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var addingTags = false
     @State private var confirmingDelete = false
+    @Environment(\.dynamicTypeSize) private var textSize
     /// Whether the layout switch has scrolled off the page and floats in the navigation bar.
     @State private var switchFloats = false
     @AppStorage("layout.board") private var layout: GridLayout = .default
@@ -105,12 +106,16 @@ struct BoardView: View {
 
     /// The board's name and who sees it, with the ways to change that, scrolling with the page.
     private var title: some View {
-        HStack(spacing: Theme.Spacing.space2) {
+        let isLargeText = textSize.isAccessibilitySize
+        let row = isLargeText
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Spacing.space2))
+            : AnyLayout(HStackLayout(spacing: Theme.Spacing.space2))
+        return row {
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.board.name)
                     .font(.custom(Theme.Typography.family, size: 28).weight(.bold))
                     .foregroundStyle(Theme.colors.text)
-                    .lineLimit(2)
+                    .lineLimit(isLargeText ? nil : 2)
                 Text(model.headerSubtitle)
                     .font(Theme.Typography.caption.font)
                     .foregroundStyle(Theme.colors.muted)
@@ -119,30 +124,34 @@ struct BoardView: View {
             .accessibilityAddTraits(.isHeader)
             .frame(maxWidth: .infinity, alignment: .leading)
             if !model.isEditing, model.phase != .gone {
-                Button {
-                    Task { await model.toggleVisibility() }
-                } label: {
-                    Image(systemName: model.board.visibility.symbolName)
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(Theme.colors.text)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.circle)
-                        .glassControl(in: .circle)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(model.board.visibility.toggleAccessibilityLabel)
-                if let link = BoardLink.url(boardID: model.board.id) {
-                    ShareLink(item: link, subject: Text(model.board.name)) {
-                        Text("Share")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.colors.lavender)
-                    .foregroundStyle(Theme.colors.ink)
-                }
+                HStack(spacing: Theme.Spacing.space2) { sharing }
             }
         }
         .padding(.leading, Theme.Spacing.space1)
         .padding(.bottom, Theme.Spacing.space3)
+    }
+
+    @ViewBuilder private var sharing: some View {
+        Button {
+            Task { await model.toggleVisibility() }
+        } label: {
+            Image(systemName: model.board.visibility.symbolName)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(Theme.colors.text)
+                .frame(width: 44, height: 44)
+                .contentShape(.circle)
+                .glassControl(in: .circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(model.board.visibility.toggleAccessibilityLabel)
+        if let link = BoardLink.url(boardID: model.board.id) {
+            ShareLink(item: link, subject: Text(model.board.name)) {
+                Text("Share")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.colors.lavender)
+            .foregroundStyle(Theme.colors.ink)
+        }
     }
 
     /// A state that doesn't scroll, below the board's title.

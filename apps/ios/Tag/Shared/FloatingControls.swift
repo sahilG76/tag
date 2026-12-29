@@ -54,21 +54,29 @@ private enum FloatingControlsSpace {
     nonisolated static let name = "floatingControls"
 }
 
-/// The first row of a page with ``SwiftUI/View/floatingControls(rowHeight:_:)``: its title, which scrolls away, beside room for the controls.
+/// The first row of a page with ``SwiftUI/View/floatingControls(rowHeight:_:)``: its title, which scrolls away, beside room for the controls, or below it at the accessibility text sizes.
 struct TitleRow<Title: View, Controls: View>: View {
     var height: CGFloat = 44
     @ViewBuilder let title: Title
     /// The same controls that float over the page, for their width.
     @ViewBuilder let controls: Controls
 
+    @Environment(\.dynamicTypeSize) private var textSize
+
     var body: some View {
-        HStack(spacing: Theme.Spacing.space3) {
+        if textSize.isAccessibilitySize {
             title
                 .frame(maxWidth: .infinity, alignment: .leading)
-            controls
-                .hidden()
+                .padding(.top, height + Theme.Spacing.space2)
+        } else {
+            HStack(spacing: Theme.Spacing.space3) {
+                title
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                controls
+                    .hidden()
+            }
+            .frame(minHeight: height)
         }
-        .frame(minHeight: height)
     }
 }
 

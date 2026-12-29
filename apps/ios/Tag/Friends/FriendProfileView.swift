@@ -8,6 +8,7 @@ struct FriendProfileView: View {
     @State private var model: FriendProfileModel
     @State private var confirmingUnfriend = false
     @AppStorage("layout.friendBoards") private var layout: GridLayout = .default
+    @Environment(\.dynamicTypeSize) private var textSize
     /// Whether the layout switch has scrolled off the page and floats in the navigation bar.
     @State private var switchFloats = false
 
@@ -75,7 +76,7 @@ struct FriendProfileView: View {
                     .font(.custom(Theme.Typography.family, size: 13))
                     .foregroundStyle(Theme.colors.muted)
             }
-            .lineLimit(1)
+            .lineLimit(textSize.isAccessibilitySize ? nil : 1)
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)

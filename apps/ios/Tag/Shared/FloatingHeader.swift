@@ -4,7 +4,8 @@ import SwiftUI
 extension View {
     /// Floats a header over a scrolling page, which runs behind it up to the top edge of the screen.
     ///
-    /// The header slides away as the page scrolls down and comes back once it scrolls up a little or reaches the top.
+    /// The header slides away as the page scrolls down and comes back once it scrolls up a little or reaches the top. Inside
+    /// a `TabView` with ``slidingTabBar()``, the tab bar goes and comes back with it.
     /// It stays put while VoiceOver or Switch Control is on.
     ///
     /// - Parameter header: The page's title and controls.
@@ -45,7 +46,12 @@ struct HeaderSlide: Equatable {
 
     /// Finishes a slide the page stopped partway through, to whichever end is nearer.
     mutating func settle(headerHeight: CGFloat) {
-        hidden = hidden > headerHeight / 2 ? headerHeight : 0
+        if isAway(headerHeight: headerHeight) { hidden = headerHeight } else { show() }
+    }
+
+    /// Whether more than half of the header is out of view.
+    func isAway(headerHeight: CGFloat) -> Bool {
+        hidden > headerHeight / 2
     }
 
     /// Brings the whole header back.
@@ -58,11 +64,15 @@ struct HeaderSlide: Equatable {
 /// Holds the slide apart from the page, so scrolling redraws only the header.
 @MainActor @Observable private final class HeaderSlideModel {
     private(set) var slide = HeaderSlide()
+    /// How dark the fade behind the header is: clear at the top of the page, full once photos run behind it.
+    private(set) var fade: CGFloat = 0
     @ObservationIgnored var height: CGFloat = 0
     @ObservationIgnored var staysPut = false
     @ObservationIgnored private var byHand = false
 
     func scroll(to position: CGFloat) {
+        let newFade = min(1, max(0, position / Theme.Spacing.space4))
+        if newFade != fade { fade = newFade }
         guard !staysPut else { return }
         var next = slide
         next.scroll(to: position, headerHeight: height, byHand: byHand)
@@ -76,6 +86,8 @@ struct HeaderSlide: Equatable {
         next.settle(headerHeight: height)
         apply(next)
     }
+
+    var isAway: Bool { slide.isAway(headerHeight: height) }
 
     func show() {
         var next = slide
@@ -98,6 +110,7 @@ private struct FloatingHeader<Header: View>: ViewModifier {
 
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+    @Environment(TabBarSlide.self) private var tabBar: TabBarSlide?
     @State private var model = HeaderSlideModel()
 
     func body(content: Content) -> some View {
@@ -105,13 +118,19 @@ private struct FloatingHeader<Header: View>: ViewModifier {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onScrollPhaseChange { _, phase in model.change(to: phase) }
             .onScrollGeometryChange(for: CGFloat.self) { page in
-                let end = page.contentSize.height + page.contentInsets.bottom - page.containerSize.height
+                let end = page.contentSize.height + page.contentInsets.bottom - page.bounds.height
                 return min(page.contentOffset.y, end) + page.contentInsets.top
             } action: { _, position in
                 model.scroll(to: position)
             }
-            .scrollEdgeEffectStyle(.soft, for: .top)
-            .safeAreaBar(edge: .top, spacing: 0) { SlidingHeader(model: model, header: header) }
+            .scrollEdgeEffectHidden(true, for: .top)
+            .statusBarFade()
+            .safeAreaInset(edge: .top, spacing: 0) { SlidingHeader(model: model, tabBar: tabBar, header: header) }
+            .onAppear {
+                model.show()
+                tabBar?.isAway = false
+            }
+            .onDisappear { tabBar?.isAway = false }
             .onChange(of: voiceOver || switchControl, initial: true) { _, staysPut in
                 model.staysPut = staysPut
                 if staysPut { model.show() }
@@ -121,14 +140,35 @@ private struct FloatingHeader<Header: View>: ViewModifier {
 
 private struct SlidingHeader<Header: View>: View {
     let model: HeaderSlideModel
+    let tabBar: TabBarSlide?
     let header: Header
 
     var body: some View {
         let hidden = model.slide.hidden
         header
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { model.height = $0 }
+            .background { HeaderFade().opacity(model.fade) }
             .opacity(1 - hidden / max(model.height, 1))
             .offset(y: -hidden)
             .allowsHitTesting(hidden == 0)
+            .onChange(of: model.isAway) { _, isAway in tabBar?.isAway = isAway }
+    }
+}
+
+/// Keeps a header readable over any photo: even down to the header's last line, then soft.
+///
+/// The system's own scroll edge effect is lighter, and turns light over light photos under the app's light text.
+private struct HeaderFade: View {
+    /// Dark enough for muted text to reach 5.2:1 over a white photo.
+    private static let color = Theme.colors.ground.opacity(0.86)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Self.color.ignoresSafeArea(edges: .top)
+            LinearGradient(colors: [Self.color, Theme.colors.ground.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: Theme.Spacing.space6)
+        }
+        .padding(.bottom, -Theme.Spacing.space6)
+        .allowsHitTesting(false)
     }
 }

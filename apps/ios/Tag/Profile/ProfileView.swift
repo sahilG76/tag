@@ -48,6 +48,8 @@ struct ProfileScreen: View {
     @State private var naming = false
     @State private var editingProfile = false
     @State private var reordering = false
+    /// Whether the layout switch has scrolled off the page and floats beside Settings.
+    @State private var switchFloats = false
     @AppStorage("layout.boards") private var boardsLayout: GridLayout = .default
     @AppStorage("layout.tags") private var tagsLayout: GridLayout = .default
 
@@ -70,12 +72,16 @@ struct ProfileScreen: View {
                 case .tags: tagsSection
                 }
             }
-            .floatingHeader {
-                VStack(spacing: 0) {
-                    header
-                    navigationRow
+            .floatingControls(rowHeight: Self.headerHeight) {
+                HStack(spacing: Theme.Spacing.space2) {
+                    if switchFloats {
+                        LayoutPicker(selection: section == .boards ? $boardsLayout : $tagsLayout)
+                            .transition(.opacity)
+                    }
+                    settingsButton
                 }
             }
+            .onChange(of: section) { switchFloats = false }
             .background(Theme.colors.ground.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: BoardSummary.self) { board in
@@ -128,8 +134,27 @@ struct ProfileScreen: View {
 
     // MARK: - Header
 
+    private static let headerHeight: CGFloat = 56
+
+    /// What scrolls above either section: who you are, search, the section tabs and New board.
+    private var top: some View {
+        VStack(spacing: 0) {
+            header
+            navigationRow
+        }
+        .padding(.horizontal, -Theme.Spacing.space4)
+    }
+
+    /// A section that doesn't scroll, below the same top.
+    private func still(@ViewBuilder _ content: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            top.padding(.horizontal, Theme.Spacing.space4)
+            content()
+        }
+    }
+
     private var header: some View {
-        HStack(spacing: 14) {
+        TitleRow(height: Self.headerHeight) {
             if let profile = account.profile {
                 Button {
                     editingProfile = true
@@ -139,20 +164,26 @@ struct ProfileScreen: View {
                 .buttonStyle(.plain)
                 .accessibilityHint("Edit profile")
             }
-            Spacer(minLength: 0)
-            NavigationLink {
-                SettingsView()
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 20))
-                    .foregroundStyle(Theme.colors.text)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Settings")
+        } controls: {
+            settingsButton
         }
-        .frame(height: 56)
-        .padding(.horizontal, Theme.Spacing.space6)
+        .padding(.leading, Theme.Spacing.space6)
+        .padding(.trailing, Theme.Spacing.space4)
+    }
+
+    private var settingsButton: some View {
+        NavigationLink {
+            SettingsView()
+        } label: {
+            Image(systemName: "gearshape")
+                .font(.system(size: 18))
+                .foregroundStyle(Theme.colors.text)
+                .frame(width: 44, height: 44)
+                .contentShape(.circle)
+                .glassControl(in: .circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Settings")
     }
 
     private func identity(_ profile: AccountProfile) -> some View {
@@ -235,19 +266,26 @@ struct ProfileScreen: View {
     @ViewBuilder private var boardsSection: some View {
         switch boards.phase {
         case .loading:
-            BoardsPlaceholderGrid(layout: boardsLayout, controlsHeight: 68)
+            still { BoardsPlaceholderGrid(layout: boardsLayout, controlsHeight: 68) }
         case .failed:
-            ProfileMessage(title: "Couldn't load your boards", message: "Check your connection and try again.", actionTitle: "Retry") {
-                Task { await boards.load() }
+            still {
+                ProfileMessage(title: "Couldn't load your boards", message: "Check your connection and try again.", actionTitle: "Retry") {
+                    Task { await boards.load() }
+                }
             }
         case .loaded where boards.boards.isEmpty:
-            ViewThatFits(in: .vertical) {
-                emptyProfile
-                ScrollView { emptyProfile }
+            still {
+                ViewThatFits(in: .vertical) {
+                    emptyProfile
+                    ScrollView { emptyProfile }
+                }
             }
         case .loaded:
             ScrollView {
-                boardsControls
+                VStack(spacing: 0) {
+                    top
+                    boardsControls
+                }
                 LazyVGrid(
                     columns: Array(repeating: GridItem(.flexible(), spacing: boardsLayout.columnSpacing, alignment: .top), count: boardsLayout.columns),
                     spacing: boardsLayout.rowSpacing
@@ -309,6 +347,7 @@ struct ProfileScreen: View {
             }
             Spacer()
             LayoutPicker(selection: $boardsLayout)
+                .handsOver(to: $switchFloats, rowHeight: Self.headerHeight)
         }
         .frame(minHeight: 44)
         .padding(.top, Theme.Spacing.space3)
@@ -320,35 +359,45 @@ struct ProfileScreen: View {
     @ViewBuilder private var tagsSection: some View {
         switch tags.phase {
         case .loading:
-            ScrollView {
-                MasonryGrid(items: PlaceholderCard.all, layout: tagsLayout, aspectRatio: \.aspectRatio) { _ in
-                    ProductPhoto(image: nil, cdnWidth: tagsLayout.cdnWidth)
-                        .clipShape(.rect(cornerRadius: Theme.Radius.md))
+            still {
+                ScrollView {
+                    MasonryGrid(items: PlaceholderCard.all, layout: tagsLayout, aspectRatio: \.aspectRatio) { _ in
+                        ProductPhoto(image: nil, cdnWidth: tagsLayout.cdnWidth)
+                            .clipShape(.rect(cornerRadius: Theme.Radius.md))
+                    }
+                    .padding(.top, 68)
+                    .accessibilityElement()
+                    .accessibilityLabel("Loading your Tags")
                 }
-                .padding(.top, 68)
-                .accessibilityElement()
-                .accessibilityLabel("Loading your Tags")
+                .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
+                .scrollDisabled(true)
             }
-            .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
-            .scrollDisabled(true)
         case .failed:
-            ProfileMessage(title: "Couldn't load your Tags", message: "Check your connection and try again.", actionTitle: "Retry") {
-                Task { await tags.load() }
+            still {
+                ProfileMessage(title: "Couldn't load your Tags", message: "Check your connection and try again.", actionTitle: "Retry") {
+                    Task { await tags.load() }
+                }
             }
         case .loaded where tags.tags.isEmpty:
-            ProfileMessage(title: "Nothing saved yet", message: "Tag products in Explore and they show up here.", actionTitle: "Browse Explore", action: browseExplore)
+            still {
+                ProfileMessage(title: "Nothing saved yet", message: "Tag products in Explore and they show up here.", actionTitle: "Browse Explore", action: browseExplore)
+            }
         case .loaded:
             ScrollView {
-                HStack(spacing: Theme.Spacing.space2) {
-                    Text(tagsHint)
-                        .font(Theme.Typography.caption.font)
-                        .foregroundStyle(Theme.colors.muted)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    LayoutPicker(selection: $tagsLayout)
+                VStack(spacing: 0) {
+                    top
+                    HStack(spacing: Theme.Spacing.space2) {
+                        Text(tagsHint)
+                            .font(Theme.Typography.caption.font)
+                            .foregroundStyle(Theme.colors.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        LayoutPicker(selection: $tagsLayout)
+                            .handsOver(to: $switchFloats, rowHeight: Self.headerHeight)
+                    }
+                    .frame(minHeight: 44)
+                    .padding(.top, Theme.Spacing.space3)
+                    .padding(.bottom, Theme.Spacing.space1)
                 }
-                .frame(minHeight: 44)
-                .padding(.top, Theme.Spacing.space3)
-                .padding(.bottom, Theme.Spacing.space1)
                 MasonryGrid(items: tags.tags, layout: tagsLayout, aspectRatio: { $0.product.image?.aspectRatio ?? ProductPhoto.fallbackAspectRatio }) { tag in
                     NavigationLink(value: tag.product) {
                         SavedTagCardView(product: tag.product, layout: tagsLayout, caption: tag.whereLabel)

@@ -25,7 +25,7 @@ struct LayoutPicker: View {
             }
         }
         .padding(3)
-        .glassEffect(.regular, in: .capsule)
+        .glassControl(in: .capsule)
         .sensoryFeedback(.selection, trigger: selection)
     }
 }

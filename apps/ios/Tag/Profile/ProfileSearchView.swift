@@ -28,23 +28,9 @@ struct ProfileSearchView: View {
     }
 
     var body: some View {
-        ZStack {
-            Theme.colors.ground.ignoresSafeArea()
-            VStack(spacing: 0) {
-                HStack(spacing: Theme.Spacing.space3) {
-                    SearchBar(prompt: Self.prompt, text: $model.text, typing: $typing) { Task { await model.submit() } }
-                    Button("Cancel") { dismiss() }
-                        .buttonStyle(.plain)
-                        .font(.custom(Theme.Typography.family, size: 15).weight(.bold))
-                        .foregroundStyle(Theme.colors.text)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(.rect)
-                }
-                .padding(.horizontal, Theme.Spacing.space4)
-                .padding(.top, Theme.Spacing.space2)
-                content
-            }
-        }
+        content
+            .floatingHeader { header }
+            .background(Theme.colors.ground.ignoresSafeArea())
         .swipeBackWithHiddenBar()
         .onAppear {
             guard opened else {
@@ -55,6 +41,19 @@ struct ProfileSearchView: View {
             if model.phase != .start { Task { await model.refresh() } }
         }
         .onChange(of: tags.revision) { Task { await model.refresh() } }
+    }
+
+    private var header: some View {
+        HStack(spacing: Theme.Spacing.space3) {
+            SearchBar(prompt: Self.prompt, text: $model.text, typing: $typing) { Task { await model.submit() } }
+            Button("Cancel") { dismiss() }
+                .buttonStyle(.plain)
+                .font(.custom(Theme.Typography.family, size: 15).weight(.bold))
+                .foregroundStyle(Theme.colors.text)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
+        }
+        .padding(.horizontal, Theme.Spacing.space4)
     }
 
     @ViewBuilder private var content: some View {

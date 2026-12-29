@@ -10,6 +10,8 @@ struct BoardView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var addingTags = false
     @State private var confirmingDelete = false
+    /// Whether the layout switch has scrolled off the page and floats in the navigation bar.
+    @State private var switchFloats = false
     @AppStorage("layout.board") private var layout: GridLayout = .default
     @State private var drag = TagDrag()
     @State private var scroll = ScrollPosition()
@@ -53,6 +55,7 @@ struct BoardView: View {
             Theme.colors.ground.ignoresSafeArea()
             content
         }
+        .edgeToEdgePage()
         .measuresToastFloor()
         .safeAreaBar(edge: .bottom) { floatingButton }
         .navigationBarTitleDisplayMode(.inline)
@@ -84,35 +87,52 @@ struct BoardView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            VStack(spacing: 0) {
-                Text(model.board.name)
-                    .font(Theme.Typography.heading.font)
-                    .foregroundStyle(Theme.colors.text)
-                    .lineLimit(1)
-                Text(model.headerSubtitle)
-                    .font(Theme.Typography.caption.font)
-                    .foregroundStyle(Theme.colors.text)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-        }
         if model.isEditing {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Delete board", systemImage: "trash") { confirmingDelete = true }
                     .tint(Theme.colors.redText)
             }
         } else if model.phase != .gone {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            if switchFloats {
+                ToolbarItem(placement: .topBarTrailing) { LayoutPicker(selection: $layout) }
+                    .sharedBackgroundVisibility(.hidden)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button("Edit board", systemImage: "pencil") { model.isEditing = true }
                     .disabled(model.phase != .loaded)
-                Button(model.board.visibility.toggleAccessibilityLabel, systemImage: model.board.visibility.symbolName) {
-                    Task { await model.toggleVisibility() }
-                }
             }
-            if let link = BoardLink.url(boardID: model.board.id) {
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                ToolbarItem(placement: .topBarTrailing) {
+        }
+    }
+
+    /// The board's name and who sees it, with the ways to change that, scrolling with the page.
+    private var title: some View {
+        HStack(spacing: Theme.Spacing.space2) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(model.board.name)
+                    .font(.custom(Theme.Typography.family, size: 28).weight(.bold))
+                    .foregroundStyle(Theme.colors.text)
+                    .lineLimit(2)
+                Text(model.headerSubtitle)
+                    .font(Theme.Typography.caption.font)
+                    .foregroundStyle(Theme.colors.muted)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !model.isEditing, model.phase != .gone {
+                Button {
+                    Task { await model.toggleVisibility() }
+                } label: {
+                    Image(systemName: model.board.visibility.symbolName)
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(Theme.colors.text)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.circle)
+                        .glassControl(in: .circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.board.visibility.toggleAccessibilityLabel)
+                if let link = BoardLink.url(boardID: model.board.id) {
                     ShareLink(item: link, subject: Text(model.board.name)) {
                         Text("Share")
                     }
@@ -122,21 +142,34 @@ struct BoardView: View {
                 }
             }
         }
+        .padding(.leading, Theme.Spacing.space1)
+        .padding(.bottom, Theme.Spacing.space3)
+    }
+
+    /// A state that doesn't scroll, below the board's title.
+    private func still(@ViewBuilder _ content: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            title.padding(.horizontal, Theme.Spacing.space3)
+            content()
+                .frame(maxHeight: .infinity)
+        }
     }
 
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .loading where model.items.isEmpty:
-            loadingGrid
+            still { loadingGrid }
         case .failed:
-            ProfileMessage(title: "Couldn't load this board", message: "Check your connection and try again.", actionTitle: "Retry") {
-                Task { await model.load() }
+            still {
+                ProfileMessage(title: "Couldn't load this board", message: "Check your connection and try again.", actionTitle: "Retry") {
+                    Task { await model.load() }
+                }
             }
         case .gone:
             ProfileMessage(title: "This board is no longer available", message: "It may have been deleted.", actionTitle: nil, action: nil)
         default:
             if model.items.isEmpty {
-                EmptyBoardCard { addingTags = true }
+                still { EmptyBoardCard { addingTags = true } }
             } else {
                 grid
             }
@@ -145,12 +178,14 @@ struct BoardView: View {
 
     private var grid: some View {
         ScrollView {
+            title
             HStack {
                 Text(model.hint)
                     .font(.custom(Theme.Typography.family, size: 13))
                     .foregroundStyle(Theme.colors.muted)
                 Spacer()
                 LayoutPicker(selection: $layout)
+                    .handsOver(to: $switchFloats)
             }
             .padding(.bottom, Theme.Spacing.space3)
             if model.isEditing {

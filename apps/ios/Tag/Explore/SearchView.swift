@@ -22,24 +22,15 @@ struct SearchView: View {
     }
 
     var body: some View {
-        ZStack {
-            Theme.colors.ground.ignoresSafeArea()
-            VStack(spacing: 0) {
-                HStack(spacing: Theme.Spacing.space2) {
-                    backButton
-                    SearchBar(prompt: "Search products", text: $model.text, typing: $typing) { Task { await model.submit() } }
-                }
-                .padding(.leading, Theme.Spacing.space2)
-                .padding(.trailing, Theme.Spacing.space4)
-                .padding(.top, Theme.Spacing.space2)
-                if model.phase == .start {
-                    startList
-                } else {
-                    chips
-                    results
-                }
+        Group {
+            if model.phase == .start {
+                startList
+            } else {
+                results
             }
         }
+        .floatingHeader { header }
+        .background(Theme.colors.ground.ignoresSafeArea())
         .swipeBackWithHiddenBar()
         .sheet(isPresented: $filtering, onDismiss: { Task { await model.apply(draft) } }) {
             FiltersSheet(
@@ -54,6 +45,18 @@ struct SearchView: View {
         .task { await model.loadSuggestions() }
         .onAppear {
             if model.phase == .start { typing = true }
+        }
+    }
+
+    private var header: some View {
+        VStack(spacing: Theme.Spacing.space3) {
+            HStack(spacing: Theme.Spacing.space2) {
+                backButton
+                SearchBar(prompt: "Search products", text: $model.text, typing: $typing) { Task { await model.submit() } }
+            }
+            .padding(.leading, Theme.Spacing.space2)
+            .padding(.trailing, Theme.Spacing.space4)
+            if model.phase != .start { chips }
         }
     }
 
@@ -176,7 +179,6 @@ struct SearchView: View {
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .padding(.top, Theme.Spacing.space3)
     }
 
     private var filtersChip: some View {

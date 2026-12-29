@@ -79,8 +79,10 @@ struct ProductResultsGrid<Header: View>: View {
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                header
-                cards
+                VStack(spacing: 0) {
+                    header
+                    cards
+                }
             }
             .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
             .onScrollPhaseChange { _, phase in
@@ -151,25 +153,6 @@ struct ProductResultsGrid<Header: View>: View {
 
     private func countView(_ card: GridPlace.Card) {
         if let ranking = card.ranking { viewed(card.productID, ranking) }
-    }
-}
-
-extension ProductResultsGrid where Header == EmptyView {
-    /// A grid with nothing above its cards.
-    init(
-        products: [ProductCard],
-        layout: GridLayout,
-        source: TagSource,
-        hasMore: Bool,
-        loadMoreFailed: Bool,
-        loadMore: @escaping () async -> Void,
-        ranking: @escaping (ProductCard) -> String? = { _ in nil },
-        viewed: @escaping (_ productID: String, _ ranking: String) -> Void = { _, _ in }
-    ) {
-        self.init(
-            products: products, layout: layout, source: source, hasMore: hasMore, loadMoreFailed: loadMoreFailed,
-            loadMore: loadMore, ranking: ranking, viewed: viewed, header: { EmptyView() }
-        )
     }
 }
 

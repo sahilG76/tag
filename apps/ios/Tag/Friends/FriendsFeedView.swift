@@ -50,7 +50,7 @@ struct FriendsScreen: View {
     var body: some View {
         NavigationStack(path: $path) {
             content
-                .floatingHeader { header }
+                .floatingControls { friendsButton }
                 .background(Theme.colors.ground.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: FriendsRoute.self, destination: destination)
@@ -114,18 +114,19 @@ struct FriendsScreen: View {
         Task { await friends.forget(friendID: friend.id) }
     }
 
-    private var header: some View {
-        HStack(spacing: Theme.Spacing.space2) {
+    private var title: some View {
+        TitleRow {
             Text("Friends")
                 .font(.custom(Theme.Typography.family, size: 28).weight(.bold))
                 .foregroundStyle(Theme.colors.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
+        } controls: {
             friendsButton
         }
-        .frame(minHeight: 44)
         .padding(.leading, FeedLayout.margin)
-        .padding(.trailing, Theme.Spacing.space3)
+        .padding(.trailing, Theme.Spacing.space4)
         .padding(.bottom, Theme.Spacing.space3)
     }
 
@@ -148,7 +149,7 @@ struct FriendsScreen: View {
                 .padding(.horizontal, Theme.Spacing.space2)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(.capsule)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassControl(in: .capsule)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
@@ -166,13 +167,20 @@ struct FriendsScreen: View {
     @ViewBuilder private var content: some View {
         switch feed.phase {
         case .loading:
-            FeedPlaceholder()
+            VStack(spacing: 0) {
+                title
+                FeedPlaceholder()
+            }
         case .failed:
-            ProfileMessage(title: "Couldn't load your feed", message: "Check your connection and try again.", actionTitle: "Retry") {
-                Task { await feed.refresh() }
+            VStack(spacing: 0) {
+                title
+                ProfileMessage(title: "Couldn't load your feed", message: "Check your connection and try again.", actionTitle: "Retry") {
+                    Task { await feed.refresh() }
+                }
             }
         case .loaded:
             ScrollView {
+                title
                 if !feed.cards.isEmpty {
                     cards
                 } else if feed.hasFriends {
@@ -182,7 +190,7 @@ struct FriendsScreen: View {
                         actionTitle: nil, action: nil
                     )
                     .padding(.horizontal, Theme.Spacing.space4)
-                    .containerRelativeFrame(.vertical)
+                    .containerRelativeFrame(.vertical) { height, _ in height * 0.8 }
                 } else {
                     VStack(spacing: 14) {
                         QuietFeedCard(username: account.profile?.username)

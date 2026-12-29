@@ -238,7 +238,6 @@ struct SearchView: View {
                 loadMore: { await model.loadMore() }
             ) {
                 chips
-                    .padding(.horizontal, -Theme.Spacing.space4)
                 HStack(spacing: Theme.Spacing.space2) {
                     Text(summary)
                         .font(Theme.Typography.caption.font)
@@ -247,6 +246,7 @@ struct SearchView: View {
                     LayoutPicker(selection: $layout)
                 }
                 .padding(.leading, 4)
+                .padding(.horizontal, PhotoGrid.headerInset)
                 .padding(.vertical, Theme.Spacing.space2)
             }
             .scrollDismissesKeyboard(.immediately)

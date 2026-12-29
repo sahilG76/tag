@@ -68,7 +68,7 @@ struct ProductResultsGrid<Header: View>: View {
     var ranking: (ProductCard) -> String? = { _ in nil }
     /// Told each product whose card is at least half on screen and its ranking, again when the ranking changes.
     var viewed: (_ productID: String, _ ranking: String) -> Void = { _, _ in }
-    /// What scrolls above the cards.
+    /// What scrolls above the cards, from one screen edge to the other.
     @ViewBuilder let header: Header
 
     @State private var place = GridPlace()
@@ -84,7 +84,6 @@ struct ProductResultsGrid<Header: View>: View {
                     cards
                 }
             }
-            .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting { place.release() }
             }
@@ -163,13 +162,11 @@ struct ProductGridPlaceholder: View {
     var body: some View {
         ScrollView {
             MasonryGrid(items: PlaceholderCard.all, layout: layout, aspectRatio: \.aspectRatio) { placeholder in
-                RoundedRectangle(cornerRadius: Theme.Radius.md)
-                    .fill(Theme.colors.surfaceRaised)
+                Theme.colors.surfaceRaised
                     .aspectRatio(placeholder.aspectRatio, contentMode: .fit)
                     .padding(.bottom, layout.estimatedDetailsHeight)
             }
         }
-        .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
         .scrollDisabled(true)
         .accessibilityElement(children: .ignore)
     }

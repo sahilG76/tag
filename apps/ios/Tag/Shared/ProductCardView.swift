@@ -19,7 +19,6 @@ struct ProductCardView: View {
                     TagButton(product: product, size: layout.tagButtonSize, source: source)
                         .padding(layout.tagButtonSize.inset)
                 }
-                .clipShape(.rect(cornerRadius: Theme.Radius.md))
             if layout.showsDetails {
                 details
             }
@@ -58,7 +57,7 @@ struct ProductCardView: View {
             }
         }
         .lineLimit(1)
-        .padding(.horizontal, 2)
+        .padding(.horizontal, PhotoGrid.textInset)
     }
 }
 
@@ -68,7 +67,7 @@ struct ProductCardView: View {
         image: ProductImage(key: "p/a", width: 1080, height: 1350, blurhash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj"),
         available: true
     )
-    HStack(alignment: .top, spacing: 12) {
+    HStack(alignment: .top, spacing: PhotoGrid.gap) {
         ProductCardView(product: product, layout: .default, source: .explore)
         ProductCardView(product: product, layout: .compact, source: .explore)
     }

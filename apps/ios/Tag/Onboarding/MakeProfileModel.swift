@@ -35,6 +35,22 @@ final class MakeProfileModel {
         }
     }
 
+    /// Why a picked photo wasn't uploaded.
+    enum PhotoFailure: Equatable {
+        /// The picked file isn't an image the app can read.
+        case unreadable
+        /// The API or the images bucket didn't take the upload, or the connection failed.
+        case uploadFailed
+
+        /// Red inline copy under the photo.
+        var message: String {
+            switch self {
+            case .unreadable: "Couldn't read that photo. Try another."
+            case .uploadFailed: "Couldn't upload your photo. Try again."
+            }
+        }
+    }
+
     /// A photo uploaded to the images bucket, ready to save with the profile.
     struct UploadedPhoto: Equatable {
         let image: UIImage
@@ -51,8 +67,6 @@ final class MakeProfileModel {
     static let loadFailedMessage = "Couldn't load your profile. Try again."
     /// Red inline copy when saving fails.
     static let saveFailedMessage = "Couldn't save your profile. Try again."
-    /// Red inline copy when the photo can't be read or uploaded.
-    static let photoFailedMessage = "Couldn't upload that photo. Try another."
     /// Red inline copy under a name that is too long.
     static let nameTooLongMessage = "Names can be up to \(nameLimit) characters."
     /// Red inline copy under pronouns that are too long.
@@ -67,10 +81,12 @@ final class MakeProfileModel {
     private(set) var usernameStatus: UsernameStatus = .empty
     /// The photo that saves with the profile. A failed later pick leaves it as it is.
     private(set) var photo: UploadedPhoto?
+    /// The key of the photo already on the profile, when coming back to this step.
+    private(set) var savedPhotoKey: String?
     /// A picked photo still uploading.
     private(set) var uploadingPhoto: UIImage?
-    /// The last pick couldn't be read or uploaded.
-    private(set) var photoFailed = false
+    /// Why the last pick failed, or `nil` when it didn't.
+    private(set) var photoFailure: PhotoFailure?
     private(set) var isSaving = false
     private(set) var saveError: String?
 
@@ -113,6 +129,9 @@ final class MakeProfileModel {
     /// The photo the circle shows: the one uploading, else the one uploaded.
     var shownPhoto: UIImage? { uploadingPhoto ?? photo?.image }
 
+    /// The circle shows a photo: one uploading, uploaded or already on the profile.
+    var hasPhoto: Bool { shownPhoto != nil || savedPhotoKey != nil }
+
     /// Continue is enabled: a name, an available username, lengths the API accepts, no upload running and nothing saving.
     var canContinue: Bool {
         !isSaving && !trimmedName.isEmpty && !nameTooLong && !pronounsTooLong
@@ -126,13 +145,14 @@ final class MakeProfileModel {
         (3...20).contains(username.count) && username.allSatisfy { $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "." || $0 == "_") }
     }
 
-    /// Prefills the name, and the username and pronouns when resuming.
+    /// Prefills the name, and the username, pronouns and photo when resuming.
     func load() async {
         isLoading = true
         loadFailed = false
         do {
             let profile = try await backend.profile()
             savedPronouns = profile.pronouns
+            savedPhotoKey = profile.photoKey
             if name.isEmpty { name = profile.name }
             if username.isEmpty, let existing = profile.username { username = existing }
             if pronouns.isEmpty, let existing = profile.pronouns { pronouns = existing }
@@ -187,9 +207,9 @@ final class MakeProfileModel {
     ///
     /// - Parameter data: The picked photo's data, in any format UIKit reads, or `nil` when it couldn't be read.
     func pickPhoto(_ data: Data?) async {
-        photoFailed = false
+        photoFailure = nil
         guard let data, let image = UIImage(data: data), let jpeg = Self.jpeg(from: image) else {
-            photoFailed = true
+            photoFailure = .unreadable
             return
         }
         uploadingPhoto = image
@@ -204,7 +224,7 @@ final class MakeProfileModel {
         if let key {
             photo = UploadedPhoto(image: image, key: key)
         } else {
-            photoFailed = true
+            photoFailure = .uploadFailed
         }
     }
 
@@ -240,6 +260,7 @@ final class MakeProfileModel {
             return false
         }
         savedPronouns = trimmedPronouns.isEmpty ? nil : trimmedPronouns
+        if let photo { ProfileAvatar.remember(photo.image, photoKey: photo.key) }
         capture(.onboardingStepCompleted, ["step": "profile"])
         return true
     }

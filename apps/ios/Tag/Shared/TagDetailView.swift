@@ -45,10 +45,12 @@ struct TagDetailView: View {
                         .padding(.bottom, Theme.Spacing.space8)
                 }
             }
+            .scrollEdgeEffectHidden(true, for: .top)
             .ignoresSafeArea(edges: .top)
+            .overlay(alignment: .top) { statusBarFade(height: screen.safeAreaInsets.top) }
         }
         .background(Theme.colors.ground)
-        .safeAreaInset(edge: .bottom) { viewAtStore }
+        .safeAreaBar(edge: .bottom) { viewAtStore }
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarVisibility(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
@@ -65,6 +67,14 @@ struct TagDetailView: View {
         .fullScreenCover(item: $storePage) { SafariView(url: $0.url).ignoresSafeArea() }
     }
 
+    /// Keeps the clock and Back readable over any photo. The system's own fade turns light over light photos, under a white clock.
+    private func statusBarFade(height: CGFloat) -> some View {
+        LinearGradient(colors: [Theme.colors.ground.opacity(0.75), Theme.colors.ground.opacity(0)], startPoint: .top, endPoint: .bottom)
+            .frame(height: height)
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+    }
+
     private var detail: ProductDetail? {
         if case .loaded(let detail) = model.phase { detail } else { nil }
     }
@@ -77,16 +87,13 @@ struct TagDetailView: View {
         if images.count > 1 {
             TabView {
                 ForEach(images, id: \.key) { image in
-                    ProductPhoto(image: image, cdnWidth: .detail)
-                        .frame(maxHeight: .infinity, alignment: .center)
+                    ExtendedProductPhoto(image: image, cdnWidth: .detail)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
             .background(Theme.colors.surfaceRaised)
         } else {
-            ProductPhoto(image: images.first, cdnWidth: .detail)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Theme.colors.surfaceRaised)
+            ExtendedProductPhoto(image: images.first, cdnWidth: .detail)
         }
     }
 

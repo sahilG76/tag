@@ -98,4 +98,53 @@ import Testing
         #expect(sent.context?["error"]?["urls"] as? [String] == ["https://api.tag.example/v1/search"])
         #expect(sent.context?["error"]?["http.query"] == nil)
     }
+
+    @Test func scrubsABreadcrumbOffTheMainThread() async throws {
+        let hook = try #require(options.beforeBreadcrumb)
+        let crumb = Breadcrumb(level: .info, category: "http")
+        crumb.message = "GET https://api.tag.example/v1/search?q=linen"
+
+        let sent = try #require(await callOffTheMainThread(hook, with: crumb))
+
+        #expect(sent.message == "GET https://api.tag.example/v1/search")
+    }
+
+    @Test func scrubsASpanOffTheMainThread() async throws {
+        let hook = try #require(options.beforeSendSpan)
+        let span = SentrySDK.startTransaction(
+            transactionContext: TransactionContext(name: "Profile", operation: "test", sampled: .yes, sampleRate: nil, sampleRand: nil)
+        )
+        span.spanDescription = "GET https://api.tag.example/v1/users/ava?q=linen"
+
+        let sent = try #require(await callOffTheMainThread(hook, with: span))
+
+        #expect(sent.spanDescription == "GET https://api.tag.example/v1/users/{username}")
+    }
+
+    @Test func scrubsAnEventOffTheMainThread() async throws {
+        let hook = try #require(options.beforeSend)
+        let event = Event(level: .error)
+        event.transaction = "GET /v1/users/ava?q=linen"
+
+        let sent = try #require(await callOffTheMainThread(hook, with: event))
+
+        #expect(sent.transaction == "GET /v1/users/{username}")
+    }
+}
+
+/// Calls a hook from a background queue, as Sentry does.
+///
+/// - Parameters:
+///   - hook: The hook given to Sentry.
+///   - value: What Sentry passes to it.
+/// - Returns: What the hook returns.
+private func callOffTheMainThread<Value>(_ hook: @escaping (Value) -> Value?, with value: Value) async -> Value? {
+    nonisolated(unsafe) let hook = hook
+    nonisolated(unsafe) let value = value
+    return await withCheckedContinuation { continuation in
+        DispatchQueue.global().async { @Sendable in
+            nonisolated(unsafe) let result = hook(value)
+            continuation.resume(returning: result)
+        }
+    }
 }

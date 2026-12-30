@@ -40,7 +40,15 @@ def _store(
     return handle
 
 
+def _full_page_only(request: httpx.Request) -> httpx.Response:
+    if request.url.path != "/products.json":
+        return httpx.Response(404)
+    full_page = request.url.params.get("limit") == str(shopify.PAGE_SIZE)
+    return httpx.Response(200, json=PRODUCTS if full_page else {"products": []})
+
+
 STORES: dict[str, Handler] = {
+    "fullpage.example.com": _full_page_only,
     "named.example.com": _store(httpx.Response(200, json=PRODUCTS), httpx.Response(200, json={"name": " Named Co "})),
     "titled.example.com": _store(
         httpx.Response(200, json=PRODUCTS),
@@ -114,6 +122,7 @@ def test_parse_refuses_more_than_the_limit() -> None:
         ("named.example.com", Outcome.ADDED, "Named Co"),
         ("titled.example.com", Outcome.ADDED, "Titled & Co"),
         ("plain.example.com", Outcome.ADDED, None),
+        ("fullpage.example.com", Outcome.ADDED, None),
         ("empty.example.com", Outcome.NO_FEED, None),
         ("html.example.com", Outcome.NO_FEED, None),
         ("missing.example.com", Outcome.NO_FEED, None),

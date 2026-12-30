@@ -45,11 +45,13 @@ struct TagDetailView: View {
                         .padding(.bottom, Theme.Spacing.space8)
                 }
             }
+            .scrollEdgeEffectHidden(true, for: .top)
             .ignoresSafeArea(edges: .top)
+            .statusBarFade()
         }
         .background(Theme.colors.ground)
         .measuresToastFloor()
-        .safeAreaInset(edge: .bottom) { viewAtStore }
+        .safeAreaBar(edge: .bottom) { viewAtStore }
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarVisibility(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
@@ -78,16 +80,13 @@ struct TagDetailView: View {
         if images.count > 1 {
             TabView {
                 ForEach(images, id: \.key) { image in
-                    ProductPhoto(image: image, cdnWidth: .detail)
-                        .frame(maxHeight: .infinity, alignment: .center)
+                    ExtendedProductPhoto(image: image, cdnWidth: .detail)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
             .background(Theme.colors.surfaceRaised)
         } else {
-            ProductPhoto(image: images.first, cdnWidth: .detail)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Theme.colors.surfaceRaised)
+            ExtendedProductPhoto(image: images.first, cdnWidth: .detail)
         }
     }
 

@@ -3,7 +3,9 @@ import SwiftUI
 
 /// The confirm sheet for deleting something: what it deletes, a red button that waits while the delete runs, its error,
 /// and Cancel. The sheet is as tall as its content, and scrolls when that is taller than the screen.
-struct DestructiveConfirmSheet: View {
+///
+/// A `check` between the message and the red button asks for something more before `canConfirm` turns the button on.
+struct DestructiveConfirmSheet<Check: View>: View {
     let title: String
     let message: String
     /// The red button's title, e.g. `Delete board`.
@@ -12,7 +14,10 @@ struct DestructiveConfirmSheet: View {
     let isWorking: Bool
     /// Why the last try failed, or `nil`.
     let error: String?
+    /// Whether the red button is on.
+    var canConfirm = true
     let confirm: () -> Void
+    @ViewBuilder var check: Check
 
     @Environment(\.dismiss) private var dismiss
     @State private var contentHeight: CGFloat = 280
@@ -40,6 +45,8 @@ struct DestructiveConfirmSheet: View {
                 .font(Theme.Typography.body.font)
                 .foregroundStyle(Theme.colors.muted)
                 .multilineTextAlignment(.center)
+            check
+                .disabled(isWorking)
             Button(action: confirm) {
                 ZStack {
                     Text(actionTitle).opacity(isWorking ? 0 : 1)
@@ -52,7 +59,8 @@ struct DestructiveConfirmSheet: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(isWorking)
+            .disabled(isWorking || !canConfirm)
+            .opacity(canConfirm ? 1 : 0.5)
             .padding(.top, Theme.Spacing.space2)
             if let error {
                 Text(error)
@@ -68,5 +76,18 @@ struct DestructiveConfirmSheet: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(Theme.Spacing.space6)
         .frame(maxWidth: .infinity)
+    }
+}
+
+extension DestructiveConfirmSheet where Check == EmptyView {
+    /// A confirm sheet with nothing more to check: its red button is on from the start.
+    init(
+        title: String, message: String, actionTitle: String, isWorking: Bool, error: String?, confirm: @escaping () -> Void
+    ) {
+        self.init(
+            title: title, message: message, actionTitle: actionTitle, isWorking: isWorking, error: error, confirm: confirm
+        ) {
+            EmptyView()
+        }
     }
 }

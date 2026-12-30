@@ -203,12 +203,15 @@ final class MakeProfileModel {
         await checkUsername()
     }
 
-    /// Shrinks a picked photo to a JPEG and uploads it. If it fails, the photo uploaded before stays.
+    /// Says the picked file isn't a photo the app can read. The photo uploaded before stays.
+    func photoUnreadable() { photoFailure = .unreadable }
+
+    /// Uploads the square chosen in Move and Scale. If it fails, the photo uploaded before stays.
     ///
-    /// - Parameter data: The picked photo's data, in any format UIKit reads, or `nil` when it couldn't be read.
-    func pickPhoto(_ data: Data?) async {
+    /// - Parameter image: The square, from ``PhotoCrop/cut(_:from:)``.
+    func pickPhoto(_ image: UIImage) async {
         photoFailure = nil
-        guard let data, let image = UIImage(data: data), let jpeg = Self.jpeg(from: image) else {
+        guard let jpeg = Self.jpeg(from: image) else {
             photoFailure = .unreadable
             return
         }
@@ -270,16 +273,8 @@ final class MakeProfileModel {
         return savedPronouns == nil ? .keep : .clear
     }
 
-    /// Shrinks a photo to what profiles need: a JPEG at most 1080 px on its longest side.
+    /// A chosen square as the JPEG that is uploaded.
     ///
-    /// - Parameter image: The picked photo.
-    static func jpeg(from image: UIImage) -> Data? {
-        let longest = max(image.size.width, image.size.height)
-        let scale = min(1, 1080 / max(longest, 1))
-        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1
-        let resized = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
-        return resized.jpegData(compressionQuality: 0.85)
-    }
+    /// - Parameter image: The square, from ``PhotoCrop/cut(_:from:)``.
+    static func jpeg(from image: UIImage) -> Data? { image.jpegData(compressionQuality: 0.85) }
 }

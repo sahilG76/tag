@@ -12,7 +12,7 @@ struct FeedCardView: View {
         VStack(spacing: 10) {
             header
             ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: PhotoGrid.gap) {
                     ForEach(card.items) { item in
                         NavigationLink(value: FriendsRoute.product(item.product, from: FriendContext(friend: card.friend, board: item.board))) {
                             FeedProductView(product: item.product)
@@ -21,7 +21,6 @@ struct FeedCardView: View {
                     }
                 }
             }
-            .contentMargins(.horizontal, FeedLayout.margin, for: .scrollContent)
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
@@ -69,11 +68,10 @@ struct FeedCardView: View {
 
 /// The Friends feed's measurements, shared by its cards and their placeholder.
 enum FeedLayout {
-    /// The gap between the screen's edges and the feed. Rows of products scroll through it.
+    /// The gap between the screen's edges and each card's heading. Rows of products run to the edges.
     static let margin: CGFloat = 20
     static let cardSpacing: CGFloat = 24
     static let photoSize = CGSize(width: 160, height: 200)
-    static let photoRadius: CGFloat = 14
 }
 
 /// A product on a feed card: its photo, cropped to the row's height, with a small Tag button, then its title and price.
@@ -90,7 +88,7 @@ private struct FeedProductView: View {
                     TagButton(product: product, size: .feed, source: .feed)
                         .padding(TagButton.Size.feed.inset)
                 }
-                .clipShape(.rect(cornerRadius: FeedLayout.photoRadius))
+                .clipShape(.rect(cornerRadius: PhotoGrid.feedRadius))
                 .padding(.bottom, 6)
             Group {
                 Text(product.title)
@@ -103,7 +101,7 @@ private struct FeedProductView: View {
                 }
             }
             .lineLimit(1)
-            .padding(.horizontal, 2)
+            .padding(.horizontal, PhotoGrid.textInset)
         }
         .frame(width: FeedLayout.photoSize.width)
         .contentShape(.rect)

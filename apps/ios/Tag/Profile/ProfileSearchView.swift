@@ -28,33 +28,34 @@ struct ProfileSearchView: View {
     }
 
     var body: some View {
-        ZStack {
-            Theme.colors.ground.ignoresSafeArea()
-            VStack(spacing: 0) {
-                HStack(spacing: Theme.Spacing.space3) {
-                    SearchBar(prompt: Self.prompt, text: $model.text, typing: $typing) { Task { await model.submit() } }
-                    Button("Cancel") { dismiss() }
-                        .buttonStyle(.plain)
-                        .font(.custom(Theme.Typography.family, size: 15).weight(.bold))
-                        .foregroundStyle(Theme.colors.text)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(.rect)
-                }
-                .padding(.horizontal, Theme.Spacing.space4)
-                .padding(.top, Theme.Spacing.space2)
-                content
+        content
+            .floatingBar { header }
+            .background(Theme.colors.ground.ignoresSafeArea())
+            .swipeBackWithHiddenBar()
+            .onAppear {
+                if opened, model.phase != .start { Task { await model.refresh() } }
             }
-        }
-        .swipeBackWithHiddenBar()
-        .onAppear {
-            guard opened else {
+            .onTransitionEnd {
+                guard !opened else { return }
                 opened = true
                 typing = true
-                return
             }
-            if model.phase != .start { Task { await model.refresh() } }
+            .onChange(of: tags.revision) { Task { await model.refresh() } }
+    }
+
+    private var header: some View {
+        HStack(spacing: Theme.Spacing.space2) {
+            SearchBar(prompt: Self.prompt, text: $model.text, typing: $typing) { Task { await model.submit() } }
+            Button("Cancel") { dismiss() }
+                .buttonStyle(.plain)
+                .font(.custom(Theme.Typography.family, size: 15).weight(.bold))
+                .foregroundStyle(Theme.colors.text)
+                .padding(.horizontal, Theme.Spacing.space3)
+                .frame(minHeight: 44)
+                .contentShape(.capsule)
+                .glassControl(in: .capsule)
         }
-        .onChange(of: tags.revision) { Task { await model.refresh() } }
+        .padding(.horizontal, Theme.Spacing.space4)
     }
 
     @ViewBuilder private var content: some View {
@@ -77,6 +78,7 @@ struct ProfileSearchView: View {
                         .foregroundStyle(Theme.colors.muted)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
+                        .padding(.horizontal, PhotoGrid.headerInset)
                         .padding(.vertical, 48)
                 }
                 if !model.results.tags.isEmpty { matchingTags }
@@ -91,7 +93,6 @@ struct ProfileSearchView: View {
             VStack(alignment: .leading, spacing: 0, content: sections)
                 .padding(.bottom, 96)
         }
-        .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
         .scrollDismissesKeyboard(.immediately)
     }
 
@@ -111,6 +112,7 @@ struct ProfileSearchView: View {
             .foregroundStyle(Theme.colors.text)
             .accessibilityAddTraits(.isHeader)
             .padding(.leading, 4)
+            .padding(.horizontal, PhotoGrid.headerInset)
             .padding(.top, 22)
             .padding(.bottom, 10)
     }
@@ -122,6 +124,7 @@ struct ProfileSearchView: View {
             sectionTitle("Your Tags")
             Spacer()
             LayoutPicker(selection: $layout)
+                .padding(.trailing, PhotoGrid.headerInset)
                 .padding(.top, 12)
         }
         MasonryGrid(
@@ -150,6 +153,7 @@ struct ProfileSearchView: View {
                 result(opening: board) { BoardRow(board: board) }
             }
         }
+        .padding(.horizontal, PhotoGrid.headerInset)
     }
 
     // MARK: - Recently viewed
@@ -158,15 +162,15 @@ struct ProfileSearchView: View {
         if !recentlyViewed.products.isEmpty {
             sectionTitle("Recently viewed")
             ScrollView(.horizontal) {
-                LazyHStack(spacing: Theme.Spacing.space2) {
+                LazyHStack(spacing: PhotoGrid.gap) {
                     ForEach(recentlyViewed.products) { product in
                         result(opening: product) {
                             Color.clear
                                 .overlay { ProductPhoto(image: product.image, cdnWidth: .compact) }
-                                .containerRelativeFrame(.horizontal, count: 4, spacing: Theme.Spacing.space2)
+                                .containerRelativeFrame(.horizontal, count: 4, spacing: PhotoGrid.gap)
                                 .frame(height: 120)
                                 .background(Theme.colors.surfaceRaised)
-                                .clipShape(.rect(cornerRadius: Theme.Radius.md))
+                                .clipShape(.rect(cornerRadius: PhotoGrid.cardRadius))
                                 .contentShape(.rect)
                         }
                         .accessibilityLabel(product.title)

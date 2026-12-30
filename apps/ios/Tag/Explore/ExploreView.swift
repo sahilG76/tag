@@ -39,18 +39,14 @@ struct ExploreScreen: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                Theme.colors.ground.ignoresSafeArea()
-                VStack(spacing: 0) {
-                    header
-                    content
+            content
+                .floatingControls { controls }
+                .background(Theme.colors.ground.ignoresSafeArea())
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(for: ProductCard.self) { TagDetailView(product: $0) }
+                .navigationDestination(for: Route.self) { _ in
+                    SearchView(backend: searchBackend, accountID: session.userID?.uuidString.lowercased())
                 }
-            }
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: ProductCard.self) { TagDetailView(product: $0) }
-            .navigationDestination(for: Route.self) { _ in
-                SearchView(backend: searchBackend, accountID: session.userID?.uuidString.lowercased())
-            }
         }
         .task { await feed.loadIfNeeded() }
         .postingToasts(feed.toast, to: tags)
@@ -60,35 +56,49 @@ struct ExploreScreen: View {
         }
     }
 
-    private var header: some View {
-        HStack(spacing: Theme.Spacing.space3) {
-            Text("Explore")
-                .font(.custom(Theme.Typography.family, size: 28).weight(.bold))
-                .foregroundStyle(Theme.colors.text)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
+    private var controls: some View {
+        HStack(spacing: Theme.Spacing.space2) {
             LayoutPicker(selection: $layout)
             NavigationLink(value: Route.search) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(Theme.colors.text)
                     .frame(width: 44, height: 44)
-                    .background(Theme.colors.surface, in: .circle)
-                    .overlay { Circle().strokeBorder(Theme.colors.lineStrong) }
                     .contentShape(.circle)
+                    .glassControl(in: .circle)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Search")
         }
-        .frame(minHeight: 44)
-        .padding(.horizontal, Theme.Spacing.space6)
-        .padding(.top, Theme.Spacing.space6)
-        .padding(.bottom, Theme.Spacing.space4)
+    }
+
+    private var title: some View {
+        TitleRow {
+            Text("Explore")
+                .font(.custom(Theme.Typography.family, size: 28).weight(.bold))
+                .foregroundStyle(Theme.colors.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .accessibilityAddTraits(.isHeader)
+        } controls: {
+            controls
+        }
+        .padding(.leading, Theme.Spacing.space2)
+        .padding(.bottom, Theme.Spacing.space3)
     }
 
     @ViewBuilder private var content: some View {
+        if feed.phase == .loaded, !feed.products.isEmpty {
+            grid
+        } else {
+            VStack(spacing: 0) {
+                title.padding(.horizontal, Theme.Spacing.space4)
+                notice
+            }
+        }
+    }
+
+    @ViewBuilder private var notice: some View {
         switch feed.phase {
         case .loading:
             ProductGridPlaceholder(layout: layout)
@@ -97,12 +107,10 @@ struct ExploreScreen: View {
             ProfileMessage(title: "Couldn't load Explore", message: "Check your connection and try again.", actionTitle: "Retry") {
                 Task { await feed.refresh() }
             }
-        case .loaded where feed.products.isEmpty:
+        case .loaded:
             ProfileMessage(title: "Nothing to explore yet", message: "New products are on their way.", actionTitle: "Refresh") {
                 Task { await feed.refresh() }
             }
-        case .loaded:
-            grid
         }
     }
 
@@ -116,7 +124,9 @@ struct ExploreScreen: View {
             loadMore: { await feed.loadMore() },
             ranking: { feed.requestID(for: $0.id) },
             viewed: { viewed.record($0, requestID: $1) }
-        )
+        ) {
+            title.padding(.horizontal, PhotoGrid.headerInset)
+        }
         .tagRefreshable { await Task { await feed.refresh() }.value }
     }
 }

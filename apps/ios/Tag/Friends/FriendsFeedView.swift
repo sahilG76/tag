@@ -38,6 +38,7 @@ struct FriendsScreen: View {
     @State private var isTabShowing = false
     @State private var position = ScrollPosition(idType: String.self)
     @State private var isAtTop = true
+    @State private var visibleHeight: CGFloat = 0
 
     /// - Parameter backend: The friends API.
     init(backend: any FriendsBackend & FriendRequestsBackend) {
@@ -49,13 +50,9 @@ struct FriendsScreen: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ZStack {
-                Theme.colors.ground.ignoresSafeArea()
-                VStack(spacing: 0) {
-                    header
-                    content
-                }
-            }
+            content
+                .floatingControls { friendsButton }
+                .background(Theme.colors.ground.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: FriendsRoute.self, destination: destination)
         }
@@ -118,20 +115,20 @@ struct FriendsScreen: View {
         Task { await friends.forget(friendID: friend.id) }
     }
 
-    private var header: some View {
-        HStack(spacing: Theme.Spacing.space2) {
+    private var title: some View {
+        TitleRow {
             Text("Friends")
                 .font(.custom(Theme.Typography.family, size: 28).weight(.bold))
                 .foregroundStyle(Theme.colors.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
+        } controls: {
             friendsButton
         }
-        .frame(minHeight: 44)
         .padding(.leading, FeedLayout.margin)
-        .padding(.trailing, Theme.Spacing.space3)
-        .padding(.top, 20)
-        .padding(.bottom, 10)
+        .padding(.trailing, Theme.Spacing.space4)
+        .padding(.bottom, Theme.Spacing.space3)
     }
 
     /// Opens the friends list: the friends icon with a dot while requests wait.
@@ -152,7 +149,8 @@ struct FriendsScreen: View {
                 .foregroundStyle(Theme.colors.text)
                 .padding(.horizontal, Theme.Spacing.space2)
                 .frame(minWidth: 44, minHeight: 44)
-                .contentShape(.rect)
+                .contentShape(.capsule)
+                .glassControl(in: .capsule)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
@@ -170,32 +168,37 @@ struct FriendsScreen: View {
     @ViewBuilder private var content: some View {
         switch feed.phase {
         case .loading:
-            FeedPlaceholder()
+            VStack(spacing: 0) {
+                title
+                FeedPlaceholder()
+            }
         case .failed:
-            ProfileMessage(title: "Couldn't load your feed", message: "Check your connection and try again.", actionTitle: "Retry") {
-                Task { await feed.refresh() }
+            VStack(spacing: 0) {
+                title
+                ProfileMessage(title: "Couldn't load your feed", message: "Check your connection and try again.", actionTitle: "Retry") {
+                    Task { await feed.refresh() }
+                }
             }
         case .loaded:
             ScrollView {
-                if !feed.cards.isEmpty {
-                    cards
-                } else if feed.hasFriends {
-                    ProfileMessage(
-                        title: "Your friends haven't tagged anything yet",
-                        message: "When they add Tags to a board friends can see, they show up here.",
-                        actionTitle: nil, action: nil
-                    )
-                    .padding(.horizontal, Theme.Spacing.space4)
-                    .containerRelativeFrame(.vertical)
+                if feed.cards.isEmpty, !feed.hasFriends {
+                    quietPage
                 } else {
-                    VStack(spacing: 14) {
-                        QuietFeedCard(username: account.profile?.username)
-                        ForEach(requests.outgoing) { PendingRequestRow(user: $0.user) }
+                    title
+                    if feed.cards.isEmpty {
+                        ProfileMessage(
+                            title: "Your friends haven't tagged anything yet",
+                            message: "When they add Tags to a board friends can see, they show up here.",
+                            actionTitle: nil, action: nil
+                        )
+                        .padding(.horizontal, Theme.Spacing.space4)
+                        .containerRelativeFrame(.vertical) { height, _ in height * 0.8 }
+                    } else {
+                        cards
                     }
-                    .padding(.horizontal, Theme.Spacing.space4)
-                    .padding(.bottom, 96)
                 }
             }
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { visibleHeight = $0 }
             .scrollPosition($position, anchor: .top)
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top <= 1 } action: { _, atTop in
                 isAtTop = atTop
@@ -214,6 +217,22 @@ struct FriendsScreen: View {
                 }.value
             }
         }
+    }
+
+    /// The page with no friends yet: the title, and the quiet feed centered in the rest of the screen, or scrolling when it is taller.
+    private var quietPage: some View {
+        VStack(spacing: 0) {
+            title
+            VStack(spacing: 14) {
+                QuietFeed(username: account.profile?.username)
+                    .padding(.bottom, requests.outgoing.isEmpty ? 0 : Theme.Spacing.space3)
+                ForEach(requests.outgoing) { PendingRequestRow(user: $0.user) }
+            }
+            .padding(.horizontal, Theme.Spacing.space6)
+            .padding(.bottom, Theme.Spacing.space4)
+            .frame(maxHeight: .infinity)
+        }
+        .frame(minHeight: visibleHeight)
     }
 
     private var cards: some View {
@@ -250,7 +269,7 @@ struct FriendsScreen: View {
 }
 
 /// The empty feed with no friends yet: "Your feed is quiet" and the viewer's username to pass on.
-private struct QuietFeedCard: View {
+private struct QuietFeed: View {
     let username: String?
 
     @State private var copied = false
@@ -267,6 +286,7 @@ private struct QuietFeedCard: View {
             Text("Your feed is quiet")
                 .font(.custom(Theme.Typography.family, size: 20).weight(.bold))
                 .foregroundStyle(Theme.colors.text)
+                .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
             Text("Tag is better with friends. Invite a few and you'll see what they're tagging here.")
                 .font(.custom(Theme.Typography.family, size: 14))
@@ -278,17 +298,15 @@ private struct QuietFeedCard: View {
                 Text("Find friends by username")
                     .font(.custom(Theme.Typography.family, size: 15).weight(.bold))
                     .foregroundStyle(Theme.colors.text)
+                    .multilineTextAlignment(.center)
+                    .padding(.vertical, Theme.Spacing.space2)
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .overlay { Capsule().strokeBorder(Theme.colors.text, lineWidth: 1.5) }
                     .contentShape(.capsule)
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, Theme.Spacing.space6)
-        .padding(.vertical, 28)
         .frame(maxWidth: .infinity)
-        .background(Theme.colors.surface, in: .rect(cornerRadius: 20))
-        .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(Theme.colors.line) }
     }
 
     private func tile(_ color: Color) -> some View {
@@ -316,8 +334,8 @@ private struct QuietFeedCard: View {
             .font(.custom(Theme.Typography.family, size: 13).weight(.bold))
             .foregroundStyle(Theme.colors.text)
             .padding(.horizontal, 14)
-            .frame(height: 36)
-            .background(Theme.colors.surface, in: .capsule)
+            .padding(.vertical, Theme.Spacing.space1)
+            .frame(minHeight: 36)
             .overlay { Capsule().strokeBorder(Theme.colors.lineStrong) }
             .frame(minHeight: 44)
             .contentShape(.capsule)
@@ -330,7 +348,7 @@ private struct QuietFeedCard: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, Theme.Spacing.space2)
-        .background(Theme.colors.ground, in: .rect(cornerRadius: Theme.Radius.md))
+        .background(Theme.colors.surface, in: .rect(cornerRadius: Theme.Radius.md))
         .padding(.top, 6)
     }
 }
@@ -371,10 +389,11 @@ private struct FeedPlaceholder: View {
                             RoundedRectangle(cornerRadius: 4).frame(width: 140, height: 12)
                         }
                         .frame(minHeight: 44)
+                        .padding(.leading, FeedLayout.margin)
                         ScrollView(.horizontal) {
-                            HStack(spacing: 10) {
+                            HStack(spacing: PhotoGrid.gap) {
                                 ForEach(0..<3, id: \.self) { _ in
-                                    RoundedRectangle(cornerRadius: FeedLayout.photoRadius)
+                                    RoundedRectangle(cornerRadius: PhotoGrid.feedRadius)
                                         .frame(width: FeedLayout.photoSize.width, height: FeedLayout.photoSize.height)
                                 }
                             }
@@ -384,7 +403,6 @@ private struct FeedPlaceholder: View {
                     .foregroundStyle(Theme.colors.surfaceRaised)
                 }
             }
-            .padding(.leading, FeedLayout.margin)
         }
         .scrollDisabled(true)
         .accessibilityElement(children: .ignore)

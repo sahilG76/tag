@@ -36,10 +36,10 @@ enum TestServerStatus: Equatable, Sendable {
 }
 
 extension View {
-    /// Away from production, names the environment in a badge in its own strip above this view, and covers the view with
-    /// a way back to production when the test server doesn't answer.
+    /// Away from production, names the environment in a tiny badge floating under the Dynamic Island, and covers the view with a
+    /// way back to production when the test server doesn't answer.
     ///
-    /// Dismissing the badge gives its strip to the view until the app is next launched or the environment changes.
+    /// The badge takes no room in the layout. A tap hides it until the app is next launched or the environment changes.
     func testEnvironment() -> some View {
         modifier(TestEnvironmentModifier())
     }
@@ -62,40 +62,40 @@ private struct TestEnvironmentModifier: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
     @State private var failure: Failure?
     @State private var attempt = 0
-    @State private var switchingEnvironment = false
+    @State private var safeAreaTop: CGFloat = 0
     @State private var badgeDismissed = false
 
     private var currentFailure: Failure? {
         failure?.environment == api.environment ? failure : nil
     }
 
+    private var shownBadge: String? {
+        badgeDismissed ? nil : api.environment.testName
+    }
+
     func body(content: Content) -> some View {
-        VStack(spacing: 0) {
-            if let name = api.environment.testName, !badgeDismissed {
-                TestBadge(name: name) {
-                    switchingEnvironment = true
-                } dismiss: {
-                    badgeDismissed = true
-                }
-            }
-            content
-                .accessibilityHidden(currentFailure != nil)
-                .overlay {
-                    if let name = api.environment.testName, let currentFailure {
-                        TestServerUnavailableView(name: name, status: currentFailure.status) {
-                            attempt += 1
-                        } switchToProduction: {
-                            api.switchTo(.production)
-                        }
+        content
+            .accessibilityHidden(currentFailure != nil)
+            .overlay {
+                if let name = api.environment.testName, let currentFailure {
+                    TestServerUnavailableView(name: name, status: currentFailure.status) {
+                        attempt += 1
+                    } switchToProduction: {
+                        api.switchTo(.production)
                     }
                 }
-        }
-        .background(Theme.colors.ground, ignoresSafeAreaEdges: .all)
-        .onChange(of: api.environment) { badgeDismissed = false }
-        .sheet(isPresented: $switchingEnvironment) { DevEnvironmentView() }
-        .task(id: CheckKey(environment: api.environment, isActive: scenePhase == .active, attempt: attempt)) {
-            await check()
-        }
+            }
+            .overlay(alignment: .top) {
+                if let name = shownBadge {
+                    TestBadge(name: name, safeAreaTop: safeAreaTop) { badgeDismissed = true }
+                }
+            }
+            .onGeometryChange(for: CGFloat.self, of: \.safeAreaInsets.top) { safeAreaTop = $0 }
+            .background(Theme.colors.ground, ignoresSafeAreaEdges: .all)
+            .onChange(of: api.environment) { badgeDismissed = false }
+            .task(id: CheckKey(environment: api.environment, isActive: scenePhase == .active, attempt: attempt)) {
+                await check()
+            }
     }
 
     private func check() async {
@@ -108,53 +108,52 @@ private struct TestEnvironmentModifier: ViewModifier {
     }
 }
 
-private struct TestBadge: View {
-    private static let stripHeight: CGFloat = 24
-    private static let capsuleHeight: CGFloat = 20
-    private static let dismissWidth: CGFloat = 24
-    private static let dismissReachAbove: CGFloat = 8
-    private static let dismissReachBeside: CGFloat = 36
+/// The environment's name on a tiny capsule that hides when tapped.
+struct TestBadge: View {
+    private static let height: CGFloat = 14
+    private static let touchHeight: CGFloat = 44
+    private static let maxWidth: CGFloat = 140
 
     let name: String
-    let switchEnvironment: () -> Void
+    let safeAreaTop: CGFloat
     let dismiss: () -> Void
 
+    /// Where the capsule's bottom edge goes from the top of the safe area.
+    ///
+    /// Under a Dynamic Island or notch it sits in the gap above the page's controls. A plain status bar leaves no gap, so
+    /// there it sits inside the bar, beside the clock.
+    ///
+    /// - Parameter safeAreaTop: The height of the top safe area.
+    /// - Returns: The distance down from the top of the safe area, negative inside a plain status bar.
+    static func bottom(safeAreaTop: CGFloat) -> CGFloat {
+        hasGap(safeAreaTop) ? 4 : (height - safeAreaTop) / 2
+    }
+
+    private static func hasGap(_ safeAreaTop: CGFloat) -> Bool { safeAreaTop > 2 * height }
+
     var body: some View {
-        HStack(spacing: 0) {
-            Button(action: switchEnvironment) {
-                Text("TEST · \(name)")
-                    .font(.custom(Theme.Typography.family, fixedSize: 12).weight(.bold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.leading, 10)
-                    .frame(height: Self.stripHeight)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Test environment, \(name)")
-            .accessibilityHint("Changes the API environment")
-            Button(action: dismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .frame(width: Self.dismissWidth, height: Self.stripHeight)
-                    .padding(.trailing, Self.dismissReachBeside)
-                    .padding(.top, Self.dismissReachAbove)
-                    .contentShape(Rectangle())
-            }
-            .padding(.top, -Self.dismissReachAbove)
-            .accessibilityLabel("Hide test badge")
+        Button(action: dismiss) {
+            Text("TEST · \(name)")
+                .font(.custom(Theme.Typography.family, fixedSize: 9).weight(.bold))
+                .foregroundStyle(Theme.colors.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, 6)
+                .frame(height: Self.height)
+                .background(Theme.colors.lavender, in: .capsule)
+                .frame(maxWidth: Self.maxWidth)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(height: Self.touchHeight, alignment: .bottom)
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Theme.colors.ink)
-        .background {
-            Capsule()
-                .fill(Theme.colors.lavender)
-                .frame(height: Self.capsuleHeight)
-                .padding(.trailing, Self.dismissReachBeside)
+        .accessibilityLabel("Test environment, \(name)")
+        .accessibilityHint("Hides this badge")
+        .containerRelativeFrame(.horizontal, alignment: Self.hasGap(safeAreaTop) ? .center : .trailing) { width, _ in
+            Self.hasGap(safeAreaTop) ? width : width * 0.84
         }
-        .padding(.leading, Self.dismissReachBeside)
-        .padding(.horizontal, Theme.Spacing.space4)
-        .frame(maxWidth: .infinity)
-        .frame(height: Self.stripHeight)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .offset(y: Self.bottom(safeAreaTop: safeAreaTop) - Self.touchHeight)
     }
 }
 

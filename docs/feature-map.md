@@ -58,6 +58,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 
 | Screen | What it is |
 |---|---|
+| Move and Scale | Opens on a photo picked in Make your profile or Edit profile: drag, pinch or double-tap to choose the part inside the circle, then Choose or Cancel |
 | Product card | The card on every grid: photo, title, price · store, Tag button |
 | Save sheet | Opened by the Tag button: pick boards, + New board, Skip, Remove from my Tags |
 | Tag detail | Full product view: photos, price, department, fit note, View at [store], style label once saved |

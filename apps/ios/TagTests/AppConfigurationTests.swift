@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import Tag
@@ -18,5 +19,9 @@ struct AppConfigurationTests {
     @Test func isNilUnderXCTest() {
         let environment = ["XCTestConfigurationFilePath": "/tmp/Tag.xctestconfiguration"]
         #expect(AppConfiguration.serviceKey(key, in: [key: dsn], environment: environment) == nil)
+    }
+
+    @Test func runsAnimationsAtThePhonesFullFrameRate() {
+        #expect(Bundle.main.object(forInfoDictionaryKey: "CADisableMinimumFrameDurationOnPhone") as? Bool == true)
     }
 }

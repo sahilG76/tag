@@ -37,7 +37,7 @@ final class GridPlace {
         return held == cards.first?.productID ? nil : held
     }
 
-    /// Lets go of the held product once the viewer scrolls.
+    /// Lets go of the held product once the viewer scrolls, or goes to the top by tapping the clock.
     func release() {
         held = nil
     }
@@ -68,10 +68,12 @@ struct ProductResultsGrid<Header: View>: View {
     var ranking: (ProductCard) -> String? = { _ in nil }
     /// Told each product whose card is at least half on screen and its ranking, again when the ranking changes.
     var viewed: (_ productID: String, _ ranking: String) -> Void = { _, _ in }
-    /// What scrolls above the cards.
+    /// What scrolls above the cards, from one screen edge to the other.
     @ViewBuilder let header: Header
 
     @State private var place = GridPlace()
+    /// Whether the cards are laid out. Before that, the end of the grid is on screen without anyone scrolling to it.
+    @State private var hasCards = false
 
     /// How many cards before the end the next page starts loading.
     private var loadAhead: Int { 8 }
@@ -79,12 +81,16 @@ struct ProductResultsGrid<Header: View>: View {
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                header
-                cards
+                VStack(spacing: 0) {
+                    header
+                    cards
+                }
             }
-            .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting { place.release() }
+            }
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top <= 0 } action: { _, isAtTop in
+                if isAtTop { place.release() }
             }
             .onChange(of: layout) { old, _ in
                 guard let productID = place.hold(in: drawn(in: old)) else { return }
@@ -119,6 +125,7 @@ struct ProductResultsGrid<Header: View>: View {
                     Task { await loadMore() }
                 }
             }
+            .onGeometryChange(for: Bool.self) { $0.size.height > 0 } action: { hasCards = $0 }
             if loadMoreFailed {
                 VStack(spacing: Theme.Spacing.space2) {
                     Text("Couldn't load more")
@@ -128,7 +135,7 @@ struct ProductResultsGrid<Header: View>: View {
                         .buttonStyle(.bordered)
                         .tint(Theme.colors.lavender)
                 }
-            } else if hasMore {
+            } else if hasMore, hasCards {
                 ProgressView()
                     .tint(Theme.colors.muted)
                     .frame(minHeight: 44)
@@ -154,25 +161,6 @@ struct ProductResultsGrid<Header: View>: View {
     }
 }
 
-extension ProductResultsGrid where Header == EmptyView {
-    /// A grid with nothing above its cards.
-    init(
-        products: [ProductCard],
-        layout: GridLayout,
-        source: TagSource,
-        hasMore: Bool,
-        loadMoreFailed: Bool,
-        loadMore: @escaping () async -> Void,
-        ranking: @escaping (ProductCard) -> String? = { _ in nil },
-        viewed: @escaping (_ productID: String, _ ranking: String) -> Void = { _, _ in }
-    ) {
-        self.init(
-            products: products, layout: layout, source: source, hasMore: hasMore, loadMoreFailed: loadMoreFailed,
-            loadMore: loadMore, ranking: ranking, viewed: viewed, header: { EmptyView() }
-        )
-    }
-}
-
 /// Photo-shaped placeholders on `surface-raised` while products load.
 struct ProductGridPlaceholder: View {
     let layout: GridLayout
@@ -180,13 +168,12 @@ struct ProductGridPlaceholder: View {
     var body: some View {
         ScrollView {
             MasonryGrid(items: PlaceholderCard.all, layout: layout, aspectRatio: \.aspectRatio) { placeholder in
-                RoundedRectangle(cornerRadius: Theme.Radius.md)
+                RoundedRectangle(cornerRadius: PhotoGrid.cardRadius)
                     .fill(Theme.colors.surfaceRaised)
                     .aspectRatio(placeholder.aspectRatio, contentMode: .fit)
                     .padding(.bottom, layout.estimatedDetailsHeight)
             }
         }
-        .contentMargins(.horizontal, Theme.Spacing.space4, for: .scrollContent)
         .scrollDisabled(true)
         .accessibilityElement(children: .ignore)
     }

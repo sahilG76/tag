@@ -58,7 +58,7 @@ struct WelcomeView: View {
 }
 
 /// The staged "rio's Tags" preview above Welcome's words: the owner chip over a Compact masonry of product photos that
-/// fills the room left and is fully faded into the ground where the words start. It needs ``minHeight`` to fit the chip
+/// starts at the top edge of the screen, fills the room left and is fully faded into the ground where the words start. It needs ``minHeight`` to fit the chip
 /// and some of the photos.
 private struct StagedProfile: View {
     private static let minHeight: CGFloat = 120
@@ -74,7 +74,7 @@ private struct StagedProfile: View {
         [
             StagedPhoto(boxRatio: 0.9, photo: "p/609beb17dc3b067e0aac1db0b1fe8ec154442e201ad676797f100ef5248f581f", width: 800, height: 1012),
             StagedPhoto(boxRatio: 1.3, photo: "p/bd915b786cf000e1e6d5623e1461beb83dd6da9b43d3b3f2eb44b83de8349848", width: 1200, height: 1500),
-            StagedPhoto(boxRatio: 1.45, photo: "p/b75bfdc58c784085d87837f0a91b5c7df20c89a7598c29d8e44f03b4e8ba664d", width: 2934, height: 4400),
+            StagedPhoto(boxRatio: 1.45, photo: "p/5079fdd7d6fab42626e41f590e5bbda75b090ce49bdc5070202eca2dee82bbb2", width: 1200, height: 1500),
             StagedPhoto(boxRatio: 0.75, photo: "p/eeb6bf7e23759a51a438ffb51682b351c00ab592b7a6a79a811c9db94a9a5165", width: 1200, height: 1500),
             StagedPhoto(boxRatio: 1.2, photo: "p/e31a1498bb6a99fbcabf8650127ad71736174ded451f8d76dea969c2e4b1c333", width: 1692, height: 2018),
         ],
@@ -89,33 +89,32 @@ private struct StagedProfile: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.space3) {
+        ZStack(alignment: .topLeading) {
+            photos
+                .ignoresSafeArea(edges: .top)
             ownerChip
                 .padding(.leading, 14)
-            photos
         }
-        .padding(.top, Theme.Spacing.space2)
         .frame(minHeight: Self.minHeight, idealHeight: Self.minHeight, maxHeight: .infinity, alignment: .top)
-        .clipped()
+        .statusBarFade()
         .accessibilityHidden(true)
     }
 
     private var photos: some View {
-        HStack(alignment: .top, spacing: 6) {
+        HStack(alignment: .top, spacing: PhotoGrid.gap) {
             ForEach(Self.columns.indices, id: \.self) { column in
-                VStack(spacing: 6) {
+                VStack(spacing: PhotoGrid.gap) {
                     ForEach(Self.columns[column].indices, id: \.self) { row in
                         let photo = Self.columns[column][row]
-                        CoverPhoto(image: photo.image, cdnWidth: .compact)
+                        CoverPhoto(image: photo.image, cdnWidth: .default)
                             .aspectRatio(1 / photo.boxRatio, contentMode: .fit)
-                            .clipShape(.rect(cornerRadius: 10))
+                            .clipShape(.rect(cornerRadius: PhotoGrid.welcomeRadius))
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 10)
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .bottom) {
             LinearGradient(colors: [Theme.colors.ground.opacity(0), Theme.colors.ground], startPoint: .top, endPoint: .bottom)

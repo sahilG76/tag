@@ -184,6 +184,7 @@ final class CropScrollView: UIScrollView, UIScrollViewDelegate {
 
     private let photoView: UIImageView
     private var crop: PhotoCrop?
+    private var keptSquare: CGRect?
 
     init(photo: UIImage) {
         photoView = UIImageView(image: photo)
@@ -221,7 +222,7 @@ final class CropScrollView: UIScrollView, UIScrollViewDelegate {
         guard let photo = photoView.image?.size, bounds.width > 0, circle > 0 else { return }
         let new = PhotoCrop(photo: photo, screen: bounds.size, circle: circle)
         guard new != crop else { return }
-        let shown = square ?? new.centeredSquare
+        let shown = keptSquare ?? new.centeredSquare
         crop = new
         minimumZoomScale = new.minimumZoom
         maximumZoomScale = new.maximumZoom
@@ -231,9 +232,19 @@ final class CropScrollView: UIScrollView, UIScrollViewDelegate {
         let position = new.position(of: shown)
         zoomScale = position.zoom
         contentOffset = position.offset
+        keptSquare = shown
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { photoView }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { keepSquare() }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { keepSquare() }
+
+    /// Remembers the framing for a new screen size. A resize scrolls the photo before it is laid out again, and that isn't the person's framing.
+    private func keepSquare() {
+        if let crop, bounds.size == crop.screen { keptSquare = square }
+    }
 
     @objc private func doubleTapped(_ tap: UITapGestureRecognizer) {
         guard let crop else { return }

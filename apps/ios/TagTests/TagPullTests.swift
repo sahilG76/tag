@@ -30,3 +30,43 @@ import Testing
         #expect(reveals.allSatisfy { TagPull.height(settled: $0) * ZipTagView.turningRoom < $0 })
     }
 }
+
+@Suite struct TurnSpringTests {
+    private static let frame = 1.0 / 120
+
+    @Test func smoothsUnevenPulls() {
+        var spring = TurnSpring(restingAt: 0)
+        var turns: [CGFloat] = []
+        for step in 0..<120 {
+            if step.isMultiple(of: 2) { spring.pull(by: 0.1) }
+            let before = spring.angle
+            spring.advance(by: Self.frame)
+            turns.append(spring.angle - before)
+        }
+        let steady = turns.suffix(60)
+        #expect(steady.allSatisfy { abs($0 - 0.05) < 0.005 })
+    }
+
+    @Test func bouncesOncePastThePullThenSettlesOnIt() {
+        var spring = TurnSpring(restingAt: 0)
+        spring.pull(by: 1)
+        var angles: [CGFloat] = []
+        for _ in 0..<120 {
+            spring.advance(by: Self.frame)
+            angles.append(spring.angle)
+        }
+        #expect((1.05...1.15).contains(angles.max() ?? 0))
+        #expect(spring.angle == 1)
+        #expect(spring.isSettled)
+    }
+
+    @Test func turnsTheSameAtAnyFrameRate() {
+        var fast = TurnSpring(restingAt: 0), slow = fast
+        fast.pull(by: 1)
+        slow.pull(by: 1)
+        for _ in 0..<12 { fast.advance(by: Self.frame) }
+        for _ in 0..<6 { slow.advance(by: 2 * Self.frame) }
+        #expect(abs(fast.angle - slow.angle) < 0.0001)
+        #expect(abs(fast.speed - slow.speed) < 0.001)
+    }
+}

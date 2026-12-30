@@ -33,12 +33,12 @@ struct ProfileSearchView: View {
             .background(Theme.colors.ground.ignoresSafeArea())
             .swipeBackWithHiddenBar()
             .onAppear {
-                guard opened else {
-                    opened = true
-                    typing = true
-                    return
-                }
-                if model.phase != .start { Task { await model.refresh() } }
+                if opened, model.phase != .start { Task { await model.refresh() } }
+            }
+            .onTransitionEnd {
+                guard !opened else { return }
+                opened = true
+                typing = true
             }
             .onChange(of: tags.revision) { Task { await model.refresh() } }
     }

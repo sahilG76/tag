@@ -58,7 +58,7 @@ jobs:
           area ios-api-client apps/ios/Packages/APIClient/Package.swift '^(apps/ios/Packages/APIClient/|packages/contract/openapi\.yaml$)'
           area ios apps/ios/Tag.xcodeproj/project.pbxproj '^(apps/ios/|packages/contract/openapi\.yaml$|packages/tokens/generated/Theme\.swift$)'
           area db db/package.json '^(db/|services/api/src/schema\.ts|services/pipeline/src/tag_pipeline/schema\.py)'
-          area pipeline services/pipeline/pyproject.toml '^(services/pipeline/|db/)'
+          area pipeline services/pipeline/pyproject.toml '^(services/pipeline/|db/|scripts/catalog-status$)'
           area hooks .claude/hooks/guard_railway.py '^(\.claude/hooks/|\.agents/hooks/|scripts/railway-names$)'
 
   tokens:

@@ -131,6 +131,58 @@ struct PhotoCropTests {
     }
 }
 
+@MainActor
+struct CropScrollViewTests {
+    private let view: CropScrollView
+
+    init() {
+        view = CropScrollView(photo: TestPhoto.quadrants(CGSize(width: 800, height: 400)))
+        view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        view.circle = 360
+        view.layoutIfNeeded()
+    }
+
+    private func perform(_ name: String) throws -> Bool {
+        let action = try #require(view.accessibilityCustomActions?.first { $0.name == name })
+        let handler = try #require(action.actionHandler)
+        return handler(action)
+    }
+
+    @Test func opensOnTheMiddleOfThePhoto() throws {
+        #expect(try #require(view.square).isClose(to: CGRect(x: 200, y: 0, width: 400, height: 400)))
+        #expect(view.accessibilityLabel == "Photo")
+        #expect(view.accessibilityValue == "Zoomed to 100 percent")
+    }
+
+    @Test func voiceOverZoomsInAndBackAroundTheMiddle() throws {
+        view.accessibilityIncrement()
+        #expect(view.accessibilityValue == "Zoomed to 125 percent")
+        #expect(try #require(view.square).isClose(to: CGRect(x: 240, y: 40, width: 320, height: 320)))
+        view.accessibilityDecrement()
+        view.accessibilityDecrement()
+        #expect(view.accessibilityValue == "Zoomed to 100 percent")
+    }
+
+    @Test func voiceOverZoomStopsAtTheLargest() {
+        for _ in 0..<20 { view.accessibilityIncrement() }
+        #expect(view.accessibilityValue == "Zoomed to 500 percent")
+    }
+
+    @Test func voiceOverCannotMoveThePhotoPastItsEdge() throws {
+        #expect(try perform("Move up") == false)
+        #expect(try perform("Move down") == false)
+        #expect(try perform("Move left"))
+    }
+
+    @Test func theChosenSquareSurvivesANewScreenSize() throws {
+        view.accessibilityIncrement()
+        view.frame = CGRect(x: 0, y: 0, width: 700, height: 600)
+        view.circle = 320
+        view.layoutIfNeeded()
+        #expect(try #require(view.square).isClose(to: CGRect(x: 240, y: 40, width: 320, height: 320)))
+    }
+}
+
 /// A photo with a red, green, blue and yellow quarter, from the top left across and down.
 nonisolated enum TestPhoto {
     enum Color: CaseIterable {

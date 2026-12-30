@@ -174,7 +174,7 @@ private struct CropScrollViewRepresentable: UIViewRepresentable {
 }
 
 /// The photo behind the circle. Its insets are the space around the circle, so scrolling and pinching spring back whenever the photo would stop covering it.
-private final class CropScrollView: UIScrollView, UIScrollViewDelegate {
+final class CropScrollView: UIScrollView, UIScrollViewDelegate {
     var circle: CGFloat = 0 {
         didSet { if circle != oldValue { setNeedsLayout() } }
     }

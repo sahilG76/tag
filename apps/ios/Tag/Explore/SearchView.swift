@@ -8,8 +8,10 @@ struct SearchView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var model: SearchModel
     @State private var draft = SearchFilters()
-    @State private var filtering = false
+    /// The section the Filters sheet opened at, while it is open.
+    @State private var filtering: FilterSection?
     @FocusState private var typing: Bool
+    @ScaledMetric(relativeTo: .body) private var iconWidth = 20.0
 
     @AppStorage(GridLayout.exploreKey) private var layout: GridLayout = .default
 
@@ -32,9 +34,10 @@ struct SearchView: View {
         .floatingBar { header }
         .background(Theme.colors.ground.ignoresSafeArea())
         .swipeBackWithHiddenBar()
-        .sheet(isPresented: $filtering, onDismiss: { Task { await model.apply(draft) } }) {
+        .sheet(item: $filtering, onDismiss: { Task { await model.apply(draft) } }) { section in
             FiltersSheet(
                 filters: $draft,
+                section: section,
                 count: FilterCount(
                     query: model.query,
                     known: model.phase == .loaded ? (model.filters.narrowing, model.total) : nil,
@@ -138,7 +141,7 @@ struct SearchView: View {
             HStack(spacing: Theme.Spacing.space3) {
                 Image(systemName: systemImage)
                     .foregroundStyle(Theme.colors.muted)
-                    .frame(width: 20)
+                    .frame(width: iconWidth)
                 Text(query)
                     .font(.custom(Theme.Typography.family, size: 15))
                     .foregroundStyle(Theme.colors.text)
@@ -162,13 +165,13 @@ struct SearchView: View {
         ScrollView(.horizontal) {
             HStack(spacing: Theme.Spacing.space2) {
                 filtersChip
-                FilterChip(title: "Department", value: model.filters.departmentTitle, open: openFilters) {
+                FilterChip(title: "Department", value: model.filters.departmentTitle, open: { openFilters(at: .department) }) {
                     clear { $0.narrowing.departments = [] }
                 }
-                FilterChip(title: "Color", value: model.filters.colorTitle, open: openFilters) {
+                FilterChip(title: "Color", value: model.filters.colorTitle, open: { openFilters(at: .color) }) {
                     clear { $0.narrowing.colors = [] }
                 }
-                FilterChip(title: "Price", value: model.filters.narrowing.price?.title, open: openFilters) {
+                FilterChip(title: "Price", value: model.filters.narrowing.price?.title, open: { openFilters(at: .price) }) {
                     clear { $0.narrowing.price = nil }
                 }
             }
@@ -181,7 +184,9 @@ struct SearchView: View {
 
     private var filtersChip: some View {
         let active = model.filters.activeCount
-        return Button(action: openFilters) {
+        return Button {
+            openFilters(at: .sort)
+        } label: {
             HStack(spacing: 6) {
                 Image(systemName: "slider.horizontal.3")
                 Text("Filters")
@@ -259,10 +264,10 @@ struct SearchView: View {
         return "\(count) for “\(model.query)”\(sort)"
     }
 
-    private func openFilters() {
+    private func openFilters(at section: FilterSection) {
         typing = false
         draft = model.filters
-        filtering = true
+        filtering = section
     }
 
     private func clear(_ change: (inout SearchFilters) -> Void) {

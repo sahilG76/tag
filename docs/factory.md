@@ -168,7 +168,7 @@ Reply "done" and I'll continue.
 
 - This repo is an Orca git project with base ref `origin/main`. The main checkout only tracks `main`: pull there, never edit.
 - A Claude Code hook (`.claude/hooks/guard_main.py`) blocks agents from committing on or pushing to `main`. The only exception is a change made up entirely of orchestrator recap files in `docs/session-recaps/`.
-- A Claude Code hook (`.claude/hooks/guard_railway.py`) lets read-only `railway` commands run and stops every other one. Workers are denied. The orchestrator gets a permission prompt for Sahil on a Railway write; a command the hook can't confirm as read-only is refused with how to rewrite it. Only the orchestrator may list variable names, with `scripts/railway-names <service> <environment>` run by its absolute path as the whole command. Edits to that script need the same review as the hook.
+- A Claude Code hook (`.claude/hooks/guard_railway.py`) lets read-only `railway` commands run and stops every other one. Workers are denied. The orchestrator gets a permission prompt for Sahil on a Railway write; a command the hook can't confirm as read-only is refused with how to rewrite it. Only the orchestrator may list variable names, with `scripts/railway-names <service> <environment>` run by its absolute path as the whole command. Edits to that script need the same review as the hook. `scripts/catalog-status` runs `railway deployment list` and `railway logs` itself, outside the hook's view, so edits to it need that same review too.
 - Antigravity enforces both guards through `.agents/hooks.json` and `.agents/hooks/agy_guard.py`, which wrap those same scripts.
 - Every change happens in a worktree on its own branch, which gets its own PR and Railway PR environment.
 

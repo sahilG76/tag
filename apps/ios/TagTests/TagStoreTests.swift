@@ -513,8 +513,9 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         #expect(BoardListHeight.preferred(content: 232) == 232)
         #expect(BoardListHeight.preferred(content: 592) == 266)
         #expect(BoardListHeight.visible(content: 232, available: 300) == 300)
+        #expect(BoardListHeight.visible(content: 232, available: 231.999) == 231.999)
         #expect(BoardListHeight.visible(content: 232, available: 180) == 146)
-        #expect(BoardListHeight.visible(content: 592, available: 266) == 266)
+        #expect(BoardListHeight.visible(content: 592, available: 265.999) == 266)
     }
 
     @Test func removesATag() async {

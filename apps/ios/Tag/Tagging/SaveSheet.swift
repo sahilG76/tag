@@ -126,7 +126,7 @@ struct SaveSheet: View {
                 VStack(spacing: 0) {
                     Color.black
                     LinearGradient(colors: [.black, hasMoreBelow ? .clear : .black], startPoint: .top, endPoint: .bottom)
-                        .frame(height: BoardListHeight.fade)
+                        .frame(height: textSize.isAccessibilitySize ? BoardListHeight.largeTextFade : BoardListHeight.fade)
                 }
             }
             .frame(height: textSize.isAccessibilitySize
@@ -239,6 +239,7 @@ struct SaveSheet: View {
                     .font(.custom(Theme.Typography.family, size: 16).weight(.bold))
                     .foregroundStyle(Theme.colors.ink)
                     .padding(.horizontal, Theme.Spacing.space4)
+                    .padding(.vertical, Theme.Spacing.space1)
                     .frame(maxWidth: .infinity, minHeight: 52)
                     .background(Theme.colors.lavender, in: saveShape)
                     .contentShape(saveShape)
@@ -250,6 +251,7 @@ struct SaveSheet: View {
                 .foregroundStyle(Theme.colors.muted)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, Theme.Spacing.space4)
+                .padding(.vertical, Theme.Spacing.space1)
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .background(Theme.colors.line, in: saveShape)
                 .accessibilityAddTraits(.isButton)
@@ -323,6 +325,7 @@ struct SaveSheet: View {
                     .submitLabel(.done)
                     .onSubmit(createBoard)
                     .padding(.horizontal, 14)
+                    .padding(.vertical, Theme.Spacing.space1)
                     .frame(minHeight: 52)
                     .background(Theme.colors.ground, in: .rect(cornerRadius: Theme.Radius.md))
                     .overlay {
@@ -337,6 +340,7 @@ struct SaveSheet: View {
                         .foregroundStyle(Theme.colors.ink)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, Theme.Spacing.space4)
+                        .padding(.vertical, Theme.Spacing.space1)
                         .frame(maxWidth: .infinity, minHeight: 52)
                         .background(Theme.colors.lavender, in: saveShape)
                         .contentShape(saveShape)
@@ -416,10 +420,13 @@ enum BoardListHeight {
     /// The height of one board's row.
     static let row: CGFloat = 52
     /// The height of the fade over the end of a list with more below.
-    static let fade: CGFloat = 20
+    static let fade: CGFloat = 12
+    /// The same fade at the accessibility text sizes, where rows vary in height: tall enough to dim whichever is last.
+    static let largeTextFade: CGFloat = 52
     /// The most boards the sheet shows whole before it is pulled up.
     static let wholeRows = 4
 
+    private static let roundingSlack: CGFloat = 1
     private static let pitch = row + Theme.Spacing.space2
 
     /// The list height the sheet opens with: every board when they are few, else ``wholeRows`` and half of the next.
@@ -436,8 +443,8 @@ enum BoardListHeight {
     ///   - content: The height of the whole list.
     ///   - available: The room between the heading and the buttons.
     static func visible(content: CGFloat, available: CGFloat) -> CGFloat {
-        guard content > available, available >= row / 2 else { return available }
-        return ((available - row / 2) / pitch).rounded(.down) * pitch + row / 2
+        guard content > available + roundingSlack, available >= row / 2 else { return available }
+        return ((available + roundingSlack - row / 2) / pitch).rounded(.down) * pitch + row / 2
     }
 }
 
@@ -463,6 +470,7 @@ private struct BoardRow: View {
                 checkbox
             }
             .padding(.horizontal, 14)
+            .padding(.vertical, Theme.Spacing.space1)
             .frame(minHeight: BoardListHeight.row)
             .background(Theme.colors.ground, in: .rect(cornerRadius: Theme.Radius.md))
             .contentShape(.rect)

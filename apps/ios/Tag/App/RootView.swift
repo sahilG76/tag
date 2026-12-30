@@ -23,7 +23,8 @@ struct RootView: View {
             initialTab: initialTab,
             accountID: session.userID?.uuidString.lowercased(),
             account: APIAccountBackend(api: api),
-            friends: APIFriendsBackend(client: api.client)
+            friends: APIFriendsBackend(client: api.client),
+            isSignedIn: { [session, userID = session.userID] in session.userID == userID }
         ) { [api] accountID in
             TagStore.live(api: api, accountID: accountID)
         }
@@ -40,12 +41,14 @@ private struct Tabs: View {
 
     init(
         initialTab: AppTab, accountID: String?, account: any AccountBackend, friends: any FriendsBackend,
-        makeTags: (String?) -> TagStore
+        isSignedIn: @escaping @MainActor () -> Bool, makeTags: (String?) -> TagStore
     ) {
         _selection = State(initialValue: initialTab)
         _tags = State(initialValue: makeTags(accountID))
         _recentlyViewed = State(initialValue: RecentlyViewed(accountID: accountID))
-        _account = State(initialValue: AccountStore(backend: account, accountID: accountID))
+        _account = State(initialValue: AccountStore(
+            backend: account, accountID: accountID, isSignedIn: isSignedIn
+        ))
         _friends = State(initialValue: FriendsListModel(backend: friends))
     }
 

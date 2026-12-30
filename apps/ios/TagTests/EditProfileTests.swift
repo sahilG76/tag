@@ -216,7 +216,23 @@ struct AccountStoreTests {
         #expect(reopened.isCurrent)
 
         #expect(AccountStore(backend: backend, accountID: "b", defaults: defaults).profile == nil)
-        AccountStore.forget(accountID: "a", defaults: defaults)
+        defaults.set("kept", forKey: "viewed.recent.a")
+        AccountStore.forgetAll(defaults: defaults)
+        #expect(AccountStore(backend: backend, accountID: "a", defaults: defaults).profile == nil)
+        #expect(defaults.string(forKey: "viewed.recent.a") == "kept")
+    }
+
+    @Test func anAnswerAfterSignOutIsNotStored() async throws {
+        let name = "AccountStoreTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        var isSignedIn = true
+        let account = AccountStore(backend: backend, accountID: "a", defaults: defaults, isSignedIn: { isSignedIn })
+        backend.whileLoadingProfile = {
+            isSignedIn = false
+            AccountStore.forgetAll(defaults: defaults)
+        }
+        await account.load()
         #expect(AccountStore(backend: backend, accountID: "a", defaults: defaults).profile == nil)
     }
 

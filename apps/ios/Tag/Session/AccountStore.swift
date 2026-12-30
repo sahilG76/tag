@@ -3,7 +3,7 @@ import Observation
 
 /// The signed-in person's own profile, shared by every screen that shows it, so a saved edit shows everywhere at once.
 ///
-/// The last known profile is kept on this device, so it still shows when it can't be loaded.
+/// The last known profile is kept on this device while the person is signed in, so it still shows when it can't be loaded.
 @MainActor
 @Observable
 final class AccountStore {
@@ -18,27 +18,35 @@ final class AccountStore {
     @ObservationIgnored let backend: any AccountBackend
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let key: String?
+    @ObservationIgnored private let isSignedIn: @MainActor () -> Bool
     @ObservationIgnored private var revision = 0
 
     /// - Parameters:
     ///   - backend: The profile calls.
     ///   - accountID: The signed-in account, or `nil` to keep the profile only while the app is open.
     ///   - defaults: Where the profile is stored.
-    init(backend: any AccountBackend, accountID: String? = nil, defaults: UserDefaults = .standard) {
+    ///   - isSignedIn: Whether the account is still signed in, so an answer that arrives after sign-out isn't stored.
+    init(
+        backend: any AccountBackend,
+        accountID: String? = nil,
+        defaults: UserDefaults = .standard,
+        isSignedIn: @escaping @MainActor () -> Bool = { true }
+    ) {
         self.backend = backend
         self.defaults = defaults
-        key = accountID.map(Self.key)
+        self.isSignedIn = isSignedIn
+        key = accountID.map { Self.keyPrefix + $0.lowercased() }
         profile = key.flatMap { defaults.data(forKey: $0) }
             .flatMap { try? JSONDecoder().decode(AccountProfile.self, from: $0) }
     }
 
-    /// Forgets a deleted account's profile on this device.
+    /// Forgets every profile stored on this device, once nobody is signed in.
     ///
-    /// - Parameters:
-    ///   - accountID: The deleted account.
-    ///   - defaults: Where it is stored.
-    static func forget(accountID: String, defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: key(accountID))
+    /// - Parameter defaults: Where they are stored.
+    static func forgetAll(defaults: UserDefaults = .standard) {
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(keyPrefix) {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     /// Fetches the profile. A failure keeps the last known one, and an answer from before an edit is dropped.
@@ -59,10 +67,6 @@ final class AccountStore {
     private func keep(_ current: AccountProfile) {
         profile = current
         isCurrent = true
-        if let key, let data = try? JSONEncoder().encode(current) { defaults.set(data, forKey: key) }
-    }
-
-    private static func key(_ accountID: String) -> String {
-        keyPrefix + accountID.lowercased()
+        if let key, isSignedIn(), let data = try? JSONEncoder().encode(current) { defaults.set(data, forKey: key) }
     }
 }

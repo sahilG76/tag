@@ -7,18 +7,16 @@ extension View {
     ///
     /// At rest they line up with the page's first row, a ``TitleRow``, and a pull to refresh takes them along.
     ///
-    /// - Parameters:
-    ///   - rowHeight: The height of the page's first row.
-    ///   - controls: The controls, each a ``SwiftUI/View/glassControl(in:)``.
-    func floatingControls(rowHeight: CGFloat = 44, @ViewBuilder _ controls: () -> some View) -> some View {
-        modifier(FloatingControls(rowHeight: rowHeight, hasTabBar: true, controls: controls()))
+    /// - Parameter controls: The controls, each a ``SwiftUI/View/glassControl(in:)``.
+    func floatingControls(@ViewBuilder _ controls: () -> some View) -> some View {
+        modifier(FloatingControls(hasTabBar: true, controls: controls()))
     }
 
-    /// Runs a page with a system navigation bar edge to edge, like ``floatingControls(rowHeight:_:)`` with the bar's own buttons.
+    /// Runs a page with a system navigation bar edge to edge, like ``floatingControls(_:)`` with the bar's own buttons.
     ///
     /// - Parameter hasTabBar: Whether the tab bar shows on this page.
     func edgeToEdgePage(hasTabBar: Bool = true) -> some View {
-        modifier(FloatingControls(rowHeight: 0, hasTabBar: hasTabBar, controls: EmptyView()))
+        modifier(FloatingControls(hasTabBar: hasTabBar, controls: EmptyView()))
     }
 
     /// Floats a bar such as a search field over the top of a page that otherwise runs edge to edge.
@@ -49,14 +47,19 @@ extension View {
     }
 }
 
+/// The first row of every page with ``SwiftUI/View/floatingControls(_:)``, which its title and controls are centered in.
+enum ControlsRow {
+    /// Tall enough for Profile's photo.
+    static let height: CGFloat = 56
+}
+
 /// The coordinates of a page with floating controls: 0 is the bottom of the status bar or the navigation bar.
 private enum FloatingControlsSpace {
     nonisolated static let name = "floatingControls"
 }
 
-/// The first row of a page with ``SwiftUI/View/floatingControls(rowHeight:_:)``: its title, which scrolls away, beside room for the controls, or below it at the accessibility text sizes.
+/// The first row of a page with ``SwiftUI/View/floatingControls(_:)``: its title, which scrolls away, beside room for the controls, or below it at the accessibility text sizes.
 struct TitleRow<Title: View, Controls: View>: View {
-    var height: CGFloat = 44
     @ViewBuilder let title: Title
     /// The same controls that float over the page, for their width.
     @ViewBuilder let controls: Controls
@@ -67,7 +70,7 @@ struct TitleRow<Title: View, Controls: View>: View {
         if textSize.isAccessibilitySize {
             title
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, height + Theme.Spacing.space2)
+                .padding(.top, ControlsRow.height + Theme.Spacing.space2)
         } else {
             HStack(spacing: Theme.Spacing.space3) {
                 title
@@ -75,7 +78,7 @@ struct TitleRow<Title: View, Controls: View>: View {
                 controls
                     .hidden()
             }
-            .frame(minHeight: height)
+            .frame(minHeight: ControlsRow.height)
         }
     }
 }
@@ -94,7 +97,6 @@ struct TitleRow<Title: View, Controls: View>: View {
 }
 
 private struct FloatingControls<Controls: View>: ViewModifier {
-    let rowHeight: CGFloat
     let hasTabBar: Bool
     let controls: Controls
 
@@ -109,7 +111,7 @@ private struct FloatingControls<Controls: View>: ViewModifier {
             .scrollEdgeEffectHidden(true, for: .top)
             .statusBarFade()
             .overlay(alignment: .topTrailing) {
-                PulledControls(pull: pull, controls: controls.frame(height: rowHeight))
+                PulledControls(pull: pull, controls: controls.frame(height: ControlsRow.height))
             }
             .toolbarVisibility(hasTabBar ? .automatic : .hidden, for: .tabBar)
     }

@@ -26,7 +26,7 @@ private struct TagRefresh: ViewModifier {
                 await indicator.finishTurn()
                 indicator.end()
             }
-            .background(RefreshControlFinder(indicator: indicator).accessibilityHidden(true))
+            .overlay(RefreshControlFinder(indicator: indicator).allowsHitTesting(false).accessibilityHidden(true))
     }
 }
 

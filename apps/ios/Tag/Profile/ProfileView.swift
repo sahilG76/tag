@@ -72,7 +72,7 @@ struct ProfileScreen: View {
                 case .tags: tagsSection
                 }
             }
-            .floatingControls(rowHeight: Self.headerHeight) {
+            .floatingControls {
                 HStack(spacing: Theme.Spacing.space2) {
                     if switchFloats {
                         LayoutPicker(selection: section == .boards ? $boardsLayout : $tagsLayout)
@@ -134,8 +134,6 @@ struct ProfileScreen: View {
 
     // MARK: - Header
 
-    private static let headerHeight: CGFloat = 56
-
     /// What scrolls above either section: who you are, search, the section tabs and New board.
     private var top: some View {
         VStack(spacing: 0) {
@@ -154,7 +152,7 @@ struct ProfileScreen: View {
     }
 
     private var header: some View {
-        TitleRow(height: Self.headerHeight) {
+        TitleRow {
             if let profile = account.profile {
                 Button {
                     editingProfile = true
@@ -347,7 +345,7 @@ struct ProfileScreen: View {
             }
             Spacer()
             LayoutPicker(selection: $boardsLayout)
-                .handsOver(to: $switchFloats, rowHeight: Self.headerHeight)
+                .handsOver(to: $switchFloats, rowHeight: ControlsRow.height)
         }
         .frame(minHeight: 44)
         .padding(.top, Theme.Spacing.space3)
@@ -391,7 +389,7 @@ struct ProfileScreen: View {
                             .foregroundStyle(Theme.colors.muted)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         LayoutPicker(selection: $tagsLayout)
-                            .handsOver(to: $switchFloats, rowHeight: Self.headerHeight)
+                            .handsOver(to: $switchFloats, rowHeight: ControlsRow.height)
                     }
                     .frame(minHeight: 44)
                     .padding(.top, Theme.Spacing.space3)

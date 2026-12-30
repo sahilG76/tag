@@ -1,9 +1,20 @@
 import DesignTokens
 import SwiftUI
 
+/// A section of the Filters sheet, in order.
+enum FilterSection: Identifiable {
+    case sort
+    case department
+    case color
+    case price
+
+    var id: Self { self }
+}
+
 /// The Filters sheet: Sort, Department, Color and Price, with a live "Show N results". Closing it any way keeps the choices.
 struct FiltersSheet: View {
     @Binding var filters: SearchFilters
+    private let section: FilterSection
 
     @Environment(\.dismiss) private var dismiss
     @State private var count: FilterCount
@@ -13,9 +24,11 @@ struct FiltersSheet: View {
 
     /// - Parameters:
     ///   - filters: The choices, applied by the presenter when the sheet closes.
+    ///   - section: The section to open at.
     ///   - count: The live count for the current search.
-    init(filters: Binding<SearchFilters>, count: FilterCount) {
+    init(filters: Binding<SearchFilters>, section: FilterSection, count: FilterCount) {
         _filters = filters
+        self.section = section
         _count = State(initialValue: count)
         var typed: (min: Int?, max: Int?) = (nil, nil)
         if case .range(let min, let max) = filters.wrappedValue.narrowing.price { typed = (min, max) }
@@ -24,51 +37,56 @@ struct FiltersSheet: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                SectionTitle("Sort by")
-                VStack(spacing: 0) {
-                    ForEach(SearchSort.allCases) { sortRow($0) }
-                }
-                SectionTitle("Department · pick any")
-                FlowLayout(spacing: Theme.Spacing.space2) {
-                    ForEach(SearchDepartment.allCases) { department in
-                        FilterOption(title: department.title, selected: filters.narrowing.departments.contains(department)) {
-                            filters.narrowing.departments.formSymmetricDifference([department])
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionTitle("Sort by").id(FilterSection.sort)
+                    VStack(spacing: 0) {
+                        ForEach(SearchSort.allCases) { sortRow($0) }
+                    }
+                    SectionTitle("Department · pick any").id(FilterSection.department)
+                    FlowLayout(spacing: Theme.Spacing.space2) {
+                        ForEach(SearchDepartment.allCases) { department in
+                            FilterOption(title: department.title, selected: filters.narrowing.departments.contains(department)) {
+                                filters.narrowing.departments.formSymmetricDifference([department])
+                            }
                         }
                     }
-                }
-                Text("None picked means all departments.")
-                    .font(Theme.Typography.caption.font)
-                    .foregroundStyle(Theme.colors.muted)
-                SectionTitle("Color · pick any")
-                FlowLayout(spacing: Theme.Spacing.space2) {
-                    ForEach(SearchColor.allCases) { color in
-                        let selected = filters.narrowing.colors.contains(color)
-                        FilterOption(title: color.title, selected: selected, swatch: ColorSwatch(color: color)) {
-                            filters.narrowing.colors.formSymmetricDifference([color])
+                    Text("None picked means all departments.")
+                        .font(Theme.Typography.caption.font)
+                        .foregroundStyle(Theme.colors.muted)
+                    SectionTitle("Color · pick any").id(FilterSection.color)
+                    FlowLayout(spacing: Theme.Spacing.space2) {
+                        ForEach(SearchColor.allCases) { color in
+                            let selected = filters.narrowing.colors.contains(color)
+                            FilterOption(title: color.title, selected: selected, swatch: ColorSwatch(color: color)) {
+                                filters.narrowing.colors.formSymmetricDifference([color])
+                            }
                         }
                     }
-                }
-                SectionTitle("Price")
-                FlowLayout(spacing: Theme.Spacing.space2) {
-                    ForEach(PricePreset.allCases) { preset in
-                        let selected = filters.narrowing.price == .preset(preset)
-                        FilterOption(title: preset.title, selected: selected) {
-                            clearTypedPrices()
-                            filters.narrowing.price = selected ? nil : .preset(preset)
+                    SectionTitle("Price").id(FilterSection.price)
+                    FlowLayout(spacing: Theme.Spacing.space2) {
+                        ForEach(PricePreset.allCases) { preset in
+                            let selected = filters.narrowing.price == .preset(preset)
+                            FilterOption(title: preset.title, selected: selected) {
+                                clearTypedPrices()
+                                filters.narrowing.price = selected ? nil : .preset(preset)
+                            }
                         }
                     }
+                    HStack(spacing: 10) {
+                        priceField("Min", label: "Minimum price", text: $minimum)
+                        Text("–").foregroundStyle(Theme.colors.muted).accessibilityHidden(true)
+                        priceField("Max", label: "Maximum price", text: $maximum)
+                    }
                 }
-                HStack(spacing: 10) {
-                    priceField("Min", label: "Minimum price", text: $minimum)
-                    Text("–").foregroundStyle(Theme.colors.muted).accessibilityHidden(true)
-                    priceField("Max", label: "Maximum price", text: $maximum)
-                }
+                .padding(.horizontal, 20)
+                .padding(.top, 10)
+                .padding(.bottom, Theme.Spacing.space4)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 10)
-            .padding(.bottom, Theme.Spacing.space4)
+            .onAppear {
+                if section != .sort { scroll.scrollTo(section, anchor: .top) }
+            }
         }
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .top, spacing: 0) { header }

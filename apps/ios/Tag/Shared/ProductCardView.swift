@@ -2,7 +2,7 @@ import DesignTokens
 import SwiftUI
 
 /// The product card on every grid: the full photo with its price and Tag button, then title and price · store
-/// below in Default and Wide. Compact shows the photo only.
+/// below in Default and Wide. Compact shows the photo and Tag button only, and marks what is no longer available.
 struct ProductCardView: View {
     let product: ProductCard
     let layout: GridLayout
@@ -14,7 +14,9 @@ struct ProductCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.space2) {
             ProductPhoto(image: product.image, cdnWidth: layout.cdnWidth)
-                .overlay(alignment: .topLeading) { priceChip }
+                .overlay(alignment: .topLeading) {
+                    if let content = PhotoPill.Content.on(product, in: layout) { PhotoPill(content: content) }
+                }
                 .overlay(alignment: .bottomTrailing) {
                     TagButton(product: product, size: layout.tagButtonSize, source: source)
                         .padding(layout.tagButtonSize.inset)
@@ -27,19 +29,6 @@ struct ProductCardView: View {
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: tags.isTagged(product) ? "Change Tag" : "Tag this") {
             tags.tapTagButton(product, source: source)
-        }
-    }
-
-    @ViewBuilder private var priceChip: some View {
-        if let price = product.price {
-            Text(price)
-                .font(layout == .compact ? Theme.Typography.caption.font.weight(.bold) : Theme.Typography.overline.font)
-                .foregroundStyle(Theme.colors.text)
-                .padding(.horizontal, layout == .compact ? 6 : 9)
-                .frame(height: layout == .compact ? 20 : 24)
-                .background(Theme.colors.photoChip, in: .capsule)
-                .padding(layout == .compact ? 6 : 10)
-                .accessibilityHidden(true)
         }
     }
 

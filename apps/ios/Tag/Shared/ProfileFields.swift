@@ -8,6 +8,7 @@ struct ProfileField<Input: View>: View {
     private let footnote: String?
     private let error: String?
     private let input: Input
+    @FocusState private var isFocused: Bool
 
     /// - Parameters:
     ///   - title: The label above the field.
@@ -31,7 +32,7 @@ struct ProfileField<Input: View>: View {
                     Text(" · optional").font(Theme.Typography.caption.font).foregroundStyle(Theme.colors.muted)
                 }
             }
-            ProfileFieldBox { input }
+            ProfileFieldBox(isFocused: $isFocused) { input.focused($isFocused) }
             if let error {
                 Text(error)
                     .font(Theme.Typography.label.font)
@@ -65,8 +66,8 @@ struct UsernameField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Username").font(Theme.Typography.label.font).foregroundStyle(Theme.colors.text)
-            ProfileFieldBox {
-                Text("@").foregroundStyle(Theme.colors.muted)
+            ProfileFieldBox(isFocused: $isFocused) {
+                Text("@").foregroundStyle(Theme.colors.muted).allowsHitTesting(false)
                 TextField("", text: $username, prompt: Text("username").foregroundStyle(Theme.colors.muted))
                     .focused($isFocused)
                     .textContentType(.username)
@@ -82,6 +83,10 @@ struct UsernameField: View {
         switch status {
         case .empty:
             EmptyView()
+        case .missing:
+            Text(MakeProfileModel.usernameMissingMessage)
+                .font(Theme.Typography.label.font)
+                .foregroundStyle(Theme.colors.redText)
         case .checking:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini).tint(Theme.colors.muted)
@@ -163,8 +168,11 @@ private struct UsernameVisibility: ViewModifier {
     }
 }
 
-/// The outlined box around a profile form's text field. It grows with the text size.
+/// The outlined box around a profile form's text field. It grows with the text size, and a tap anywhere in it opens the
+/// keyboard on the field.
 struct ProfileFieldBox<Content: View>: View {
+    /// Whether the keyboard is on the field in the box, which must be `focused` on this binding too.
+    @FocusState.Binding var isFocused: Bool
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -174,7 +182,16 @@ struct ProfileFieldBox<Content: View>: View {
             .tint(Theme.colors.lavender)
             .padding(.horizontal, 14)
             .frame(minHeight: 52)
-            .background(Theme.colors.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.colors.lineStrong))
+            .background {
+                RoundedRectangle(cornerRadius: Theme.Radius.md)
+                    .fill(Theme.colors.surface)
+                    .onTapGesture { isFocused = true }
+                    .accessibilityHidden(true)
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: Theme.Radius.md)
+                    .strokeBorder(Theme.colors.lineStrong)
+                    .allowsHitTesting(false)
+            }
     }
 }

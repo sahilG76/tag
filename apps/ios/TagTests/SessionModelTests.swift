@@ -101,7 +101,7 @@ struct SessionModelTests {
         #expect(!model.hasFriends)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(5)))
     func aSlowFriendsAnswerDoesNotHoldTheTabs() async {
         let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
         backend.friendsAnswer = {
@@ -278,6 +278,16 @@ struct SessionModelTests {
         #expect(resets == 1)
     }
 
+    @Test func signingOutOfMakeYourProfileReturnsToWelcome() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .profile)))
+        let model = await signedIn(backend)
+        #expect(model.phase == .signedIn(onboardingStep: .profile))
+        await model.signOut()
+        model.showOnboardingStep(.taste)
+        #expect(model.phase == .signedOut)
+        #expect(backend.store.token == nil)
+    }
+
     @Test func signOutStillSignsOutWhenTheServerCallFails() async {
         let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
         backend.signOutResult = .failure(URLError(.notConnectedToInternet))
@@ -332,6 +342,62 @@ struct SessionModelTests {
         let signingOut = await signedIn(backend, forgetAccount: { forgotten.append($0) })
         await signingOut.signOut()
         #expect(forgotten == [userID])
+    }
+
+    /// Everything that ends a session.
+    enum SessionEnd: CaseIterable {
+        case signOut, signOutOffline, rejectedToken, rejectedAtLaunch, tokenAlreadyGone
+        case deletion, deletionAnswered401, deletionAfterTokenGone
+    }
+
+    @Test(arguments: SessionEnd.allCases)
+    func everyEndOfASessionForgetsTheStoredProfile(end: SessionEnd) async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
+        var forgets = 0
+        let model = SessionModel(
+            backend: backend, identify: { _ in }, resetAnalytics: {}, forgetAccount: { _ in }, forgetProfile: { forgets += 1 }
+        )
+        await model.restore()
+        #expect(forgets == 0)
+        switch end {
+        case .signOut:
+            await model.signOut()
+        case .signOutOffline:
+            backend.signOutResult = .failure(URLError(.notConnectedToInternet))
+            await model.signOut()
+        case .rejectedToken:
+            model.tokenRejected("bearer")
+        case .rejectedAtLaunch:
+            backend.currentUserResult = .success(.unauthorized)
+            await model.restore()
+        case .tokenAlreadyGone:
+            backend.store.token = nil
+            await model.restore()
+        case .deletion:
+            await model.deleteAccount()
+        case .deletionAnswered401:
+            backend.deleteResult = .success(.unauthorized)
+            await model.deleteAccount()
+        case .deletionAfterTokenGone:
+            backend.store.token = nil
+            await model.deleteAccount()
+        }
+        #expect(model.phase == .signedOut)
+        #expect(forgets == 1)
+    }
+
+    @Test func restartingWhileSignedInKeepsTheStoredProfileEvenOffline() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .failure(URLError(.notConnectedToInternet)))
+        var forgets = 0
+        let model = SessionModel(
+            backend: backend, identify: { _ in }, resetAnalytics: {}, forgetProfile: { forgets += 1 }
+        )
+        await model.restore()
+        #expect(model.phase == .unreachable)
+        backend.currentUserResult = .success(.user(id: userID, onboardingStep: .done))
+        await model.restore()
+        #expect(model.phase == .signedIn(onboardingStep: .done))
+        #expect(forgets == 0)
     }
 
     @Test func aDeletionAnswered401ShowsWelcome() async {

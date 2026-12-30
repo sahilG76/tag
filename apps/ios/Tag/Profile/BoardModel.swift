@@ -21,9 +21,6 @@ final class BoardModel {
         case gone
     }
 
-    /// How many times a Tag move is sent before the failure toast shows.
-    static let reorderAttempts = 3
-
     private(set) var items: [BoardItem] = []
     private(set) var phase: Phase = .loading
     /// Edit mode: drag to reorder, ✕ removes from this board.
@@ -163,7 +160,9 @@ final class BoardModel {
     ///
     /// A failed refresh keeps whatever had loaded. Tags, name and visibility changed while the fetch was out keep
     /// their new values.
-    func load() async {
+    ///
+    /// - Parameter quietly: Whether to skip the toast when a board already showing can't be refreshed.
+    func load(quietly: Bool = true) async {
         if phase == .failed { phase = .loading }
         let startItems = itemsVersion
         let startName = name.version
@@ -186,7 +185,11 @@ final class BoardModel {
             phase = .gone
         } catch {
             guard !Task.isCancelled, !TagAPI.isCancellation(error) else { return }
-            if phase != .loaded { phase = .failed }
+            if phase != .loaded {
+                phase = .failed
+            } else if !quietly {
+                toast = .failure("Couldn't refresh this board — try again")
+            }
         }
     }
 
@@ -239,7 +242,7 @@ final class BoardModel {
     /// Drops the picked up Tag where it is now, then saves the move if it went anywhere.
     ///
     /// Moves are sent one at a time while nothing is picked up, each placed after the nearest Tag above it that isn't
-    /// itself waiting to move. A failed move is retried unless a later move of the same Tag replaced it. After ``reorderAttempts`` tries the Tag
+    /// itself waiting to move. A failed move is retried unless a later move of the same Tag replaced it. After ``BoardsModel/moveAttempts`` tries the Tag
     /// goes back where it was, a failure toast shows, and the board is read again.
     func drop() async {
         guard let held else { return }
@@ -286,7 +289,7 @@ final class BoardModel {
         itemWritesInFlight += 1
         while held == nil, !moveQueue.isEmpty {
             let move = moveQueue.removeFirst()
-            for attempt in 1...Self.reorderAttempts {
+            for attempt in 1...BoardsModel.moveAttempts {
                 guard items.contains(where: { $0.id == move.tagID }) else { break }
                 guard held == nil else {
                     moveQueue.insert(move, at: 0)
@@ -301,7 +304,7 @@ final class BoardModel {
                     break
                 } catch {
                     guard !moveQueue.contains(where: { $0.tagID == move.tagID }), !boards.wasDeleted(summary.id) else { break }
-                    guard attempt < Self.reorderAttempts else {
+                    guard attempt < BoardsModel.moveAttempts else {
                         putBack(move)
                         reloadWhenIdle = true
                         toast = .failure("Couldn't save the new order — try again")

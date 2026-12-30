@@ -98,6 +98,7 @@ private struct DeleteAccountSheet: View {
     @Environment(SessionModel.self) private var session
     @Environment(AccountStore.self) private var account
     @State private var typedUsername = ""
+    @FocusState private var typingUsername: Bool
 
     var body: some View {
         DestructiveConfirmSheet(
@@ -112,7 +113,7 @@ private struct DeleteAccountSheet: View {
         } check: {
             usernameCheck
         }
-        .task { if account.profile == nil { await account.load() } }
+        .task { if !account.isCurrent { await account.load() } }
     }
 
     private var usernameCheck: some View {
@@ -121,8 +122,9 @@ private struct DeleteAccountSheet: View {
                 .font(Theme.Typography.label.font)
                 .foregroundStyle(Theme.colors.text)
                 .accessibilityHidden(true)
-            ProfileFieldBox {
+            ProfileFieldBox(isFocused: $typingUsername) {
                 TextField(prompt, text: $typedUsername, prompt: Text("username").foregroundStyle(Theme.colors.muted))
+                    .focused($typingUsername)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.done)

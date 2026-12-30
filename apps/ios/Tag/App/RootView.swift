@@ -4,8 +4,8 @@ import SwiftUI
 
 /// The app's three tabs on the system's floating tab bar: Friends, Explore and Profile. A deep link such as `tag://explore` selects a tab.
 ///
-/// It owns the app-wide ``TagStore``, the signed-in person's ``AccountStore``, the ``BoardsModel`` it shares with Profile and
-/// the account's ``RecentlyViewed`` products, so tagged state and boards start fresh with each session, and shows the save
+/// It owns the app-wide ``TagStore``, the signed-in person's ``AccountStore``, the ``BoardsModel`` it shares with Profile, the
+/// ``FriendsListModel`` Friends and Profile count friends with and the account's ``RecentlyViewed`` products, so tagged state and boards start fresh with each session, and shows the save
 /// sheet and toasts over every tab.
 struct RootView: View {
     let initialTab: AppTab
@@ -22,7 +22,9 @@ struct RootView: View {
         Tabs(
             initialTab: initialTab,
             accountID: session.userID?.uuidString.lowercased(),
-            account: APIAccountBackend(api: api)
+            account: APIAccountBackend(api: api),
+            friends: APIFriendsBackend(client: api.client),
+            isSignedIn: { [session, userID = session.userID] in session.userID == userID }
         ) { [api] accountID in
             TagStore.live(api: api, accountID: accountID)
         }
@@ -34,13 +36,20 @@ private struct Tabs: View {
     @State private var tags: TagStore
     @State private var recentlyViewed: RecentlyViewed
     @State private var account: AccountStore
+    @State private var friends: FriendsListModel
     @State private var toastFloors: [AppTab: CGFloat] = [:]
 
-    init(initialTab: AppTab, accountID: String?, account: any AccountBackend, makeTags: (String?) -> TagStore) {
+    init(
+        initialTab: AppTab, accountID: String?, account: any AccountBackend, friends: any FriendsBackend,
+        isSignedIn: @escaping @MainActor () -> Bool, makeTags: (String?) -> TagStore
+    ) {
         _selection = State(initialValue: initialTab)
         _tags = State(initialValue: makeTags(accountID))
         _recentlyViewed = State(initialValue: RecentlyViewed(accountID: accountID))
-        _account = State(initialValue: AccountStore(backend: account))
+        _account = State(initialValue: AccountStore(
+            backend: account, accountID: accountID, isSignedIn: isSignedIn
+        ))
+        _friends = State(initialValue: FriendsListModel(backend: friends))
     }
 
     var body: some View {
@@ -74,6 +83,7 @@ private struct Tabs: View {
         .environment(tags.boards)
         .environment(recentlyViewed)
         .environment(account)
+        .environment(friends)
         .tagging(tags, toastFloor: toastFloors[selection] ?? 0)
         .preferredColorScheme(.dark)
         .onOpenURL { url in

@@ -3,7 +3,7 @@ import Foundation
 import OSLog
 
 /// The signed-in user's profile as `GET /v1/me` answers.
-struct AccountProfile: Equatable, Sendable {
+struct AccountProfile: Codable, Equatable, Sendable {
     /// The display name, or before the profile is made, the name from Apple or Google (possibly empty).
     let name: String
     /// `nil` until the profile is made.

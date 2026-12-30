@@ -44,7 +44,9 @@ struct MakeProfileView: View {
                         screen: .makeProfile,
                         title: "Make your profile",
                         message: "This is how friends will find and recognize you."
-                    )
+                    ) {
+                        Task { await session.signOut() }
+                    }
                     VStack(alignment: .leading, spacing: Theme.Spacing.space4) {
                         photoPicker
                         ProfileField("Name", error: model.nameTooLong ? MakeProfileModel.nameTooLongMessage : nil) {
@@ -74,7 +76,7 @@ struct MakeProfileView: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         }
-                        Text("Name comes from your Apple or Google account — edit it if you like. Photo is optional.")
+                        Text(MakeProfileModel.nameFootnote)
                             .font(Theme.Typography.caption.font)
                             .foregroundStyle(Theme.colors.muted)
                     }

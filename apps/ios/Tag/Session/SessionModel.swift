@@ -27,6 +27,7 @@ final class SessionModel {
         didSet {
             if case .signedIn = phase { return }
             userID = nil
+            if phase == .signedOut { forgetProfile() }
         }
     }
     /// The signed-in account's id, known once the session is confirmed; `nil` in every other phase.
@@ -44,6 +45,7 @@ final class SessionModel {
     @ObservationIgnored private let identify: @MainActor (UUID) -> Void
     @ObservationIgnored private let resetAnalytics: @MainActor () -> Void
     @ObservationIgnored private let forgetAccount: @MainActor (UUID) -> Void
+    @ObservationIgnored private let forgetProfile: @MainActor () -> Void
 
     /// - Parameters:
     ///   - backend: The sign-in and `GET /v1/me` calls.
@@ -51,6 +53,7 @@ final class SessionModel {
     ///   - identify: Links analytics to the signed-in user id.
     ///   - resetAnalytics: Starts a new anonymous analytics identity when the session is forgotten.
     ///   - forgetAccount: Clears what this device keeps for an account once it is deleted.
+    ///   - forgetProfile: Clears the stored profile each time the app becomes signed out, whatever ended the session.
     init(
         backend: any SessionBackend,
         friendsWait: Duration = SessionModel.friendsWait,
@@ -59,13 +62,15 @@ final class SessionModel {
         forgetAccount: @escaping @MainActor (UUID) -> Void = {
             RecentSearches.forget(accountID: $0.uuidString)
             RecentlyViewed.forget(accountID: $0.uuidString)
-        }
+        },
+        forgetProfile: @escaping @MainActor () -> Void = { AccountStore.forgetAll() }
     ) {
         self.backend = backend
         self.friendsWait = friendsWait
         self.identify = identify
         self.resetAnalytics = resetAnalytics
         self.forgetAccount = forgetAccount
+        self.forgetProfile = forgetProfile
     }
 
     /// Resumes the stored session, if any: Welcome without one, the first incomplete step or the tabs with one.

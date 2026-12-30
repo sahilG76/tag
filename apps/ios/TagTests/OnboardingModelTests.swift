@@ -89,6 +89,11 @@ struct MakeProfileModelTests {
         #expect(!model.isLoading)
     }
 
+    @Test func namesOnlyTheSignInThatIsOffered() {
+        #expect(MakeProfileModel.nameFootnote.contains("Google"))
+        #expect(!MakeProfileModel.nameFootnote.contains("Apple"))
+    }
+
     @Test func resumingPrefillsTheSavedUsernameAndPronouns() async {
         backend.profileResult = .success(AccountProfile(name: "Alex", username: "alex", pronouns: "they/them", photoKey: nil))
         let model = makeModel()

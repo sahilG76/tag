@@ -17,6 +17,9 @@ final class ZipTagView: UIView {
     /// The most room the tag takes from top to bottom over a full turn, as a share of ``height``.
     static let turningRoom: CGFloat = 1.11
 
+    /// Asks for every frame the screen can show while the tag moves.
+    static let frameRate = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+
     private static let steadySpeed = 2 * CGFloat.pi / turnDuration
     private static let settling = 0.25
 
@@ -25,7 +28,8 @@ final class ZipTagView: UIView {
     private let turntable = CATransformLayer()
     private let steadyTurn = CATransformLayer()
     private let extraTurn = CATransformLayer()
-    private var isSpinning = false
+    /// Whether the tag turns by itself.
+    private(set) var isSpinning = false
 
     private let tallest: CGFloat
 
@@ -100,7 +104,6 @@ final class ZipTagView: UIView {
     /// Turns the tag by itself, one turn after another, until ``reset()``.
     /// - Parameter speed: How fast it is already turning, in radians per second. It eases from there to its own speed.
     func startSpinning(from speed: CGFloat) {
-        guard !isSpinning else { return }
         isSpinning = true
         let start = CACurrentMediaTime()
 
@@ -111,6 +114,7 @@ final class ZipTagView: UIView {
         steady.repeatCount = .infinity
         steady.beginTime = start
         steady.isRemovedOnCompletion = false
+        steady.preferredFrameRateRange = Self.frameRate
         steadyTurn.add(steady, forKey: "spin")
 
         let extra = CAKeyframeAnimation(keyPath: "transform.rotation.y")
@@ -122,6 +126,7 @@ final class ZipTagView: UIView {
         extra.beginTime = start
         extra.fillMode = .forwards
         extra.isRemovedOnCompletion = false
+        extra.preferredFrameRateRange = Self.frameRate
         extraTurn.add(extra, forKey: "spin")
     }
 
@@ -132,11 +137,12 @@ final class ZipTagView: UIView {
         rebound.removeAnimation(forKey: "spring")
         height = newHeight
         guard newHeight > 1, abs(ratio - 1) > 0.001 else { return }
-        let spring = CASpringAnimation(perceptualDuration: 0.3, bounce: 0.1)
+        let spring = CASpringAnimation(perceptualDuration: 0.35, bounce: 0.3)
         spring.keyPath = "transform.scale"
         spring.fromValue = ratio
         spring.toValue = 1
         spring.duration = spring.settlingDuration
+        spring.preferredFrameRateRange = Self.frameRate
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
             guard let self, !self.isSpringing else { return }

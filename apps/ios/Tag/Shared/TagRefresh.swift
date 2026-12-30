@@ -63,6 +63,48 @@ enum TagPull {
     }
 }
 
+/// Turns the tag after the pull on a spring, so the page's uneven steps never show in the turn and it settles with a
+/// small bounce when the finger stops.
+struct TurnSpring {
+    private static let frequency = 2 * CGFloat.pi / 0.28
+    private static let damping: CGFloat = 0.6
+
+    /// How far the tag is turned, in radians.
+    private(set) var angle: CGFloat
+    /// Where the pull has turned the tag to, in radians.
+    private(set) var target: CGFloat
+    /// How fast the tag is turning, in radians per second.
+    private(set) var speed: CGFloat = 0
+
+    /// Whether the tag has stopped where the pull turned it to.
+    var isSettled: Bool { angle == target && speed == 0 }
+
+    /// Creates a spring at rest.
+    /// - Parameter angle: How far the tag is turned, in radians.
+    init(restingAt angle: CGFloat) {
+        self.angle = angle
+        target = angle
+    }
+
+    /// Turns the target, which the tag then follows.
+    /// - Parameter turn: How much further to turn, in radians.
+    mutating func pull(by turn: CGFloat) { target += turn }
+
+    /// Moves the tag on in time. The same time gives the same turn at any frame rate.
+    /// - Parameter elapsed: How much time has passed, in seconds.
+    mutating func advance(by elapsed: CFTimeInterval) {
+        let decay = Self.damping * Self.frequency
+        let swing = Self.frequency * (1 - Self.damping * Self.damping).squareRoot()
+        let time = CGFloat(elapsed)
+        let fade = exp(-decay * time), cosine = cos(swing * time), sine = sin(swing * time)
+        let offset = angle - target
+        let newOffset = fade * (offset * cosine + (speed + decay * offset) / swing * sine)
+        speed = fade * (speed * cosine - (decay * speed + Self.frequency * Self.frequency * offset) / swing * sine)
+        angle = target + newOffset
+        if abs(newOffset) < 0.001, abs(speed) < 0.01 { self = TurnSpring(restingAt: target) }
+    }
+}
+
 /// Draws the tag inside the system's refresh control, whose own spinner it makes clear.
 ///
 /// It follows the scroll view directly, so a pull never updates the SwiftUI page.
@@ -79,15 +121,16 @@ enum TagPull {
     }
 
     private lazy var tag = ZipTagView(tallest: TagPull.largestHeight)
-    private weak var scrollView: UIScrollView?
+    private(set) weak var scrollView: UIScrollView?
     private weak var control: UIRefreshControl?
     private var offsetObservation: NSKeyValueObservation?
 
     private var phase = Phase.pulling
     private var isRefreshing = false
     private var reveal: CGFloat = 0
-    private var pullSpeed: CGFloat = 0
-    private var lastMove: CFTimeInterval = 0
+    private var turn = TurnSpring(restingAt: ZipTagView.restingAngle)
+    private var turnLink: CADisplayLink?
+    private var turnedUntil: CFTimeInterval = 0
     private var releasedAt: ContinuousClock.Instant?
     private var release: CheckedContinuation<Void, Never>?
 
@@ -98,13 +141,13 @@ enum TagPull {
 
     func install(in control: UIRefreshControl, of scrollView: UIScrollView) {
         guard control !== self.control else { return }
-        self.scrollView?.panGestureRecognizer.removeTarget(self, action: #selector(follow))
+        self.scrollView?.panGestureRecognizer.removeTarget(self, action: #selector(touchChanged))
         self.control = control
         self.scrollView = scrollView
         control.tintColor = .clear
         tag.isHidden = true
         control.addSubview(tag)
-        scrollView.panGestureRecognizer.addTarget(self, action: #selector(follow))
+        scrollView.panGestureRecognizer.addTarget(self, action: #selector(touchChanged))
         offsetObservation = scrollView.observe(\.contentOffset) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.follow() }
         }
@@ -129,7 +172,12 @@ enum TagPull {
         follow()
     }
 
-    @objc private func follow() {
+    /// The page's own movement drives the tag. The touch matters only when the finger lands or lifts.
+    @objc private func touchChanged(_ pan: UIPanGestureRecognizer) {
+        if pan.state != .changed { follow() }
+    }
+
+    private func follow() {
         noteRelease()
         guard let control else { return }
         let newReveal = max(0, -control.frame.minY)
@@ -137,7 +185,6 @@ enum TagPull {
         if reveal == 0, isHeld, !isRefreshing { startOver() }
         let moved = newReveal - reveal
         reveal = newReveal
-        measureSpeed(moved)
 
         let previous = phase
         phase = nextPhase()
@@ -149,7 +196,7 @@ enum TagPull {
         } else {
             tag.center = CGPoint(x: control.bounds.midX, y: reveal / 2)
             tag.alpha = 1
-            if isHeld || phase == .pulling { tag.angle += moved * TagPull.turnPerPoint }
+            if isHeld || phase == .pulling { pullTurn(by: moved * TagPull.turnPerPoint) }
             resize(from: previous)
         }
         if reveal == 0, !isRefreshing { startOverOnceClosed() }
@@ -166,6 +213,31 @@ enum TagPull {
     private func startOver() {
         phase = .pulling
         tag.reset()
+        settleTurn(at: tag.angle)
+    }
+
+    private func pullTurn(by angle: CGFloat) {
+        guard angle != 0 else { return }
+        turn.pull(by: angle)
+        guard turnLink == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(advanceTurn))
+        link.preferredFrameRateRange = ZipTagView.frameRate
+        link.add(to: .main, forMode: .common)
+        turnLink = link
+        turnedUntil = CACurrentMediaTime()
+    }
+
+    @objc private func advanceTurn(_ link: CADisplayLink) {
+        turn.advance(by: max(0, link.targetTimestamp - turnedUntil))
+        turnedUntil = link.targetTimestamp
+        tag.angle = turn.angle
+        if turn.isSettled { settleTurn(at: turn.angle) }
+    }
+
+    private func settleTurn(at angle: CGFloat) {
+        turn = TurnSpring(restingAt: angle)
+        turnLink?.invalidate()
+        turnLink = nil
     }
 
     private func noteRelease() {
@@ -173,17 +245,6 @@ enum TagPull {
         releasedAt = .now
         release?.resume()
         release = nil
-    }
-
-    private func measureSpeed(_ moved: CGFloat) {
-        let now = CACurrentMediaTime()
-        let elapsed = now - lastMove
-        if elapsed > 0.1 {
-            pullSpeed = 0
-        } else if moved != 0 {
-            pullSpeed += (moved / max(elapsed, 1.0 / 120) - pullSpeed) * 0.5
-        }
-        if moved != 0 { lastMove = now }
     }
 
     private func nextPhase() -> Phase {
@@ -200,7 +261,10 @@ enum TagPull {
         case .pulling:
             tag.height = TagPull.height(pulled: reveal)
         case .spinning where previous != .spinning:
-            tag.startSpinning(from: pullSpeed * TagPull.turnPerPoint)
+            if !tag.isSpinning {
+                tag.startSpinning(from: turn.speed)
+                settleTurn(at: tag.angle)
+            }
             tag.spring(to: letGo)
         case .closing where previous == .heldAgain:
             tag.spring(to: letGo)
@@ -234,9 +298,15 @@ private struct RefreshControlFinder: UIViewRepresentable {
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
+        /// Looks for the refresh control only until it is found. A page being pushed or closed has none for a moment,
+        /// and looking for it then would search every view on screen in the middle of the animation.
         override func layoutSubviews() {
             super.layoutSubviews()
             guard window != nil else { return }
+            if let scrollView = indicator.scrollView, scrollView.window != nil {
+                if let control = scrollView.refreshControl { indicator.install(in: control, of: scrollView) }
+                return
+            }
             let ancestors = sequence(first: self as UIView, next: \.superview)
             let scrollView = ancestors.lazy.compactMap { $0.refreshingScrollView() }.first
             guard let scrollView, let control = scrollView.refreshControl else { return }

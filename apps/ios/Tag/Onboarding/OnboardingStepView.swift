@@ -97,6 +97,7 @@ struct OnboardingHeader: View {
                 Text(title)
                     .font(.custom(Theme.Typography.family, size: 30).weight(.bold))
                     .foregroundStyle(Theme.colors.text)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Text(message)
                     .font(.custom(Theme.Typography.family, size: 14))

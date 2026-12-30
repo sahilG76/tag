@@ -1,30 +1,28 @@
 import DesignTokens
 import SwiftUI
 
-/// The styles, browse lean and categories to pick from, as chips. Pick your taste and Your style both show it.
+/// The styles, browse lean and categories to pick from, as chips. Pick your taste and Your style both show it in a scroll view.
 struct TastePicks: View {
     let model: PickTasteModel
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                section("Styles") { labelChips(model.styles) }
-                section("What do you usually browse?", optional: true) {
-                    FlowLayout(spacing: Theme.Spacing.space2) {
-                        ForEach(PickTasteModel.BrowseOption.allCases) { option in
-                            Button(option.rawValue) { model.toggle(option) }
-                                .buttonStyle(ChipButtonStyle(isOn: model.browse.contains(option)))
-                        }
+        VStack(alignment: .leading, spacing: 22) {
+            section("Styles") { labelChips(model.styles) }
+            section("What do you usually browse?", optional: true) {
+                FlowLayout(spacing: Theme.Spacing.space2) {
+                    ForEach(PickTasteModel.BrowseOption.allCases) { option in
+                        Button(option.rawValue) { model.toggle(option) }
+                            .buttonStyle(ChipButtonStyle(isOn: model.browse.contains(option)))
                     }
-                    Text("Pick any that apply. Explore shows only these, plus unisex.")
-                        .font(Theme.Typography.caption.font)
-                        .foregroundStyle(Theme.colors.muted)
                 }
-                section("What you shop for") { labelChips(model.categories) }
+                Text("Pick any that apply. Explore shows only these, plus unisex.")
+                    .font(Theme.Typography.caption.font)
+                    .foregroundStyle(Theme.colors.muted)
             }
-            .padding(.horizontal, Theme.Spacing.space6)
-            .padding(.vertical, 20)
+            section("What you shop for") { labelChips(model.categories) }
         }
+        .padding(.horizontal, Theme.Spacing.space6)
+        .padding(.vertical, 20)
     }
 
     private func labelChips(_ labels: [TasteLabel]) -> some View {

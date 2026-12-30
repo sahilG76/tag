@@ -108,6 +108,20 @@ struct EditProfileModelTests {
         #expect(model.fields.name == "ava s")
     }
 
+    @Test(arguments: ["", "  ", "@"])
+    func clearingTheUsernameSaysWhySaveIsOff(_ username: String) async {
+        let model = EditProfileModel(account: account)
+        await setUsername(username, on: model)
+        #expect(model.usernameStatus == .missing)
+        #expect(model.usernameStatus.isRefusal)
+        #expect(!model.canSave)
+        #expect(backend.checked.isEmpty)
+        await setUsername("av", on: model)
+        #expect(model.usernameStatus == .invalid)
+        await setUsername("ava", on: model)
+        #expect(model.usernameStatus == .empty)
+    }
+
     @Test func aFailedSaveKeepsWhatWasTyped() async {
         backend.updateResult = .failure(SaveFailure())
         let model = EditProfileModel(account: account)

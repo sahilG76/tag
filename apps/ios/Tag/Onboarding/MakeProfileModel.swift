@@ -9,6 +9,8 @@ final class MakeProfileModel {
     /// What the line under the username field says.
     enum UsernameStatus: Equatable {
         case empty
+        /// The saved username was cleared, and there is no new one.
+        case missing
         case checking
         case available
         case taken(suggestions: [String])
@@ -20,7 +22,7 @@ final class MakeProfileModel {
         var isRefusal: Bool {
             switch self {
             case .empty, .checking, .available: false
-            case .taken, .invalid, .rateLimited, .checkFailed: true
+            case .missing, .taken, .invalid, .rateLimited, .checkFailed: true
             }
         }
 
@@ -67,6 +69,10 @@ final class MakeProfileModel {
     static let loadFailedMessage = "Couldn't load your profile. Try again."
     /// Red inline copy when saving fails.
     static let saveFailedMessage = "Couldn't save your profile. Try again."
+    /// Muted copy under the form.
+    static let nameFootnote = "Name comes from your Google account — edit it if you like. Photo is optional."
+    /// Red inline copy under a username that was cleared.
+    static let usernameMissingMessage = "Enter a username to save."
     /// Red inline copy under a name that is too long.
     static let nameTooLongMessage = "Names can be up to \(nameLimit) characters."
     /// Red inline copy under pronouns that are too long.

@@ -1,32 +1,44 @@
 import DesignTokens
 import SwiftUI
 
-/// Welcome: a staged profile preview and Continue with Google. Room is left above it for Continue with Apple.
+/// Welcome: a staged profile preview and Continue with Google. Room is left above it for Continue with Apple. The preview
+/// gives way to larger text, and words taller than the screen scroll above the button.
 struct WelcomeView: View {
     @Environment(SessionModel.self) private var session
 
     var body: some View {
-        VStack(spacing: 0) {
-            ViewThatFits(in: .vertical) {
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: 0) {
                 StagedProfile()
-                Color.clear
-            }
-            VStack(alignment: .leading, spacing: Theme.Spacing.space3) {
-                TagLogo()
-                Text("Your taste,\nall in one place.")
-                    .font(Theme.Typography.title.font)
-                    .foregroundStyle(Theme.colors.text)
-                Text("Collect products from any store into boards. Share them with friends — not strangers.")
-                    .font(Theme.Typography.body.font)
-                    .foregroundStyle(Theme.colors.muted)
+                words
                 signInButtons
-                    .padding(.top, Theme.Spacing.space3)
             }
-            .padding(.horizontal, 28)
-            .padding(.bottom, Theme.Spacing.space6)
-            .layoutPriority(1)
+            VStack(spacing: 0) {
+                words
+                signInButtons
+            }
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            VStack(spacing: 0) {
+                ScrollView { words.padding(.top, Theme.Spacing.space4) }
+                signInButtons
+            }
         }
         .background(Theme.colors.ground.ignoresSafeArea())
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.space3) {
+            TagLogo()
+            Text("Your taste,\nall in one place.")
+                .font(Theme.Typography.title.font)
+                .foregroundStyle(Theme.colors.text)
+            Text("Collect products from any store into boards. Share them with friends — not strangers.")
+                .font(Theme.Typography.body.font)
+                .foregroundStyle(Theme.colors.muted)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 28)
     }
 
     private var signInButtons: some View {
@@ -54,6 +66,10 @@ struct WelcomeView: View {
                     .accessibilityAddTraits(.isStaticText)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 28)
+        .padding(.top, Theme.Spacing.space6)
+        .padding(.bottom, Theme.Spacing.space6)
     }
 }
 

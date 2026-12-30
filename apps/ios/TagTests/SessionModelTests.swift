@@ -278,6 +278,16 @@ struct SessionModelTests {
         #expect(resets == 1)
     }
 
+    @Test func signingOutOfMakeYourProfileReturnsToWelcome() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .profile)))
+        let model = await signedIn(backend)
+        #expect(model.phase == .signedIn(onboardingStep: .profile))
+        await model.signOut()
+        model.showOnboardingStep(.taste)
+        #expect(model.phase == .signedOut)
+        #expect(backend.store.token == nil)
+    }
+
     @Test func signOutStillSignsOutWhenTheServerCallFails() async {
         let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
         backend.signOutResult = .failure(URLError(.notConnectedToInternet))

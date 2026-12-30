@@ -123,6 +123,7 @@ struct ProfileScreen: View {
         .task { await boards.load() }
         .task { await tags.load() }
         .onChange(of: tagStore.revision) { Task { await tags.load() } }
+        .onChange(of: boards.renames) { Task { await tags.load() } }
         .onChange(of: path.count) { _, count in
             guard count == 0 else { return }
             Task {

@@ -39,6 +39,8 @@ protocol BoardsBackend: Sendable {
     func boards(sort: BoardSort) async throws -> [BoardSummary]
     /// Creates a private, empty board.
     func createBoard(name: String) async throws -> BoardSummary
+    /// Renames a board and returns it after the change.
+    func rename(_ boardID: String, to name: String) async throws -> BoardSummary
     /// Changes who can see a board and returns it after the change.
     func setVisibility(_ visibility: BoardVisibility, of boardID: String) async throws -> BoardSummary
     /// Deletes a board; its Tags stay in Tags.
@@ -78,9 +80,17 @@ struct APIBoardsBackend: BoardsBackend {
         return try BoardSummary(created.body.json)
     }
 
+    func rename(_ boardID: String, to name: String) async throws -> BoardSummary {
+        try await patch(boardID, with: .init(name: name))
+    }
+
     func setVisibility(_ visibility: BoardVisibility, of boardID: String) async throws -> BoardSummary {
         let value: Components.Schemas.PatchBoard.VisibilityPayload = visibility == .friends ? .friends : ._private
-        switch try await client.patchBoard(path: .init(id: boardID), body: .json(.init(visibility: value))) {
+        return try await patch(boardID, with: .init(visibility: value))
+    }
+
+    private func patch(_ boardID: String, with change: Components.Schemas.PatchBoard) async throws -> BoardSummary {
+        switch try await client.patchBoard(path: .init(id: boardID), body: .json(change)) {
         case .ok(let ok): return try BoardSummary(ok.body.json)
         case .notFound: throw BoardsError.notFound
         default: throw BoardsError.unexpectedResponse

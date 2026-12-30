@@ -164,7 +164,7 @@ private struct UsernameVisibility: ViewModifier {
 }
 
 /// The outlined box around a profile form's text field. It grows with the text size.
-private struct ProfileFieldBox<Content: View>: View {
+struct ProfileFieldBox<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {

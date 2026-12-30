@@ -25,7 +25,7 @@ enum Monitoring {
     /// - Parameters:
     ///   - options: The options Sentry starts with.
     ///   - dsn: The project's DSN.
-    static func configure(_ options: Options, dsn: String) {
+    nonisolated static func configure(_ options: Options, dsn: String) {
         options.dsn = dsn
         options.sendDefaultPii = false
         options.beforeBreadcrumb = { TelemetryScrubber.scrub($0) }

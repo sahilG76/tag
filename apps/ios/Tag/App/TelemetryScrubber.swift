@@ -5,7 +5,7 @@ import SentrySwift
 ///
 /// Every query string and fragment goes, whatever the endpoint, and usernames and invite codes in paths become
 /// placeholders.
-enum TelemetryScrubber {
+nonisolated enum TelemetryScrubber {
     private static let removedKeys: Set<String> = ["http.query", "http.fragment", "url.query", "url.fragment"]
 
     /// Scrubs a breadcrumb's message and data.

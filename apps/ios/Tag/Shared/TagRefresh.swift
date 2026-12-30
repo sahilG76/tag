@@ -108,7 +108,7 @@ struct TurnSpring {
 /// Draws the tag inside the system's refresh control, whose own spinner it makes clear.
 ///
 /// It follows the scroll view directly, so a pull never updates the SwiftUI page.
-@MainActor private final class RefreshTagIndicator: NSObject {
+@MainActor final class RefreshTagIndicator: NSObject {
     private enum Phase {
         /// The pull drives the tag, until it is let go past the threshold or closes again.
         case pulling
@@ -139,6 +139,10 @@ struct TurnSpring {
         return state == .began || state == .changed
     }
 
+    /// Follows a page's pulls and draws the tag in its refresh control.
+    /// - Parameters:
+    ///   - control: The refresh control the tag shows in.
+    ///   - scrollView: The page the control belongs to.
     func install(in control: UIRefreshControl, of scrollView: UIScrollView) {
         guard control !== self.control else { return }
         self.scrollView?.panGestureRecognizer.removeTarget(self, action: #selector(touchChanged))
@@ -154,6 +158,7 @@ struct TurnSpring {
         noteRelease()
     }
 
+    /// Starts turning the tag by itself once the page is let go.
     func begin() {
         isRefreshing = true
         releasedAt = isHeld ? nil : .now
@@ -167,9 +172,17 @@ struct TurnSpring {
         await Task { try? await Task.sleep(until: end) }.value
     }
 
+    /// Ends the refresh and closes the page.
+    ///
+    /// iOS leaves a page open when a drag that started the refresh ends partway back up, so this always closes it. A
+    /// page still under the finger closes by itself when it is let go.
     func end() {
         isRefreshing = false
         follow()
+        guard let scrollView, let control, !isHeld else { return }
+        control.endRefreshing()
+        let top = CGPoint(x: scrollView.contentOffset.x, y: -scrollView.adjustedContentInset.top)
+        if scrollView.contentOffset.y < top.y { scrollView.setContentOffset(top, animated: true) }
     }
 
     /// The page's own movement drives the tag. The touch matters only when the finger lands or lifts.

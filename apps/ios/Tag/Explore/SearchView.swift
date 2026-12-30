@@ -43,7 +43,7 @@ struct SearchView: View {
             )
         }
         .task { await model.loadSuggestions() }
-        .onAppear {
+        .onTransitionEnd {
             if model.phase == .start { typing = true }
         }
     }
@@ -88,7 +88,7 @@ struct SearchView: View {
                             .contentShape(.rect)
                             .accessibilityLabel("Clear recent searches")
                     }
-                    ForEach(model.recents.queries, id: \.self) { query in
+                    ForEach(model.recents.queries, id: \.recentRow) { query in
                         HStack(spacing: 0) {
                             searchRow(query, systemImage: "clock")
                             Button {
@@ -109,7 +109,7 @@ struct SearchView: View {
                     listTitle("Try searching")
                         .frame(minHeight: 44)
                         .padding(.top, model.recents.queries.isEmpty ? 0 : Theme.Spacing.space3)
-                    ForEach(model.suggestions, id: \.self) { query in
+                    ForEach(model.suggestions, id: \.suggestionRow) { query in
                         searchRow(query, systemImage: "magnifyingglass", trailingImage: "arrow.up.right")
                     }
                 }
@@ -319,4 +319,16 @@ private extension View {
             .overlay { Capsule().strokeBorder(active ? Theme.colors.text : Theme.colors.lineStrong) }
             .contentShape(.capsule)
     }
+}
+
+/// A row's identity in the list before searching. The same search can be both a recent one and a suggestion, and two rows
+/// with one identity would leave one of them blank.
+private enum StartRow: Hashable {
+    case recent(String)
+    case suggestion(String)
+}
+
+private extension String {
+    var recentRow: StartRow { .recent(self) }
+    var suggestionRow: StartRow { .suggestion(self) }
 }

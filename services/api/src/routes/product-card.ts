@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import type { Selectable } from "kysely";
+import { type Selectable, sql } from "kysely";
 import { ownTags } from "../authz.js";
 import type { Db } from "../db.js";
 import type { Products } from "../schema.js";
@@ -59,6 +59,19 @@ export const productCardColumns = [
 ] as const;
 
 type ProductCardRow = Pick<Selectable<Products>, (typeof productCardColumns)[number]>;
+
+/**
+ * Whether search and Explore may show a `products` row: listed, available and with its main photo
+ * ready.
+ *
+ * @returns The condition, for a query that selects from `products`.
+ */
+export function isShowable() {
+  return sql<boolean>`(
+    products.listed and products.availability = 'available'
+    and products.image_key is not null and products.image_w is not null and products.image_h is not null
+  )`;
+}
 
 /**
  * Builds a product card from a `products` row.

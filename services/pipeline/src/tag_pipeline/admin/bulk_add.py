@@ -1,6 +1,7 @@
 """Bulk add: check a pasted list of domains for a public Shopify feed and add the working ones as sources."""
 
 import html
+import logging
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -12,6 +13,8 @@ from psycopg import Connection
 from tag_pipeline import shopify
 from tag_pipeline.admin import sources
 from tag_pipeline.shopify import Throttle
+
+log = logging.getLogger(__name__)
 
 MAX_DOMAINS = 100
 CHECK_TIMEOUT = httpx.Timeout(10.0)
@@ -195,7 +198,7 @@ def bulk_add(
     """Check each domain's feed and add the working ones as active Shopify sources, queuing one import each.
 
     Each line is added and its import queued in one transaction. A line that fails is reported as an
-    `ERROR` and the run goes on.
+    `ERROR` and the run goes on. Each result is logged, so `scripts/catalog-status` can read it later.
 
     Args:
         conn: Database connection in autocommit mode.
@@ -210,14 +213,18 @@ def bulk_add(
     existing = _existing_domains(conn)
     for done, line in enumerate(lines):
         progress(done, line)
-        if line.domain is None:
-            yield Result(line.text, Outcome.NOT_A_DOMAIN)
-            continue
-        try:
-            result = _add_line(conn, http, line.domain, existing, interval)
-        except Exception as error:
-            result = Result(line.domain, Outcome.ERROR, reason=_short_reason(error))
+        result = _result(conn, http, line, existing, interval)
+        log.info("bulk add: %s: %s", result.entry, result.label)
         yield result
+
+
+def _result(conn: Connection, http: httpx.Client, line: Line, existing: set[str], interval: float) -> Result:
+    if line.domain is None:
+        return Result(line.text, Outcome.NOT_A_DOMAIN)
+    try:
+        return _add_line(conn, http, line.domain, existing, interval)
+    except Exception as error:
+        return Result(line.domain, Outcome.ERROR, reason=_short_reason(error))
 
 
 def _add_line(conn: Connection, http: httpx.Client, domain: str, existing: set[str], interval: float) -> Result:

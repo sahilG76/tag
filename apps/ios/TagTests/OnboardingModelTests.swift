@@ -258,10 +258,10 @@ struct MakeProfileModelTests {
         #expect(log.events.map(\.0) == [.signedUp])
     }
 
-    @Test func anUploadedPhotoIsSavedWithTheProfile() async throws {
+    @Test func anUploadedPhotoIsSavedWithTheProfile() async {
         let model = makeModel()
         await model.load()
-        await model.pickPhoto(try #require(Self.pngData()))
+        await model.pickPhoto(Self.photo)
         #expect(model.photo?.key == "u/1/abc")
         #expect(model.uploadingPhoto == nil)
         model.username = "alex"
@@ -273,31 +273,31 @@ struct MakeProfileModelTests {
 
     @Test func anUnreadablePhotoFails() async {
         let model = makeModel()
-        await model.pickPhoto(Data("not an image".utf8))
+        model.photoUnreadable()
         #expect(model.photoFailure == .unreadable)
         #expect(model.photoFailure?.message == "Couldn't read that photo. Try another.")
         #expect(model.photo == nil)
     }
 
-    @Test func aFailedUploadFails() async throws {
+    @Test func aFailedUploadFails() async {
         backend.uploadResult = .failure(AccountError.photoUploadFailed)
         let model = makeModel()
-        await model.pickPhoto(try #require(Self.pngData()))
+        await model.pickPhoto(Self.photo)
         #expect(model.photoFailure == .uploadFailed)
         #expect(model.photoFailure?.message == "Couldn't upload your photo. Try again.")
         #expect(model.photo == nil)
         #expect(model.uploadingPhoto == nil)
     }
 
-    @Test func aFailedNewPickKeepsTheEarlierPhoto() async throws {
+    @Test func aFailedNewPickKeepsTheEarlierPhoto() async {
         let model = makeModel()
-        await model.pickPhoto(try #require(Self.pngData()))
+        await model.pickPhoto(Self.photo)
         backend.uploadResult = .failure(AccountError.photoUploadFailed)
-        await model.pickPhoto(try #require(Self.pngData()))
+        await model.pickPhoto(Self.photo)
         #expect(model.photoFailure == .uploadFailed)
         #expect(model.photo?.key == "u/1/abc")
         #expect(model.shownPhoto != nil)
-        await model.pickPhoto(nil)
+        model.photoUnreadable()
         #expect(model.photo?.key == "u/1/abc")
     }
 
@@ -339,11 +339,11 @@ struct MakeProfileModelTests {
         #expect(model.loadFailed)
     }
 
-    private static func pngData() -> Data? {
+    private static var photo: UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { context in
             UIColor.purple.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
-        }.pngData()
+        }
     }
 }
 

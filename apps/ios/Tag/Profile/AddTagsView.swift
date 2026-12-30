@@ -204,7 +204,7 @@ private struct PickableTag: View {
                 Theme.colors.surface
                     .frame(height: 130)
                     .overlay {
-                        ProductPhoto(image: tag.product.image, cdnWidth: .compact)
+                        CoverPhoto(image: tag.product.image, cdnWidth: .default)
                             .padding(selected ? 3 : 0)
                     }
                     .clipShape(.rect(cornerRadius: 16))

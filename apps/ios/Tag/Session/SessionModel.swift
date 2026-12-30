@@ -20,6 +20,8 @@ final class SessionModel {
     static let signInFailedMessage = "Couldn't sign in. Try again."
     /// Red inline copy in the Delete account sheet when the API keeps the account.
     static let deleteAccountFailedMessage = "Couldn't delete your account. Try again."
+    /// How long the tabs wait for ``hasFriends`` once the session is confirmed.
+    static let friendsWait: Duration = .seconds(1)
 
     private(set) var phase: Phase = .restoring {
         didSet {
@@ -29,23 +31,29 @@ final class SessionModel {
     }
     /// The signed-in account's id, known once the session is confirmed; `nil` in every other phase.
     private(set) var userID: UUID?
+    /// Whether the account had friends when the session was confirmed, known before the tabs show. `false` when the
+    /// API didn't say within ``friendsWait``, and during onboarding.
+    private(set) var hasFriends = false
     private(set) var isSigningIn = false
     private(set) var signInError: String?
     private(set) var isDeletingAccount = false
     private(set) var deleteAccountError: String?
 
     @ObservationIgnored private let backend: any SessionBackend
+    @ObservationIgnored private let friendsWait: Duration
     @ObservationIgnored private let identify: @MainActor (UUID) -> Void
     @ObservationIgnored private let resetAnalytics: @MainActor () -> Void
     @ObservationIgnored private let forgetAccount: @MainActor (UUID) -> Void
 
     /// - Parameters:
     ///   - backend: The sign-in and `GET /v1/me` calls.
+    ///   - friendsWait: How long the tabs wait for the friends answer once the session is confirmed.
     ///   - identify: Links analytics to the signed-in user id.
     ///   - resetAnalytics: Starts a new anonymous analytics identity when the session is forgotten.
     ///   - forgetAccount: Clears what this device keeps for an account once it is deleted.
     init(
         backend: any SessionBackend,
+        friendsWait: Duration = SessionModel.friendsWait,
         identify: @escaping @MainActor (UUID) -> Void = Analytics.identify(userID:),
         resetAnalytics: @escaping @MainActor () -> Void = Analytics.reset,
         forgetAccount: @escaping @MainActor (UUID) -> Void = {
@@ -54,6 +62,7 @@ final class SessionModel {
         }
     ) {
         self.backend = backend
+        self.friendsWait = friendsWait
         self.identify = identify
         self.resetAnalytics = resetAnalytics
         self.forgetAccount = forgetAccount
@@ -150,13 +159,18 @@ final class SessionModel {
     }
 
     private func route() async {
+        let friends = Task { (try? await backend.hasFriends()) ?? false }
+        defer { friends.cancel() }
         do {
             let user = try await backend.currentUser()
             guard !Task.isCancelled else { return }
             switch user {
             case .user(let id, let step):
+                let isFriendly = step == .done ? await answer(of: friends) : false
+                guard !Task.isCancelled, backend.tokens.read() != nil else { return }
                 identify(id)
                 userID = id
+                hasFriends = isFriendly
                 phase = .signedIn(onboardingStep: step)
             case .unauthorized:
                 if backend.tokens.read() != nil {
@@ -169,6 +183,15 @@ final class SessionModel {
             guard !Task.isCancelled, !TagAPI.isCancellation(error) else { return }
             phase = .unreachable
         }
+    }
+
+    private func answer(of friends: Task<Bool, Never>) async -> Bool {
+        let limit = Task {
+            try await Task.sleep(for: friendsWait)
+            friends.cancel()
+        }
+        defer { limit.cancel() }
+        return await friends.value
     }
 
     private func forgetSession() {

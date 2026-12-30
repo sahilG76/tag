@@ -4,7 +4,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-STORE_PRODUCT_CAP = 1_000
+STORE_PRODUCT_CAP = 300
 """The most products one store shows. The rest are hidden, never deleted."""
 
 

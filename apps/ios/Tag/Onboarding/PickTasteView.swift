@@ -1,9 +1,11 @@
 import DesignTokens
 import SwiftUI
 
-/// Pick your taste: styles, an optional browse lean, and categories, with a 5+ counter.
+/// Pick your taste: styles, an optional browse lean, and categories, with a 5+ counter. At the accessibility text sizes
+/// the title scrolls with the chips, so neither is cut off.
 struct PickTasteView: View {
     @Environment(SessionModel.self) private var session
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var model: PickTasteModel
 
     init(backend: any AccountBackend) {
@@ -14,21 +16,32 @@ struct PickTasteView: View {
         ZStack {
             Theme.colors.ground.ignoresSafeArea()
             VStack(spacing: 0) {
-                OnboardingHeader(
-                    screen: .pickTaste,
-                    title: "What's your style?",
-                    message: "Pick 5 or more — scroll for lots more. This shapes Explore, and it keeps learning from what you save."
-                ) {
-                    session.showOnboardingStep(.profile)
+                if textSize.isAccessibilitySize {
+                    ScrollView {
+                        header
+                        content { TastePicks(model: model) }
+                    }
+                } else {
+                    header
+                    content { ScrollView { TastePicks(model: model) } }
                 }
-                content
                 footer
             }
         }
         .task { await model.load() }
     }
 
-    @ViewBuilder private var content: some View {
+    private var header: some View {
+        OnboardingHeader(
+            screen: .pickTaste,
+            title: "What's your style?",
+            message: "Pick 5 or more — scroll for lots more. This shapes Explore, and it keeps learning from what you save."
+        ) {
+            session.showOnboardingStep(.profile)
+        }
+    }
+
+    @ViewBuilder private func content(@ViewBuilder picks: () -> some View) -> some View {
         if let error = model.loadError {
             RetryView(message: error) { Task { await model.load() } }
                 .frame(maxHeight: .infinity)
@@ -36,7 +49,7 @@ struct PickTasteView: View {
             ProgressView().tint(Theme.colors.muted)
                 .frame(maxHeight: .infinity)
         } else {
-            TastePicks(model: model)
+            picks()
         }
     }
 

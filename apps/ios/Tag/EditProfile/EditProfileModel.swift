@@ -79,12 +79,14 @@ final class EditProfileModel {
             && (normalizedUsername == saved.username || usernameStatus == .available)
     }
 
-    /// Marks the username as being checked, or answers at once when it is empty, breaks the rules or is already yours.
+    /// Marks the username as being checked, or answers at once when it is missing, breaks the rules or is already yours.
     /// Call on every edit, then ``checkUsername()`` after ``MakeProfileModel/checkDelay``.
     func usernameChanged() {
         let value = normalizedUsername
-        if value == saved.username || value.isEmpty {
+        if value == saved.username {
             usernameStatus = .empty
+        } else if value.isEmpty {
+            usernameStatus = .missing
         } else {
             usernameStatus = MakeProfileModel.followsRules(value) ? .checking : .invalid
         }

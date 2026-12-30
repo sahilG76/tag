@@ -47,7 +47,7 @@ struct YourStyleView: View {
         } else if model.isLoading {
             ProgressView().tint(Theme.colors.muted)
         } else {
-            TastePicks(model: model)
+            ScrollView { TastePicks(model: model) }
         }
     }
 }

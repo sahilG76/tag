@@ -165,13 +165,10 @@ struct ProfileSearchView: View {
                 LazyHStack(spacing: PhotoGrid.gap) {
                     ForEach(recentlyViewed.products) { product in
                         result(opening: product) {
-                            Color.clear
-                                .overlay { ProductPhoto(image: product.image, cdnWidth: .compact) }
+                            CoverPhoto(image: product.image, cdnWidth: .default)
                                 .containerRelativeFrame(.horizontal, count: 4, spacing: PhotoGrid.gap)
                                 .frame(height: 120)
-                                .background(Theme.colors.surfaceRaised)
                                 .clipShape(.rect(cornerRadius: PhotoGrid.cardRadius))
-                                .contentShape(.rect)
                         }
                         .accessibilityLabel(product.title)
                     }

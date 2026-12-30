@@ -49,7 +49,11 @@ struct DestructiveConfirmSheet<Check: View>: View {
                 .disabled(isWorking)
             Button(action: confirm) {
                 ZStack {
-                    Text(actionTitle).opacity(isWorking ? 0 : 1)
+                    Text(actionTitle)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .padding(.horizontal, Theme.Spacing.space4)
+                        .opacity(isWorking ? 0 : 1)
                     if isWorking { ProgressView().tint(Theme.colors.onRed) }
                 }
                 .font(.custom(Theme.Typography.family, size: 16).weight(.bold))

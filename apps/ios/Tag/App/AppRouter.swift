@@ -1,7 +1,8 @@
 import DesignTokens
 import SwiftUI
 
-/// Routes on the session: Welcome when signed out, the first incomplete onboarding step, or the tabs on Profile once onboarding is done.
+/// Routes on the session: Welcome when signed out, the first incomplete onboarding step, or the tabs once onboarding is done:
+/// on Friends for someone who has friends when the app opens, else on Profile.
 /// Checks the stored session at launch and whenever the API environment changes.
 struct AppRouter: View {
     @Environment(APIStore.self) private var api
@@ -21,7 +22,7 @@ struct AppRouter: View {
     @ViewBuilder private var content: some View {
         #if DEBUG
         if Self.skipsSignInGate {
-            RootView(initialTab: pendingTab.initialTab(or: .explore))
+            RootView(initialTab: pendingTab.tab ?? .explore)
         } else {
             routed
         }
@@ -49,7 +50,7 @@ struct AppRouter: View {
         case .unreachable:
             UnreachableView { Task { await session.restore() } }
         case .signedIn(onboardingStep: .done):
-            RootView(initialTab: pendingTab.initialTab(or: .profile))
+            RootView(initialTab: pendingTab.initialTab(hasFriends: session.hasFriends))
         case .signedIn(let step):
             OnboardingStepView(
                 step: step, backend: APIAccountBackend(api: api), friends: APIFriendsBackend(client: api.client)
@@ -71,10 +72,10 @@ struct PendingTab: Equatable {
 
     /// The tab to show first when the tabs mount.
     ///
-    /// - Parameter fallback: The tab without a deep link.
-    /// - Returns: The deep link's tab, or `fallback`.
-    func initialTab(or fallback: AppTab) -> AppTab {
-        tab ?? fallback
+    /// - Parameter hasFriends: Whether the viewer has friends.
+    /// - Returns: The deep link's tab; without one, Friends for someone with friends, else Profile.
+    func initialTab(hasFriends: Bool) -> AppTab {
+        tab ?? (hasFriends ? .friends : .profile)
     }
 }
 

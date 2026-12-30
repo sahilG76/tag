@@ -40,10 +40,8 @@ struct EditProfileView: View {
             await model.checkUsername()
         }
         .photosPicker(isPresented: $pickingPhoto, selection: $photoItem, matching: .images)
-        .onChange(of: photoItem) {
-            guard let item = photoItem else { return }
-            photoItem = nil
-            Task { await model.pickPhoto(try? await item.loadTransferable(type: Data.self)) }
+        .movesAndScales($photoItem, unreadable: model.photoUnreadable) { photo in
+            Task { await model.pickPhoto(photo) }
         }
     }
 

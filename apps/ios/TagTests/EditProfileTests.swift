@@ -16,8 +16,8 @@ struct EditProfileModelTests {
         account.show(AccountProfile(name: "ava stone", username: "ava", pronouns: "she/her", photoKey: "u/1/old"))
     }
 
-    private static var photo: Data {
-        UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { context in
+    private static var photo: UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { context in
             UIColor.red.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
         }
@@ -162,7 +162,7 @@ struct EditProfileModelTests {
 
     @Test func anUnreadablePhotoKeepsTheEarlierPhoto() async {
         let model = EditProfileModel(account: account)
-        await model.pickPhoto(Data("not an image".utf8))
+        model.photoUnreadable()
         #expect(model.photoFailure == .unreadable)
         #expect(model.photoFailure?.message == "Couldn't read that photo. Try another.")
         #expect(model.fields.photo?.key == "u/1/old")

@@ -105,12 +105,15 @@ final class EditProfileModel {
         usernameStatus = status
     }
 
-    /// Shrinks a picked photo to a JPEG and uploads it. If it fails, the photo shown before stays.
+    /// Says the picked file isn't a photo the app can read. The photo shown before stays.
+    func photoUnreadable() { photoFailure = .unreadable }
+
+    /// Uploads the square chosen in Move and Scale. If it fails, the photo shown before stays.
     ///
-    /// - Parameter data: The picked photo's data, in any format UIKit reads, or `nil` when it couldn't be read.
-    func pickPhoto(_ data: Data?) async {
+    /// - Parameter image: The square, from ``PhotoCrop/cut(_:from:)``.
+    func pickPhoto(_ image: UIImage) async {
         photoFailure = nil
-        guard let data, let image = UIImage(data: data), let jpeg = MakeProfileModel.jpeg(from: image) else {
+        guard let jpeg = MakeProfileModel.jpeg(from: image) else {
             photoFailure = .unreadable
             return
         }

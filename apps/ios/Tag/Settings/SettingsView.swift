@@ -126,6 +126,7 @@ private struct DeleteAccountSheet: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.done)
+                    .accessibilityLabel(prompt)
             }
         }
         .padding(.top, Theme.Spacing.space2)

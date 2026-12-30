@@ -286,6 +286,7 @@ private struct QuietFeed: View {
             Text("Your feed is quiet")
                 .font(.custom(Theme.Typography.family, size: 20).weight(.bold))
                 .foregroundStyle(Theme.colors.text)
+                .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
             Text("Tag is better with friends. Invite a few and you'll see what they're tagging here.")
                 .font(.custom(Theme.Typography.family, size: 14))
@@ -297,6 +298,8 @@ private struct QuietFeed: View {
                 Text("Find friends by username")
                     .font(.custom(Theme.Typography.family, size: 15).weight(.bold))
                     .foregroundStyle(Theme.colors.text)
+                    .multilineTextAlignment(.center)
+                    .padding(.vertical, Theme.Spacing.space2)
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .overlay { Capsule().strokeBorder(Theme.colors.text, lineWidth: 1.5) }
                     .contentShape(.capsule)
@@ -331,7 +334,8 @@ private struct QuietFeed: View {
             .font(.custom(Theme.Typography.family, size: 13).weight(.bold))
             .foregroundStyle(Theme.colors.text)
             .padding(.horizontal, 14)
-            .frame(height: 36)
+            .padding(.vertical, Theme.Spacing.space1)
+            .frame(minHeight: 36)
             .overlay { Capsule().strokeBorder(Theme.colors.lineStrong) }
             .frame(minHeight: 44)
             .contentShape(.capsule)

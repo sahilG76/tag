@@ -135,7 +135,9 @@ def check_feed(http: httpx.Client, domain: str, throttle: Throttle) -> FeedCheck
     """
     throttle.wait()
     try:
-        response = http.get(f"https://{domain}/products.json", params={"limit": 1}, timeout=CHECK_TIMEOUT)
+        response = http.get(
+            f"https://{domain}/products.json", params={"limit": shopify.PAGE_SIZE}, timeout=CHECK_TIMEOUT
+        )
     except httpx.HTTPError:
         return FeedCheck(Outcome.NO_FEED)
     if _is_password_page(response):

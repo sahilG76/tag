@@ -77,7 +77,7 @@ Run one by hand with `insert into jobs (kind, payload) values ('import_source', 
 
 ### Store cap
 
-[`store_cap.py`](src/tag_pipeline/store_cap.py). Each store shows at most `config.STORE_PRODUCT_CAP` (1,000) products. The rest have `listed = false`, which keeps them out of Explore and search and stops labeling and photo copying. They keep their row, labels and photos, so raising the cap brings them back on the next import.
+[`store_cap.py`](src/tag_pipeline/store_cap.py). Each store shows at most `config.STORE_PRODUCT_CAP` (300) products. The rest have `listed = false`, which keeps them out of Explore and search and stops labeling and photo copying. They keep their row, labels and photos, so raising the cap brings them back on the next import.
 
 - **Which ones:** tagged products always stay, even over the cap, and take places first. Then in stock, newest first in the feed's order. Sold-out products only fill places left over. A product that fails validation is never listed, tagged or not.
 - **On import:** `catalog.write_feed` picks from the products read; then `store_cap.enforce` hides the ones it didn't read, 500 per transaction, so no long lock is held.

@@ -1,0 +1,236 @@
+#!/usr/bin/python3 -I
+"""Print how each store's latest import went, from production's Railway logs.
+
+Usage: scripts/catalog-status [--since 24h] [--domains <file>]
+
+It only ever runs two read-only Railway commands, ``deployment list`` and
+``logs``, with this Mac's own ``railway login``. It sees as far back as Railway
+keeps logs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+PROJECT = "5ee57693-455d-4407-87f6-dbbbb879b2bc"
+WORKER = "pipeline-worker"
+ADMIN = "admin"
+WORKER_FILTER = " OR ".join(
+    f'"{text}"'
+    for text in (
+        "import_source) attempt",
+        "importer: importing",
+        "/meta.json",
+        "importer: imported",
+        "PermanentJobError:",
+        "httpx.",
+    )
+)
+ADMIN_FILTER = '"bulk add:"'
+MAX_LINES = 5000
+MAX_ATTEMPTS = 5
+TIMEOUT_SECONDS = 60
+
+READS = (("deployment", "list"), ("logs",))
+DEPLOYMENT_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+TIME = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d):\d\d")
+ATTEMPT = re.compile(r"job (\S+) \(import_source\) attempt (\d+) (started|failed)")
+STARTING = re.compile(r"importer: importing (\S+)|GET https://([^/\s]+)/meta\.json")
+IMPORTED = re.compile(r"importer: imported .+?: (\d+) read")
+RAISED = re.compile(r"^[\w.]*(?:PermanentJobError|httpx\.\w+): (.+)")
+BULK_ADD = re.compile(r"bulk add: (\S+): (.+)")
+
+
+class RailwayError(Exception):
+    """Railway couldn't be asked, or its answer couldn't be used."""
+
+
+@dataclass
+class Import:
+    """A store's latest import.
+
+    Attributes:
+        state: ``imported``, ``importing``, ``retrying`` or ``failed``.
+        at: When the state was logged, in UTC.
+        detail: The products read, or why it failed.
+    """
+
+    state: str
+    at: str
+    detail: str = ""
+
+
+def bare_domain(entry: str) -> str:
+    """Strip the scheme, ``www.``, path and case from a pasted domain or URL."""
+    host = re.sub(r"^https?://", "", entry.strip().lower())
+    return re.split(r"[/?#:]", host, maxsplit=1)[0].removeprefix("www.")
+
+
+def read_imports(lines: list[str]) -> dict[str, Import]:
+    """Follow one deployment's import log lines, which come one import at a time.
+
+    Args:
+        lines: The worker's log messages, oldest first.
+
+    Returns:
+        The latest import by domain. A failure before the store was named is
+        under ``unknown store (job <id>)``.
+    """
+    imports: dict[str, Import] = {}
+    domains: dict[str, str] = {}
+    job = at = ""
+    failed: Import | None = None
+    for line in lines:
+        if time := TIME.match(line):
+            at = time[1]
+        if attempt := ATTEMPT.search(line):
+            job, number, event = attempt[1], int(attempt[2]), attempt[3]
+            failed = None
+            if event == "failed":
+                failed = Import("failed" if number >= MAX_ATTEMPTS else "retrying", at, f"attempt {number}")
+                imports[domains.get(job, f"unknown store (job {job})")] = failed
+        elif starting := STARTING.search(line):
+            domains[job] = (starting[1] or starting[2]).removeprefix("www.")
+            imports[domains[job]] = Import("importing", at)
+        elif imported := IMPORTED.search(line):
+            if job in domains:
+                imports[domains[job]] = Import("imported", at, f"{imported[1]} products read")
+        elif failed and (raised := RAISED.match(line)):
+            failed.detail = raised[1]
+            if "PermanentJobError" in line:
+                failed.state = "failed"
+    return imports
+
+
+def read_bulk_adds(lines: list[str]) -> dict[str, str]:
+    """Find what the last bulk add said about each brand, by domain."""
+    found = (BULK_ADD.search(line) for line in lines)
+    return {bare_domain(match[1]): match[2] for match in found if match}
+
+
+def report(imports: dict[str, Import], bulk_adds: dict[str, str], domains: list[str] | None) -> str:
+    """Write the result as text.
+
+    Args:
+        imports: The latest import by domain.
+        bulk_adds: What the last bulk add said, by domain.
+        domains: The only stores to show, or None for every store seen.
+
+    Returns:
+        One line per store, problems first, then the totals.
+    """
+    rows: list[tuple[str, str, str, str]] = []
+    for domain in domains if domains is not None else sorted({*imports, *bulk_adds}):
+        if domain in imports:
+            latest = imports[domain]
+            rows.append((latest.state, domain, latest.at, latest.detail))
+        elif bulk_adds.get(domain, "").startswith("Added"):
+            rows.append(("waiting", domain, "", "added, import not started"))
+        elif domain in bulk_adds:
+            rows.append(("not added", domain, "", bulk_adds[domain]))
+        else:
+            rows.append(("not seen", domain, "", "no import in these logs"))
+    order = ("not seen", "not added", "failed", "retrying", "waiting", "importing", "imported")
+    rows.sort(key=lambda row: order.index(row[0]))
+    lines = [f"{state:<10} {domain:<32} {at:<17} {detail}".rstrip() for state, domain, at, detail in rows]
+    counts = [f"{sum(row[0] == state for row in rows)} {state}" for state in order if any(row[0] == state for row in rows)]
+    return "\n".join([*lines, "", f"{len(rows)} stores: {', '.join(counts) or 'none seen'} (times in UTC)"])
+
+
+def railway(*args: str) -> str:
+    """Run one of the ``READS`` commands, without a shell, and return its output."""
+    if not any(args[: len(read)] == read for read in READS):
+        raise RailwayError(f"refusing to run anything but a read: {args[:2]}")
+    try:
+        result = subprocess.run(["railway", *args], capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise RailwayError(f"railway {args[0]} didn't run: {error}") from error
+    if result.returncode != 0:
+        raise RailwayError(f"railway {args[0]} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def deployments_since(listed: list[dict[str, str]], since: datetime) -> list[str]:
+    """Pick the deployments that ran after ``since``, oldest first.
+
+    Args:
+        listed: Railway's deployments.
+        since: The start of the period.
+
+    Returns:
+        Ids of those made since, and of the one already running then.
+    """
+    ran = sorted((each for each in listed if each["status"] != "SKIPPED"), key=lambda each: each["createdAt"])
+    start = since.strftime("%Y-%m-%dT%H:%M:%S")
+    before = [each["id"] for each in ran if each["createdAt"] < start]
+    return before[-1:] + [each["id"] for each in ran if each["createdAt"] >= start]
+
+
+def logs(service: str, since: datetime, text_filter: str) -> list[list[str]]:
+    """Read a production service's matching log messages, per deployment, oldest first."""
+    where = ("--project", PROJECT, "--service", service, "--environment", "production")
+    listed = json.loads(railway("deployment", "list", *where, "--limit", "100", "--json"))
+    start = since.strftime("%Y-%m-%dT%H:%M:%SZ")
+    found = []
+    for deployment in deployments_since(listed, since):
+        if not DEPLOYMENT_ID.fullmatch(deployment):
+            raise RailwayError(f"unexpected deployment id: {deployment!r}")
+        output = railway(
+            "logs", deployment, *where, "--since", start, "--lines", str(MAX_LINES), "--filter", text_filter, "--json"
+        )
+        entries = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+        if len(entries) >= MAX_LINES:
+            print(f"catalog-status: only the last {MAX_LINES} lines of {service} were read", file=sys.stderr)
+        found.append([entry["message"] for entry in sorted(entries, key=lambda entry: entry["timestamp"])])
+    return found
+
+
+def period(text: str) -> timedelta:
+    """Parse ``90m``, ``24h`` or ``7d``."""
+    match = re.fullmatch(r"(\d+)([mhd])", text)
+    if not match:
+        raise argparse.ArgumentTypeError("use minutes, hours or days, such as 90m, 24h or 7d")
+    return timedelta(**{{"m": "minutes", "h": "hours", "d": "days"}[match[2]]: int(match[1])})
+
+
+def main(args: list[str]) -> int:
+    """Print the report.
+
+    Args:
+        args: The command-line arguments.
+
+    Returns:
+        0 when it was printed, 1 when Railway's logs couldn't be read.
+    """
+    parser = argparse.ArgumentParser(prog="catalog-status", description="How each store's latest import went.")
+    parser.add_argument("--since", type=period, default="24h", help="how far back to look (default 24h)")
+    parser.add_argument("--domains", type=Path, help="file with one domain or URL per line: show only these")
+    options = parser.parse_args(args)
+    domains = None
+    if options.domains:
+        pasted = options.domains.read_text().splitlines()
+        domains = list(dict.fromkeys(bare_domain(line) for line in pasted if line.strip()))
+    since = datetime.now(timezone.utc) - options.since
+    imports: dict[str, Import] = {}
+    bulk_adds: dict[str, str] = {}
+    try:
+        for lines in logs(WORKER, since, WORKER_FILTER):
+            imports.update(read_imports(lines))
+        for lines in logs(ADMIN, since, ADMIN_FILTER):
+            bulk_adds.update(read_bulk_adds(lines))
+    except (RailwayError, ValueError, KeyError) as error:
+        print(f"catalog-status: {error}", file=sys.stderr)
+        return 1
+    print(report(imports, bulk_adds, domains))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -406,6 +406,107 @@ describe("search routes", () => {
     });
   });
 
+  it.each(["relevance", "price_asc", "price_desc", "newest"])(
+    "leaves sold-out products out of %s results, totals and the count",
+    async (sort) => {
+      const setAvailability = (availability: "available" | "unavailable") =>
+        db.updateTable("products").set({ availability }).where("id", "=", coat).execute();
+      await setAvailability("unavailable");
+      const results = await search({ q: word, sort });
+      expect(ids(results).sort()).toEqual([shirt, dress, tote].sort());
+      expect(results.total).toBe(3);
+      expect(await count({ q: word })).toBe(3);
+      await setAvailability("available");
+      expect(ids(await search({ q: word, sort }))).toContain(coat);
+    },
+  );
+
+  it("leaves out prices not in US dollars only while a price filter is on", async () => {
+    await db.updateTable("products").set({ currency: "GBP" }).where("id", "=", tote).execute();
+    for (const price of [
+      { price: "50_100" },
+      { price_min: "7000", price_max: "8000" },
+      { price_max: "7500" },
+      { price_min: "7500" },
+    ] as Record<string, string>[]) {
+      const results = await search({ q: word, ...price });
+      expect(ids(results)).not.toContain(tote);
+      expect(results.total).toBe(await count({ q: word, ...price }));
+    }
+    for (const sort of ["relevance", "price_asc", "price_desc", "newest"]) {
+      expect(ids(await search({ q: word, sort }))).toContain(tote);
+    }
+    expect(await count({ q: word })).toBe(4);
+    await db.updateTable("products").set({ currency: "USD" }).where("id", "=", tote).execute();
+    expect(ids(await search({ q: word, price: "50_100" }))).toEqual([tote]);
+  });
+
+  describe("lookalike words", () => {
+    const query = "marlenfold";
+    const real = Array.from({ length: 5 }, () => randomUUID() as string);
+    const lookalike = randomUUID();
+    const sorts = ["relevance", "price_asc", "price_desc", "newest"];
+
+    beforeAll(async () => {
+      await db
+        .insertInto("products")
+        .values(
+          [...real, lookalike].map((productId, i) => ({
+            id: productId,
+            source_id: sourceId,
+            external_id: productId,
+            title: productId === lookalike ? "Marlenfolk Satchel" : "Marlenfold Satchel",
+            brand: `Lookalike Brand ${i}`,
+            store_name: "Search Test Supply",
+            url: `https://search.example/${productId}`,
+            price_cents: 5000,
+            currency: "USD",
+            colors: [i === 0 ? "orange" : "yellow"],
+            ...photo,
+          })),
+        )
+        .execute();
+    });
+
+    it.each(sorts)("are left out of %s when enough products have the word", async (sort) => {
+      const results = await search({ q: query, sort });
+      expect(ids(results).sort()).toEqual([...real].sort());
+      expect(results.total).toBe(5);
+      expect(await count({ q: query })).toBe(5);
+    });
+
+    it("stay out when a filter leaves few results", async () => {
+      expect(ids(await search({ q: query, color: "orange", sort: "newest" }))).toEqual([real[0]]);
+      expect(await count({ q: query, color: "orange" })).toBe(1);
+    });
+
+    it.each(sorts)("still find a misspelled word by %s", async (sort) => {
+      const results = await search({ q: "marlenfld", sort });
+      expect(ids(results)).toEqual(expect.arrayContaining(real));
+      expect(results.total).toBe(await count({ q: "marlenfld" }));
+    });
+
+    it("fill in only for the misspelled word of a query", async () => {
+      expect(ids(await search({ q: `${query} satchl`, sort: "newest" })).sort()).toEqual(
+        [...real].sort(),
+      );
+    });
+
+    it("are used when too few products have the word", async () => {
+      const show = (listed: boolean) =>
+        db
+          .updateTable("products")
+          .set({ listed })
+          .where("id", "=", real[0] as string)
+          .execute();
+      await show(false);
+      expect(ids(await search({ q: query, sort: "newest" })).sort()).toEqual(
+        [...real.slice(1), lookalike].sort(),
+      );
+      await show(true);
+    });
+  });
+
   it("filters by any of the picked departments", async () => {
     expect(ids(await search({ q: word, dept: "men" })).sort()).toEqual([shirt, tote].sort());
     expect(ids(await search({ q: word, dept: "women,unisex" })).sort()).toEqual(

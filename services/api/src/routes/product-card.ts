@@ -61,12 +61,16 @@ export const productCardColumns = [
 type ProductCardRow = Pick<Selectable<Products>, (typeof productCardColumns)[number]>;
 
 /**
- * Whether a `products` row's main photo is ready. Search and Explore show only these products.
+ * Whether search and Explore may show a `products` row: listed, available and with its main photo
+ * ready.
  *
  * @returns The condition, for a query that selects from `products`.
  */
-export function hasPhoto() {
-  return sql<boolean>`(products.image_key is not null and products.image_w is not null and products.image_h is not null)`;
+export function isShowable() {
+  return sql<boolean>`(
+    products.listed and products.availability = 'available'
+    and products.image_key is not null and products.image_w is not null and products.image_h is not null
+  )`;
 }
 
 /**

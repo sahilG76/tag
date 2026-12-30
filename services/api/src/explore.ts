@@ -4,7 +4,7 @@ import { recordServed } from "./impressions.js";
 import { rankingConfig } from "./ranking-config.js";
 import { type RankedProduct, rerank } from "./rerank.js";
 import {
-  hasPhoto,
+  isShowable,
   type ProductCard,
   productCardColumns,
   toProductCard,
@@ -107,8 +107,7 @@ function inBrowse({ browse }: Viewer) {
 
 function showable(viewer: Viewer) {
   return sql<boolean>`(
-    products.listed and products.availability = 'available'
-    and ${hasPhoto()}
+    ${isShowable()}
     and not exists (
       select 1 from tags where tags.user_id = ${viewer.id} and tags.product_id = products.id
     )

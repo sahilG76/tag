@@ -2,10 +2,14 @@ import DesignTokens
 import SwiftUI
 
 /// The save sheet: pick any boards (none checked for a new Tag), + New board, or Skip to keep it in Tags only.
-/// A product tagged already reopens it with its boards checked and Remove from my Tags at the bottom.
+/// A product tagged already reopens it with its boards checked and Remove from my Tags at the bottom. It has no Skip:
+/// saving with no board checked is how a Tag leaves all its boards.
+///
+/// + New board and Save stay on screen while the boards scroll. At the accessibility text sizes the rest of the sheet
+/// scrolls with the boards.
 ///
 /// Board rows stay disabled until the checks are set, so a late load never overwrites a pick. Editing a Tag waits for
-/// its current boards before Save, Skip or + New board can replace them.
+/// its current boards before Save or + New board can replace them.
 struct SaveSheet: View {
     /// The longest board name, in UTF-16 code units as the API counts it.
     static let boardNameLimit = 60
@@ -18,7 +22,12 @@ struct SaveSheet: View {
     @State private var savedTagFailed = false
     @State private var naming = false
     @State private var boardName = ""
+    @State private var topHeight: CGFloat = 0
+    @State private var listHeight: CGFloat = 0
+    @State private var bottomHeight: CGFloat = 0
+    @State private var hasMoreBelow = false
     @FocusState private var nameFocused: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.space2) {
@@ -29,11 +38,11 @@ struct SaveSheet: View {
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, Theme.Spacing.space6)
-        .padding(.bottom, Theme.Spacing.space3)
+        .padding(.top, Self.topPadding)
+        .padding(.bottom, Self.bottomPadding)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.colors.surface)
-        .presentationDetents(naming ? [.height(300)] : [mode == .edit ? .fraction(0.6) : .medium, .large])
+        .presentationDetents(detents)
         .presentationDragIndicator(.visible)
         .presentationBackground(Theme.colors.surface)
         .presentationCornerRadius(24)
@@ -61,9 +70,72 @@ struct SaveSheet: View {
         return current.mode
     }
 
+    // MARK: - Height
+
+    private static let topPadding = Theme.Spacing.space6
+    private static let bottomPadding = Theme.Spacing.space3
+
+    private var detents: Set<PresentationDetent> {
+        if textSize.isAccessibilitySize { return [.large] }
+        if naming { return [.height(300)] }
+        let list = BoardListHeight.preferred(content: listHeight)
+        let spacing = 2 * Theme.Spacing.space2
+        return [.height(Self.topPadding + topHeight + list + bottomHeight + spacing + Self.bottomPadding), .large]
+    }
+
     // MARK: - Pick boards
 
-    private var pickStep: some View {
+    @ViewBuilder private var pickStep: some View {
+        if textSize.isAccessibilitySize {
+            boardList {
+                heading
+                boards
+                leaveButton
+            }
+        } else {
+            heading
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { topHeight = $0 }
+            boardList { boards }
+        }
+        VStack(spacing: Theme.Spacing.space2) {
+            newBoardButton
+            saveButton
+            if !textSize.isAccessibilitySize { leaveButton }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { bottomHeight = $0 }
+    }
+
+    private func boardList(@ViewBuilder content: () -> some View) -> some View {
+        let rows = VStack(alignment: .leading, spacing: Theme.Spacing.space2, content: content)
+        return GeometryReader { proxy in
+            ScrollView {
+                rows
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { listHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicatorsFlash(onAppear: true)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.visibleRect.maxY < geometry.contentSize.height - 1
+            } action: { _, more in
+                hasMoreBelow = more
+            }
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, hasMoreBelow ? .clear : .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: BoardListHeight.fade)
+                }
+            }
+            .frame(height: textSize.isAccessibilitySize
+                ? proxy.size.height
+                : BoardListHeight.visible(content: listHeight, available: proxy.size.height))
+        }
+    }
+
+    @ViewBuilder private var heading: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.space2) {
             header
             Text("Add to boards · pick any")
@@ -72,29 +144,24 @@ struct SaveSheet: View {
                 .tracking(0.72)
                 .foregroundStyle(Theme.colors.muted)
                 .padding(.top, Theme.Spacing.space1)
-            ScrollView {
-                VStack(spacing: Theme.Spacing.space2) {
-                    if savedTagFailed {
-                        loadError("Couldn't load this Tag's boards.") {
-                            await loadSavedTag()
-                            seed()
-                        }
-                    }
-                    boardRows
-                    newBoardButton
-                }
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            saveButton
-            skipButton
-            if mode == .edit {
-                removeButton
-            }
         }
     }
 
+    @ViewBuilder private var boards: some View {
+        if savedTagFailed {
+            loadError("Couldn't load this Tag's boards.") {
+                await loadSavedTag()
+                seed()
+            }
+        }
+        boardRows
+    }
+
     private var header: some View {
-        HStack(spacing: Theme.Spacing.space3) {
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Spacing.space2))
+            : AnyLayout(HStackLayout(spacing: Theme.Spacing.space3))
+        return layout {
             ProductPhoto(image: request.product.image, cdnWidth: .compact)
                 .frame(width: 52, height: 60)
                 .clipShape(.rect(cornerRadius: Theme.Radius.md))
@@ -105,7 +172,7 @@ struct SaveSheet: View {
                 Text(request.product.title)
                     .font(.custom(Theme.Typography.family, size: 16).weight(.bold))
                     .foregroundStyle(Theme.colors.text)
-                    .lineLimit(1)
+                    .lineLimit(textSize.isAccessibilitySize ? nil : 1)
             }
         }
         .accessibilityElement(children: .combine)
@@ -164,29 +231,48 @@ struct SaveSheet: View {
 
     @ViewBuilder private var saveButton: some View {
         let picked = pickedBoards
-        if picked.isEmpty || !ready {
-            Text("Pick a board, or skip")
-                .font(.custom(Theme.Typography.family, size: 16).weight(.bold))
-                .foregroundStyle(Theme.colors.muted)
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .background(Theme.colors.line, in: .capsule)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityRemoveTraits(.isStaticText)
-        } else {
+        if ready, mode.canSave(to: picked) {
             Button {
                 tags.save(to: picked)
             } label: {
-                Text(picked.count == 1 ? "Save to \(picked[0].name)" : "Save to \(picked.count) boards")
-                    .lineLimit(1)
+                saveLabel(for: picked)
                     .font(.custom(Theme.Typography.family, size: 16).weight(.bold))
                     .foregroundStyle(Theme.colors.ink)
                     .padding(.horizontal, Theme.Spacing.space4)
                     .frame(maxWidth: .infinity, minHeight: 52)
-                    .background(Theme.colors.lavender, in: .capsule)
-                    .contentShape(.capsule)
+                    .background(Theme.colors.lavender, in: saveShape)
+                    .contentShape(saveShape)
             }
             .buttonStyle(.plain)
+        } else {
+            Text(mode.canSkip ? "Pick a board, or skip" : "Save")
+                .font(.custom(Theme.Typography.family, size: 16).weight(.bold))
+                .foregroundStyle(Theme.colors.muted)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, Theme.Spacing.space4)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(Theme.colors.line, in: saveShape)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityRemoveTraits(.isStaticText)
         }
+    }
+
+    private var saveShape: RoundedRectangle { RoundedRectangle(cornerRadius: 26) }
+
+    @ViewBuilder private func saveLabel(for picked: [BoardSummary]) -> some View {
+        if picked.count == 1 {
+            ViewThatFits(in: .horizontal) {
+                Text("Save to \(picked[0].name)").lineLimit(1)
+                Text("Save to 1 board").multilineTextAlignment(.center)
+            }
+        } else {
+            Text(picked.isEmpty ? "Save to no boards" : "Save to \(picked.count) boards")
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    @ViewBuilder private var leaveButton: some View {
+        if mode.canSkip { skipButton } else { removeButton }
     }
 
     private var skipButton: some View {
@@ -196,6 +282,7 @@ struct SaveSheet: View {
             Text("Skip — just save it (private, in your Tags)")
                 .font(.custom(Theme.Typography.family, size: 14).weight(.bold))
                 .foregroundStyle(Theme.colors.text)
+                .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .contentShape(.rect)
         }
@@ -211,6 +298,7 @@ struct SaveSheet: View {
             Text("Remove from my Tags")
                 .font(.custom(Theme.Typography.family, size: 14).weight(.bold))
                 .foregroundStyle(Theme.colors.redText)
+                .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .contentShape(.rect)
         }
@@ -220,50 +308,66 @@ struct SaveSheet: View {
     // MARK: - Name a new board
 
     private var nameStep: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Name your board")
-                    .font(.custom(Theme.Typography.family, size: 20).weight(.bold))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                nameHeading
+                TextField("Board name", text: $boardName)
+                    .onChange(of: boardName) { old, new in
+                        if new.utf16.count > Self.boardNameLimit { boardName = old }
+                    }
+                    .font(.custom(Theme.Typography.family, size: 16))
                     .foregroundStyle(Theme.colors.text)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("Back") { naming = false }
-                    .font(Theme.Typography.label.font)
-                    .tint(Theme.colors.lavender)
-            }
-            TextField("Board name", text: $boardName)
-                .onChange(of: boardName) { old, new in
-                    if new.utf16.count > Self.boardNameLimit { boardName = old }
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($nameFocused)
+                    .submitLabel(.done)
+                    .onSubmit(createBoard)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 52)
+                    .background(Theme.colors.ground, in: .rect(cornerRadius: Theme.Radius.md))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.colors.text, lineWidth: 1.5)
+                    }
+                Text("Starts private. Switch it to friends whenever you're ready.")
+                    .font(Theme.Typography.caption.font)
+                    .foregroundStyle(Theme.colors.muted)
+                Button(action: createBoard) {
+                    Text("Create board")
+                        .font(.custom(Theme.Typography.family, size: 16).weight(.bold))
+                        .foregroundStyle(Theme.colors.ink)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, Theme.Spacing.space4)
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(Theme.colors.lavender, in: saveShape)
+                        .contentShape(saveShape)
                 }
-                .font(.custom(Theme.Typography.family, size: 16))
-                .foregroundStyle(Theme.colors.text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($nameFocused)
-                .submitLabel(.done)
-                .onSubmit(createBoard)
-                .padding(.horizontal, 14)
-                .frame(height: 52)
-                .background(Theme.colors.ground, in: .rect(cornerRadius: Theme.Radius.md))
-                .overlay {
-                    RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.colors.text, lineWidth: 1.5)
-                }
-            Text("Starts private. Switch it to friends whenever you're ready.")
-                .font(Theme.Typography.caption.font)
-                .foregroundStyle(Theme.colors.muted)
-            Button(action: createBoard) {
-                Text("Create board")
-                    .font(.custom(Theme.Typography.family, size: 16).weight(.bold))
-                    .foregroundStyle(Theme.colors.ink)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .background(Theme.colors.lavender, in: .capsule)
-                    .contentShape(.capsule)
+                .buttonStyle(.plain)
+                .disabled(trimmedName.isEmpty)
+                .opacity(trimmedName.isEmpty ? 0.5 : 1)
             }
-            .buttonStyle(.plain)
-            .disabled(trimmedName.isEmpty)
-            .opacity(trimmedName.isEmpty ? 0.5 : 1)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .onAppear { nameFocused = true }
+    }
+
+    @ViewBuilder private var nameHeading: some View {
+        let title = Text("Name your board")
+            .font(.custom(Theme.Typography.family, size: 20).weight(.bold))
+            .foregroundStyle(Theme.colors.text)
+            .accessibilityAddTraits(.isHeader)
+        let back = Button("Back") { naming = false }
+            .font(Theme.Typography.label.font)
+            .tint(Theme.colors.lavender)
+        if textSize.isAccessibilitySize {
+            back
+            title
+        } else {
+            HStack {
+                title
+                Spacer()
+                back
+            }
+        }
     }
 
     private var trimmedName: String {
@@ -307,10 +411,42 @@ struct SaveSheet: View {
     }
 }
 
+/// How tall the save sheet's list of boards is, so that a list with more to show always ends partway through a row.
+enum BoardListHeight {
+    /// The height of one board's row.
+    static let row: CGFloat = 52
+    /// The height of the fade over the end of a list with more below.
+    static let fade: CGFloat = 20
+    /// The most boards the sheet shows whole before it is pulled up.
+    static let wholeRows = 4
+
+    private static let pitch = row + Theme.Spacing.space2
+
+    /// The list height the sheet opens with: every board when they are few, else ``wholeRows`` and half of the next.
+    ///
+    /// - Parameter content: The height of the whole list.
+    static func preferred(content: CGFloat) -> CGFloat {
+        min(content, CGFloat(wholeRows) * pitch + row / 2)
+    }
+
+    /// The list height within the room there is: all of it when the list fits, else down to the middle of the last row
+    /// that has room for its half.
+    ///
+    /// - Parameters:
+    ///   - content: The height of the whole list.
+    ///   - available: The room between the heading and the buttons.
+    static func visible(content: CGFloat, available: CGFloat) -> CGFloat {
+        guard content > available, available >= row / 2 else { return available }
+        return ((available - row / 2) / pitch).rounded(.down) * pitch + row / 2
+    }
+}
+
 private struct BoardRow: View {
     let board: BoardSummary
     let isChecked: Bool
     let toggle: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         Button(action: toggle) {
@@ -321,12 +457,13 @@ private struct BoardRow: View {
                 Text(board.name)
                     .font(.custom(Theme.Typography.family, size: 15).weight(.medium))
                     .foregroundStyle(Theme.colors.text)
-                    .lineLimit(1)
+                    .lineLimit(textSize.isAccessibilitySize ? nil : 1)
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 checkbox
             }
             .padding(.horizontal, 14)
-            .frame(height: 52)
+            .frame(minHeight: BoardListHeight.row)
             .background(Theme.colors.ground, in: .rect(cornerRadius: Theme.Radius.md))
             .contentShape(.rect)
         }

@@ -15,6 +15,8 @@ enum TaggingError: Error, Equatable {
     case unexpectedResponse
     /// The viewer has no Tag with that id, e.g. it was removed on another device.
     case tagNotFound
+    /// One of the boards already holds the most Tags a board can, so nothing was saved.
+    case boardFull(boardID: String?)
 }
 
 /// The Tag and board calls the Tag button and save sheet make.
@@ -34,6 +36,7 @@ protocol TaggingBackend {
     ///   - boardIDs: The boards to put it on.
     ///   - source: Where it was tagged from.
     /// - Returns: The saved Tag.
+    /// - Throws: ``TaggingError/boardFull(boardID:)`` when a board has no room for it.
     func tag(productID: String, boardIDs: [String], source: TagSource) async throws -> SavedTag
     /// Replaces the boards a Tag is on.
     ///
@@ -41,7 +44,8 @@ protocol TaggingBackend {
     ///   - tagID: The Tag.
     ///   - boardIDs: Its boards from now on; empty leaves it in Tags only.
     /// - Returns: The saved Tag.
-    /// - Throws: ``TaggingError/tagNotFound`` when the viewer has no Tag with that id.
+    /// - Throws: ``TaggingError/tagNotFound`` when the viewer has no Tag with that id, and
+    ///   ``TaggingError/boardFull(boardID:)`` when a board has no room for it.
     func setBoards(tagID: String, boardIDs: [String]) async throws -> SavedTag
     /// Removes a Tag from Tags and every board. A Tag that is already gone counts as removed.
     ///
@@ -86,6 +90,8 @@ struct APITaggingBackend: TaggingBackend {
             let merged = Self.merge(existing: existing.boardIDs, picked: boardIDs)
             guard merged != existing.boardIDs else { return existing }
             return try await setBoards(tagID: existing.id, boardIDs: merged)
+        case .unprocessableContent(let refusal):
+            throw Self.error(for: try refusal.body.json)
         default:
             throw TaggingError.unexpectedResponse
         }
@@ -95,8 +101,17 @@ struct APITaggingBackend: TaggingBackend {
         switch try await api.client.putTagBoards(path: .init(id: tagID), body: .json(.init(boardIds: boardIDs))) {
         case .ok(let ok): return SavedTag(try ok.body.json)
         case .notFound: throw TaggingError.tagNotFound
+        case .unprocessableContent(let refusal): throw Self.error(for: try refusal.body.json)
         default: throw TaggingError.unexpectedResponse
         }
+    }
+
+    /// Why the API refused to put a Tag on its boards.
+    ///
+    /// - Parameter refusal: The API's 422 answer.
+    /// - Returns: ``TaggingError/boardFull(boardID:)`` for a full board, else ``TaggingError/unexpectedResponse``.
+    static func error(for refusal: Components.Schemas.TagError) -> TaggingError {
+        refusal.error == .boardFull ? .boardFull(boardID: refusal.boardId) : .unexpectedResponse
     }
 
     /// The boards a Tag ends up on when the product was tagged already: its own boards, then each picked one it lacks.

@@ -15,6 +15,8 @@ private final class FakeTaggingBackend: TaggingBackend, BoardsBackend {
     var saved: [String: SavedTag] = [:]
     /// Calls that fail once, by name: `boards`, `savedTag`, `tag`, `setBoards`, `remove` or `createBoard`.
     var failOnce: Set<String> = []
+    /// The board that has no room for another Tag, if any.
+    var fullBoardID: String?
     private(set) var calls: [String] = []
     /// The calls other than reloading the boards list, which follows every confirmed save or removal.
     var taggingCalls: [String] { calls.filter { $0 != "boards" } }
@@ -101,6 +103,7 @@ private final class FakeTaggingBackend: TaggingBackend, BoardsBackend {
     func tag(productID: String, boardIDs: [String], source: TagSource) async throws -> SavedTag {
         calls.append("tag \(productID) \(boardIDs) \(source.rawValue)")
         try await step("tag")
+        try checkRoom(on: boardIDs)
         if let existing = saved[productID] {
             let tag = makeTag(id: existing.id, productID: productID, boardIDs: APITaggingBackend.merge(existing: existing.boardIDs, picked: boardIDs))
             saved[productID] = tag
@@ -115,6 +118,7 @@ private final class FakeTaggingBackend: TaggingBackend, BoardsBackend {
     func setBoards(tagID: String, boardIDs: [String]) async throws -> SavedTag {
         calls.append("setBoards \(tagID) \(boardIDs)")
         try await step("setBoards")
+        try checkRoom(on: boardIDs)
         guard let existing = saved.values.first(where: { $0.id == tagID }) else { throw TaggingError.tagNotFound }
         let tag = makeTag(id: tagID, productID: existing.productID, boardIDs: boardIDs)
         saved[existing.productID] = tag
@@ -133,6 +137,10 @@ private final class FakeTaggingBackend: TaggingBackend, BoardsBackend {
         let board = BoardSummary(id: "new-\(name)", name: name, visibility: .private, tagCount: 0, cover: [])
         boardList.insert(board, at: 0)
         return board
+    }
+
+    private func checkRoom(on boardIDs: [String]) throws {
+        if let fullBoardID, boardIDs.contains(fullBoardID) { throw TaggingError.boardFull(boardID: fullBoardID) }
     }
 
     private func step(_ name: String) async throws {
@@ -436,6 +444,77 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         #expect(backend.taggingCalls.last == "setBoards t1 [\"b2\"]")
         #expect(store.boardIDs(for: "p1") == ["b2"])
         #expect(store.toast?.message == "Tagged to Desk setup")
+    }
+
+    @Test func savingAnEditWithNoBoardsCheckedTakesTheTagOffAllOfThem() async {
+        await tag(to: [summer, desk])
+
+        store.tapTagButton(product(), source: .explore)
+        store.save(to: [])
+
+        await settleToast()
+        #expect(backend.taggingCalls.last == "setBoards t1 []")
+        #expect(store.boardIDs(for: "p1") == [])
+        #expect(store.isTagged(product()))
+        #expect(store.toast?.message == "Saved to your Tags · private")
+    }
+
+    @Test func onlyANewTagNeedsABoardForSave() {
+        #expect(!TagStore.SheetRequest.Mode.new.canSave(to: []))
+        #expect(TagStore.SheetRequest.Mode.new.canSave(to: [summer]))
+        #expect(TagStore.SheetRequest.Mode.edit.canSave(to: []))
+        #expect(TagStore.SheetRequest.Mode.edit.canSave(to: [summer]))
+    }
+
+    @Test func onlyANewTagCanSkip() {
+        #expect(TagStore.SheetRequest.Mode.new.canSkip)
+        #expect(!TagStore.SheetRequest.Mode.edit.canSkip)
+    }
+
+    @Test func savingANewTagToAFullBoardSaysSoWithoutRetry() async {
+        await store.loadBoards()
+        backend.fullBoardID = summer.id
+        store.tapTagButton(product(), source: .explore)
+
+        store.save(to: [summer, desk])
+
+        await settleToast()
+        #expect(store.toast?.message == "Not saved. Summer linen is full (200 Tags).")
+        #expect(store.toast?.kind == .failure)
+        #expect(store.toast?.retry == nil)
+        #expect(!store.isTagged(product()))
+    }
+
+    @Test func addingATagToAFullBoardKeepsItsBoardsAndSaysSo() async {
+        await store.loadBoards()
+        await tag(to: [desk])
+        backend.fullBoardID = summer.id
+        store.tapTagButton(product(), source: .explore)
+
+        store.save(to: [summer, desk])
+
+        await settleToast()
+        #expect(store.toast?.message == "Not saved. Summer linen is full (200 Tags).")
+        #expect(store.toast?.retry == nil)
+        #expect(store.boardIDs(for: "p1") == ["b2"])
+    }
+
+    @Test func theFullBoardMessageShortensLongNamesAndCopesWithoutOne() {
+        #expect(TagStore.boardFullMessage(board: "A very long board name indeed") == "Not saved. A very long board n… is full (200 Tags).")
+        #expect(TagStore.boardFullMessage(board: nil) == "Not saved. That board is full (200 Tags).")
+    }
+
+    @Test func onlyAFullBoardAnswerCountsAsFull() {
+        #expect(APITaggingBackend.error(for: .init(boardId: "b1", error: .boardFull)) == .boardFull(boardID: "b1"))
+        #expect(APITaggingBackend.error(for: .init(error: .unknownBoard)) == .unexpectedResponse)
+    }
+
+    @Test func aListOfBoardsWithMoreToShowEndsPartwayThroughARow() {
+        #expect(BoardListHeight.preferred(content: 232) == 232)
+        #expect(BoardListHeight.preferred(content: 592) == 266)
+        #expect(BoardListHeight.visible(content: 232, available: 300) == 300)
+        #expect(BoardListHeight.visible(content: 232, available: 180) == 146)
+        #expect(BoardListHeight.visible(content: 592, available: 266) == 266)
     }
 
     @Test func removesATag() async {

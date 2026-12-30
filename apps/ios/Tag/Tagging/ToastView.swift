@@ -8,6 +8,8 @@ struct ToastView: View {
     let isVisible: Bool
     let dismiss: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var textSize
+
     private struct TimerKey: Equatable {
         let id: UUID
         let isVisible: Bool
@@ -22,7 +24,7 @@ struct ToastView: View {
             Text(toast.message)
                 .font(.custom(Theme.Typography.family, size: 14))
                 .foregroundStyle(Theme.colors.text)
-                .lineLimit(2)
+                .lineLimit(textSize.isAccessibilitySize ? nil : 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(toast.retry == nil ? "OK" : "Retry") {
                 toast.retry?()

@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 @testable import Tag
 
 struct PhotoCropTests {
-    private static let screen = CGSize(width: 400, height: 800)
-    private static let shapes = [
+    nonisolated private static let screen = CGSize(width: 400, height: 800)
+    nonisolated private static let shapes = [
         CGSize(width: 4032, height: 3024),
         CGSize(width: 3024, height: 4032),
         CGSize(width: 8192, height: 900),
@@ -132,7 +132,7 @@ struct PhotoCropTests {
 }
 
 /// A photo with a red, green, blue and yellow quarter, from the top left across and down.
-enum TestPhoto {
+nonisolated enum TestPhoto {
     enum Color: CaseIterable {
         case red, green, blue, yellow
 

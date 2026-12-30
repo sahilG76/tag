@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "kysely";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DailyKeySet, FixedWindowLimiter } from "../src/rate-limit.js";
 import { nextCursor } from "../src/routes/search.js";
 import { normalizeQuery } from "../src/search.js";
@@ -23,6 +23,7 @@ const tasteB = id(212);
 const labelIds = [styleLabel, renamedLabel, tasteA, tasteB];
 const productIds = [shirt, dress, coat, tote, scarf, loaferA, loaferB];
 const word = "quillfeather";
+const photo = { image_key: "products/search", image_w: 1080, image_h: 1350 };
 
 type Card = { id: string; tagged: boolean; priceCents: number | null };
 type Results = { products: Card[]; total: number; nextCursor: string | null };
@@ -104,7 +105,12 @@ describe("search routes", () => {
   beforeAll(async () => {
     await deleteStoredQueries();
     mock = await mockProviders();
-    ({ app } = testApp(db, mock, {}, { searchLimiter: new FixedWindowLimiter(10_000, 60_000) }));
+    ({ app } = testApp(
+      db,
+      mock,
+      {},
+      { searchLimiter: new FixedWindowLimiter(10_000, 60_000), devRoutes: true },
+    ));
     ({ token: bearer, id: userId } = await signIn("search-test@example.com"));
     others = [
       (await signIn("search-test-2@example.com")).token,
@@ -163,6 +169,7 @@ describe("search routes", () => {
       label_ids: extra.label_ids ?? [],
       product_type: extra.product_type ?? "",
       colors: extra.colors ?? [],
+      ...photo,
     });
     await db
       .insertInto("products")
@@ -277,6 +284,227 @@ describe("search routes", () => {
       .set({ title: `${word} Canvas Tote` })
       .where("id", "=", tote)
       .execute();
+  });
+
+  describe("a listed product without a photo", () => {
+    const pending = randomUUID();
+    const query = "wrenfallow";
+    const noPhoto = { image_key: null, image_w: null, image_h: null };
+    const setPhoto = (image: { [K in keyof typeof photo]: (typeof photo)[K] | null }) =>
+      db.updateTable("products").set(image).where("id", "=", pending).execute();
+    const popular = async () =>
+      ((await (await get("/v1/search/suggestions")).json()) as { popular: string[] }).popular;
+
+    beforeAll(async () => {
+      await db
+        .insertInto("products")
+        .values({
+          id: pending,
+          source_id: sourceId,
+          external_id: pending,
+          title: "Wrenfallow Quilted Vest",
+          brand: "Marlow",
+          store_name: "Search Test Supply",
+          url: "https://search.example/pending",
+          price_cents: 6000,
+          currency: "USD",
+          department: ["women"],
+          colors: ["green"],
+        })
+        .execute();
+      await db
+        .insertInto("search_queries")
+        .values({ query, day: sql<Date>`date_trunc('day', now(), 'UTC')`, searches: 9000 })
+        .execute();
+    });
+
+    beforeEach(() => setPhoto(noPhoto));
+
+    afterAll(async () => {
+      await db.deleteFrom("search_queries").where("query", "=", query).execute();
+    });
+
+    it.each(["relevance", "price_asc", "price_desc", "newest"])(
+      "is left out of %s results and totals until its photo is set",
+      async (sort) => {
+        const params = { q: query, sort };
+        expect(await search(params)).toEqual({ products: [], total: 0, nextCursor: null });
+        await setPhoto(photo);
+        const results = await search(params);
+        expect(ids(results)).toEqual([pending]);
+        expect(results.total).toBe(1);
+      },
+    );
+
+    it.each(["image_key", "image_w", "image_h"])(
+      "is left out while %s is missing",
+      async (part) => {
+        await setPhoto({ ...photo, [part]: null });
+        expect(ids(await search({ q: query }))).toEqual([]);
+        expect(await count({ q: query })).toBe(0);
+      },
+    );
+
+    it("is left out of the count, with and without filters", async () => {
+      const filters = { q: query, dept: "women", color: "green", price: "50_100" };
+      expect(await count({ q: query })).toBe(0);
+      expect(await count(filters)).toBe(0);
+      await setPhoto(photo);
+      expect(await count({ q: query })).toBe(1);
+      expect(await count(filters)).toBe(1);
+    });
+
+    it("is no reason to suggest a popular query", async () => {
+      expect(await popular()).not.toContain(query);
+      await setPhoto(photo);
+      expect(await popular()).toContain(query);
+    });
+
+    it("doesn't keep a misspelled search from being corrected", async () => {
+      await db
+        .updateTable("products")
+        .set({ title: "Qiullfaethernok Quilted Vest" })
+        .where("id", "=", pending)
+        .execute();
+      expect(ids(await search({ q: "qiullfaether" })).sort()).toEqual(
+        [shirt, dress, coat, tote].sort(),
+      );
+      await db
+        .updateTable("products")
+        .set({ title: "Wrenfallow Quilted Vest" })
+        .where("id", "=", pending)
+        .execute();
+    });
+
+    it("still shows on the board, page and Profile search of someone who tagged it", async () => {
+      const post = async (path: string, body: unknown) => {
+        const res = await app.request(path, {
+          method: "POST",
+          headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        expect(res.status).toBe(201);
+        return (await res.json()) as { id: string };
+      };
+      await db
+        .insertInto("profiles")
+        .values({ user_id: userId, username: "search.pending", name: "Search Pending" })
+        .execute();
+      const board = await post("/v1/boards", { name: "Pending" });
+      await post("/v1/tags", { productId: pending, boardIds: [board.id], source: "search" });
+      for (const path of [
+        `/v1/boards/${board.id}`,
+        `/v1/products/${pending}`,
+        "/v1/me/tags",
+        `/v1/me/search?q=${query}`,
+      ]) {
+        const res = await get(path);
+        expect(res.status, path).toBe(200);
+        expect(await res.text(), path).toContain(pending);
+      }
+      expect(ids(await search({ q: query }))).toEqual([]);
+    });
+  });
+
+  it.each(["relevance", "price_asc", "price_desc", "newest"])(
+    "leaves sold-out products out of %s results, totals and the count",
+    async (sort) => {
+      const setAvailability = (availability: "available" | "unavailable") =>
+        db.updateTable("products").set({ availability }).where("id", "=", coat).execute();
+      await setAvailability("unavailable");
+      const results = await search({ q: word, sort });
+      expect(ids(results).sort()).toEqual([shirt, dress, tote].sort());
+      expect(results.total).toBe(3);
+      expect(await count({ q: word })).toBe(3);
+      await setAvailability("available");
+      expect(ids(await search({ q: word, sort }))).toContain(coat);
+    },
+  );
+
+  it("leaves out prices not in US dollars only while a price filter is on", async () => {
+    await db.updateTable("products").set({ currency: "GBP" }).where("id", "=", tote).execute();
+    for (const price of [
+      { price: "50_100" },
+      { price_min: "7000", price_max: "8000" },
+      { price_max: "7500" },
+      { price_min: "7500" },
+    ] as Record<string, string>[]) {
+      const results = await search({ q: word, ...price });
+      expect(ids(results)).not.toContain(tote);
+      expect(results.total).toBe(await count({ q: word, ...price }));
+    }
+    for (const sort of ["relevance", "price_asc", "price_desc", "newest"]) {
+      expect(ids(await search({ q: word, sort }))).toContain(tote);
+    }
+    expect(await count({ q: word })).toBe(4);
+    await db.updateTable("products").set({ currency: "USD" }).where("id", "=", tote).execute();
+    expect(ids(await search({ q: word, price: "50_100" }))).toEqual([tote]);
+  });
+
+  describe("lookalike words", () => {
+    const query = "marlenfold";
+    const real = Array.from({ length: 5 }, () => randomUUID() as string);
+    const lookalike = randomUUID();
+    const sorts = ["relevance", "price_asc", "price_desc", "newest"];
+
+    beforeAll(async () => {
+      await db
+        .insertInto("products")
+        .values(
+          [...real, lookalike].map((productId, i) => ({
+            id: productId,
+            source_id: sourceId,
+            external_id: productId,
+            title: productId === lookalike ? "Marlenfolk Satchel" : "Marlenfold Satchel",
+            brand: `Lookalike Brand ${i}`,
+            store_name: "Search Test Supply",
+            url: `https://search.example/${productId}`,
+            price_cents: 5000,
+            currency: "USD",
+            colors: [i === 0 ? "orange" : "yellow"],
+            ...photo,
+          })),
+        )
+        .execute();
+    });
+
+    it.each(sorts)("are left out of %s when enough products have the word", async (sort) => {
+      const results = await search({ q: query, sort });
+      expect(ids(results).sort()).toEqual([...real].sort());
+      expect(results.total).toBe(5);
+      expect(await count({ q: query })).toBe(5);
+    });
+
+    it("stay out when a filter leaves few results", async () => {
+      expect(ids(await search({ q: query, color: "orange", sort: "newest" }))).toEqual([real[0]]);
+      expect(await count({ q: query, color: "orange" })).toBe(1);
+    });
+
+    it.each(sorts)("still find a misspelled word by %s", async (sort) => {
+      const results = await search({ q: "marlenfld", sort });
+      expect(ids(results)).toEqual(expect.arrayContaining(real));
+      expect(results.total).toBe(await count({ q: "marlenfld" }));
+    });
+
+    it("fill in only for the misspelled word of a query", async () => {
+      expect(ids(await search({ q: `${query} satchl`, sort: "newest" })).sort()).toEqual(
+        [...real].sort(),
+      );
+    });
+
+    it("are used when too few products have the word", async () => {
+      const show = (listed: boolean) =>
+        db
+          .updateTable("products")
+          .set({ listed })
+          .where("id", "=", real[0] as string)
+          .execute();
+      await show(false);
+      expect(ids(await search({ q: query, sort: "newest" })).sort()).toEqual(
+        [...real.slice(1), lookalike].sort(),
+      );
+      await show(true);
+    });
   });
 
   it("filters by any of the picked departments", async () => {
@@ -403,6 +631,7 @@ describe("search routes", () => {
             price_cents: brand === loud ? 100 : 200,
             currency: "USD",
             colors: ["purple"],
+            ...photo,
           })),
         )
         .execute();

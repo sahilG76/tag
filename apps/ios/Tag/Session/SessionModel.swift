@@ -59,6 +59,7 @@ final class SessionModel {
         forgetAccount: @escaping @MainActor (UUID) -> Void = {
             RecentSearches.forget(accountID: $0.uuidString)
             RecentlyViewed.forget(accountID: $0.uuidString)
+            AccountStore.forget(accountID: $0.uuidString)
         }
     ) {
         self.backend = backend

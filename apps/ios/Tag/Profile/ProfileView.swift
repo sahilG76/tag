@@ -41,6 +41,7 @@ struct ProfileScreen: View {
     @Environment(SessionModel.self) private var session
     @Environment(TagStore.self) private var tagStore
     @Environment(AccountStore.self) private var account
+    @Environment(FriendsListModel.self) private var friends
     @State private var tags: SavedTagsModel
     private let boards: BoardsModel
     @State private var path = NavigationPath()
@@ -119,9 +120,10 @@ struct ProfileScreen: View {
                 }
             }
         }
-        .task { await account.load() }
+        .task { await loadHeader() }
         .task { await boards.load() }
         .task { await tags.load() }
+        .postingToasts(tags.toast, to: tagStore)
         .onChange(of: tagStore.revision) { Task { await tags.load() } }
         .onChange(of: boards.renames) { Task { await tags.load() } }
         .onChange(of: path.count) { _, count in
@@ -134,6 +136,20 @@ struct ProfileScreen: View {
     }
 
     // MARK: - Header
+
+    /// Loads who you are and how many friends you have. A failure keeps what was known.
+    private func loadHeader() async {
+        async let profile: Void = account.load()
+        async let count: Void = friends.load(quietly: true)
+        _ = await (profile, count)
+    }
+
+    /// Loads the header again beside the section below it, on Retry and pull to refresh.
+    private func reload(_ section: @MainActor () async -> Void) async {
+        async let header: Void = loadHeader()
+        await section()
+        await header
+    }
 
     /// What scrolls above either section: who you are, search, the section tabs and New board.
     private var top: some View {
@@ -193,17 +209,31 @@ struct ProfileScreen: View {
                 Text(profile.name)
                     .font(.custom(Theme.Typography.family, size: 20).weight(.bold))
                     .foregroundStyle(Theme.colors.text)
-                Text(subtitle(profile))
+                Text(Self.subtitle(
+                    username: profile.username,
+                    friends: friends.phase == .loaded ? friends.friends.count : nil,
+                    boards: boards.phase == .loaded ? boards.boards.count : nil
+                ))
                     .font(.custom(Theme.Typography.family, size: 13))
                     .foregroundStyle(Theme.colors.muted)
             }
         }
     }
 
-    private func subtitle(_ profile: AccountProfile) -> String {
-        let count = boards.boards.count == 1 ? "1 board" : "\(boards.boards.count) boards"
-        guard let username = profile.username else { return count }
-        return boards.phase == .loaded ? "@\(username) · \(count)" : "@\(username)"
+    /// The line under your name, e.g. `@ava · 12 friends · 4 boards`. What isn't known yet is left out.
+    ///
+    /// - Parameters:
+    ///   - username: Your username.
+    ///   - friends: How many friends you have.
+    ///   - boards: How many boards you have.
+    static func subtitle(username: String?, friends: Int?, boards: Int?) -> String {
+        [
+            username.map { "@\($0)" },
+            friends.map { $0 == 1 ? "1 friend" : "\($0) friends" },
+            boards.map { $0 == 1 ? "1 board" : "\($0) boards" },
+        ]
+        .compactMap(\.self)
+        .joined(separator: " · ")
     }
 
     private var navigationRow: some View {
@@ -269,7 +299,7 @@ struct ProfileScreen: View {
         case .failed:
             still {
                 ProfileMessage(title: "Couldn't load your boards", message: "Check your connection and try again.", actionTitle: "Retry") {
-                    Task { await boards.load() }
+                    Task { await reload { await boards.load() } }
                 }
             }
         case .loaded where boards.boards.isEmpty:
@@ -302,7 +332,7 @@ struct ProfileScreen: View {
                 }
                 .padding(.bottom, 96)
             }
-            .tagRefreshable { await boards.load() }
+            .tagRefreshable { await reload { await boards.load(quietly: false) } }
         }
     }
 
@@ -373,7 +403,7 @@ struct ProfileScreen: View {
         case .failed:
             still {
                 ProfileMessage(title: "Couldn't load your Tags", message: "Check your connection and try again.", actionTitle: "Retry") {
-                    Task { await tags.load() }
+                    Task { await reload { await tags.load() } }
                 }
             }
         case .loaded where tags.tags.isEmpty:
@@ -408,7 +438,7 @@ struct ProfileScreen: View {
                 }
                 .padding(.bottom, 96)
             }
-            .tagRefreshable { await tags.load() }
+            .tagRefreshable { await reload { await tags.load(quietly: false) } }
         }
     }
 
@@ -518,6 +548,7 @@ private struct EmptyProfileCard: View {
     ProfileView {}
         .environment(api)
         .environment(AccountStore(backend: APIAccountBackend(api: api)))
+        .environment(FriendsListModel(backend: APIFriendsBackend(client: api.client)))
         .environment(SessionModel(backend: APISessionBackend(api: api)))
         .environment(tags)
         .environment(tags.boards)

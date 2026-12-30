@@ -162,6 +162,14 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
         #expect(summary(count: 1).cardCaption == "1 Tag · Private")
     }
 
+    @Test func theHeaderCountsFriendsAndBoardsOnceKnown() {
+        #expect(ProfileScreen.subtitle(username: "ava", friends: 12, boards: 4) == "@ava · 12 friends · 4 boards")
+        #expect(ProfileScreen.subtitle(username: "ava", friends: 1, boards: 1) == "@ava · 1 friend · 1 board")
+        #expect(ProfileScreen.subtitle(username: "ava", friends: 0, boards: 0) == "@ava · 0 friends · 0 boards")
+        #expect(ProfileScreen.subtitle(username: "ava", friends: nil, boards: 4) == "@ava · 4 boards")
+        #expect(ProfileScreen.subtitle(username: "ava", friends: nil, boards: nil) == "@ava")
+    }
+
     @Test func visibilityToasts() {
         #expect(BoardVisibility.friends.toast(boardName: "Summer linen") == "Summer linen is visible to friends.")
         #expect(BoardVisibility.private.toast(boardName: "Summer linen") == "Summer linen is private — only you can see it.")
@@ -336,9 +344,23 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
 
         await model.move("a", onto: "b")
 
-        #expect(backend.calls("moveTag").count == BoardModel.reorderAttempts)
+        #expect(backend.calls("moveTag").count == BoardsModel.moveAttempts)
         #expect(model.items.map(\.id) == ["a", "b"])
         #expect(model.toast?.kind == .failure)
+    }
+
+    @Test func aFailedPullToRefreshSaysSoAndKeepsTheTags() async {
+        let backend = FakeBackend()
+        let model = await loadedModel(backend, items: ["a", "b"])
+        backend.onBoard = { throw Failed() }
+
+        await model.load()
+        #expect(model.toast == nil)
+        await model.load(quietly: false)
+
+        #expect(model.toast?.message == "Couldn't refresh this board — try again")
+        #expect(model.phase == .loaded)
+        #expect(model.items.map(\.id) == ["a", "b"])
     }
 
     @Test func aFailedMovePutsOnlyThatTagBack() async {
@@ -805,7 +827,7 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
             await gate.wait()
             throw Failed()
         }
-        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults(), retryDelay: .zero)
         await model.load()
 
         let first = Task { await model.move(fromOffsets: IndexSet(integer: 0), toOffset: 4) }
@@ -815,8 +837,56 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
         await first.value
 
         #expect(model.boards.map(\.id) == ["a", "d", "b", "c"])
-        #expect(backend.calls("moveBoard") == ["moveBoard a after d", "moveBoard d after a"])
+        #expect(backend.calls("moveBoard") == ["moveBoard a after d", "moveBoard a after c", "moveBoard a after c", "moveBoard d after a"])
         #expect(model.toast?.kind == .failure)
+    }
+
+    @Test func aFailedBoardMoveKeepsTheNewOrderAndTriesAgain() async {
+        let backend = FakeBackend()
+        backend.onBoards = { _ in ["a", "b", "c"].map { summary($0) } }
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults(), retryDelay: .zero)
+        await model.load()
+        var orders: [[String]] = []
+        backend.onMoveBoard = { _, _ in
+            orders.append(model.boards.map(\.id))
+            if orders.count < BoardsModel.moveAttempts { throw Failed() }
+        }
+
+        await model.move(fromOffsets: IndexSet(integer: 0), toOffset: 3)
+
+        #expect(orders == Array(repeating: ["b", "c", "a"], count: BoardsModel.moveAttempts))
+        #expect(model.boards.map(\.id) == ["b", "c", "a"])
+        #expect(model.toast == nil)
+    }
+
+    @Test func repeatedBoardMoveFailuresPutTheBoardBackAndShowAToast() async {
+        let backend = FakeBackend()
+        backend.onBoards = { _ in ["a", "b", "c"].map { summary($0) } }
+        backend.onMoveBoard = { _, _ in throw Failed() }
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults(), retryDelay: .zero)
+        await model.load()
+
+        await model.move(fromOffsets: IndexSet(integer: 0), toOffset: 3)
+
+        #expect(backend.calls("moveBoard").count == BoardsModel.moveAttempts)
+        #expect(model.boards.map(\.id) == ["a", "b", "c"])
+        #expect(model.toast?.message == "Couldn't save the new order — try again")
+    }
+
+    @Test func aFailedPullToRefreshSaysSoAndKeepsTheBoards() async {
+        let backend = FakeBackend()
+        backend.onBoards = { _ in [summary("a")] }
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await model.load()
+        backend.onBoards = { _ in throw Failed() }
+
+        await model.load()
+        #expect(model.toast == nil)
+        await model.load(quietly: false)
+
+        #expect(model.toast?.message == "Couldn't refresh your boards — try again")
+        #expect(model.phase == .loaded)
+        #expect(model.boards.map(\.id) == ["a"])
     }
 
     @Test func aFailedSortSwitchGoesBack() async {
@@ -931,7 +1001,7 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
             await gate.wait()
             throw BoardsError.notFound
         }
-        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults(), retryDelay: .zero)
         await model.load()
 
         let move = Task { await model.move(fromOffsets: IndexSet(integer: 0), toOffset: 3) }
@@ -953,7 +1023,7 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
             await gate.wait()
             throw Failed()
         }
-        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults(), retryDelay: .zero)
         await model.load()
 
         let move = Task { await model.move(fromOffsets: IndexSet(integer: 2), toOffset: 4) }
@@ -1083,6 +1153,22 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
 
         #expect(!appended)
         #expect(model.tags.map(\.id) == ["a", "b"])
+    }
+
+    @Test func aFailedPullToRefreshSaysSoAndKeepsTheTags() async {
+        let backend = FakeBackend()
+        backend.onTags = { _ in SavedTagsPage(tags: [tag("a")], nextCursor: nil) }
+        let model = SavedTagsModel(backend: backend)
+        await model.load()
+        backend.onTags = { _ in throw Failed() }
+
+        await model.load()
+        #expect(model.toast == nil)
+        await model.load(quietly: false)
+
+        #expect(model.toast?.message == "Couldn't refresh your Tags — try again")
+        #expect(model.phase == .loaded)
+        #expect(model.tags.map(\.id) == ["a"])
     }
 
     @Test func aFailedRefreshKeepsAnEmptyList() async {

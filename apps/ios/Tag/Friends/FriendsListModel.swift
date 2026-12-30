@@ -4,7 +4,7 @@ import Observation
 
 /// Everyone the viewer is friends with.
 ///
-/// The Friends feed's count and the Friends list both read from it, so they can't disagree. A failed refresh keeps what
+/// The Friends feed's count, the Friends list and Profile's count all read from it, so they can't disagree. A failed refresh keeps what
 /// is showing, and someone unfriended leaves at once and never comes back with an older answer.
 @MainActor
 @Observable

@@ -11,6 +11,15 @@ struct AccountProfile: Equatable, Sendable {
     let pronouns: String?
     /// The profile photo's prefix on the image CDN, or `nil` for initials.
     let photoKey: String?
+
+    /// Whether typed text is this person's username, whatever its case, the spaces around it or a leading `@`.
+    ///
+    /// - Parameter typed: The username as typed.
+    /// - Returns: `false` for empty text, and for everything until the profile is made.
+    func hasUsername(_ typed: String) -> Bool {
+        guard let username else { return false }
+        return MakeProfileModel.normalized(typed) == MakeProfileModel.normalized(username)
+    }
 }
 
 /// What the live username check found.

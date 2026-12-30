@@ -92,8 +92,12 @@ private struct SettingsRow: View {
 }
 
 /// The destructive confirm for Delete account. Calls `DELETE /v1/me`; the app shows Welcome once the account is gone.
+///
+/// Delete stays off until the person has typed their username.
 private struct DeleteAccountSheet: View {
     @Environment(SessionModel.self) private var session
+    @Environment(AccountStore.self) private var account
+    @State private var typedUsername = ""
 
     var body: some View {
         DestructiveConfirmSheet(
@@ -101,10 +105,35 @@ private struct DeleteAccountSheet: View {
             message: "Your profile, Tags, boards and friends will be deleted. This can't be undone.",
             actionTitle: "Delete account",
             isWorking: session.isDeletingAccount,
-            error: session.deleteAccountError
+            error: session.deleteAccountError,
+            canConfirm: account.profile?.hasUsername(typedUsername) ?? false
         ) {
             Task { await session.deleteAccount() }
+        } check: {
+            usernameCheck
         }
+        .task { if account.profile == nil { await account.load() } }
+    }
+
+    private var usernameCheck: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(prompt)
+                .font(Theme.Typography.label.font)
+                .foregroundStyle(Theme.colors.text)
+                .accessibilityHidden(true)
+            ProfileFieldBox {
+                TextField(prompt, text: $typedUsername, prompt: Text("username").foregroundStyle(Theme.colors.muted))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+            }
+        }
+        .padding(.top, Theme.Spacing.space2)
+    }
+
+    private var prompt: String {
+        guard let username = account.profile?.username else { return "Type your username to confirm" }
+        return "Type your username, @\(username), to confirm"
     }
 }
 

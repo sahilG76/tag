@@ -43,7 +43,7 @@ struct SearchView: View {
             )
         }
         .task { await model.loadSuggestions() }
-        .onAppear {
+        .onTransitionEnd {
             if model.phase == .start { typing = true }
         }
     }

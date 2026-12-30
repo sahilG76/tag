@@ -83,7 +83,7 @@ struct ProfileAvatar: View {
             .fill(Theme.colors.lavender)
             .overlay {
                 Text(name.first.map { String($0).uppercased() } ?? "")
-                    .font(.custom(Theme.Typography.family, size: size * 0.4).weight(.bold))
+                    .font(.custom(Theme.Typography.family, fixedSize: size * 0.4).weight(.bold))
                     .foregroundStyle(Theme.colors.ink)
             }
     }

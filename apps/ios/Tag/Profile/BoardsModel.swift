@@ -2,11 +2,11 @@ import APIClient
 import Foundation
 import Observation
 
-/// Profile's Boards tab: the viewer's boards in Recent or Custom order, creating and deleting boards, switching who can
-/// see one, and reordering them in Custom order.
+/// Profile's Boards tab: the viewer's boards in Recent or Custom order, creating, renaming and deleting boards, switching
+/// who can see one, and reordering them in Custom order.
 ///
-/// It owns one ``LatestWrite`` per board for visibility, shared by the board card, the board's own screen and the
-/// "Share with friends?" prompt, so a board's visibility has one writer. Writes go one change at a time, sending the
+/// It owns one ``LatestWrite`` per board for its name and one for its visibility, shared by the board card, the board's
+/// own screen and the "Share with friends?" prompt, so each has one writer. Writes go one change at a time, sending the
 /// latest wanted value. Board moves are queued, and each is placed after the nearest board above it that isn't itself
 /// waiting to move, so the server ends in the order on screen. A failed write undoes only its own change. A deleted
 /// board never comes back, even from a fetch that started before the delete.
@@ -30,9 +30,12 @@ final class BoardsModel {
     private(set) var sort: BoardSort
     /// The order the boards on screen are in, once any have loaded.
     private(set) var loadedSort: BoardSort?
+    /// Goes up each time a new board name is saved, so lists that show board names load again.
+    private(set) var renames = 0
     var toast: TagStore.Toast?
 
     private var confirmedBoards: [BoardSummary] = []
+    private var names: [String: LatestWrite<String>] = [:]
     private var visibilities: [String: LatestWrite<BoardVisibility>] = [:]
     private var idsAboveDeleted: [String: [String]] = [:]
 
@@ -53,13 +56,25 @@ final class BoardsModel {
         sort = defaults.string(forKey: Self.sortKey).flatMap(BoardSort.init(rawValue:)) ?? .recent
     }
 
-    /// The boards as they show now, pending visibility changes included.
+    /// The boards as they show now, pending names and visibility changes included.
     var boards: [BoardSummary] {
         confirmedBoards.map { board in
             var shown = board
+            if let name = names[board.id] { shown.name = name.current }
             if let visibility = visibilities[board.id] { shown.visibility = visibility.current }
             return shown
         }
+    }
+
+    /// The one name writer for a board, made from the board's name the first time it is asked for.
+    ///
+    /// - Parameter board: The board.
+    /// - Returns: The writer every screen uses for this board.
+    func nameWriter(for board: BoardSummary) -> LatestWrite<String> {
+        if let writer = names[board.id] { return writer }
+        let writer = LatestWrite(confirmed: board.name)
+        names[board.id] = writer
+        return writer
     }
 
     /// The one visibility writer for a board, made from the board's visibility the first time it is asked for.
@@ -82,8 +97,8 @@ final class BoardsModel {
 
     /// Fetches the boards in the current sort.
     ///
-    /// A failed refresh keeps whatever had loaded, an empty list included. Visibility and order changed while the
-    /// fetch was out keep their new values.
+    /// A failed refresh keeps whatever had loaded, an empty list included. Names, visibility and order changed
+    /// while the fetch was out keep their new values.
     ///
     /// - Returns: Whether the fetch succeeded.
     @discardableResult
@@ -92,13 +107,19 @@ final class BoardsModel {
         let requested = sort
         let startOrder = orderVersion
         let startCreated = created.count
+        let startNames = names.mapValues(\.version)
         let startVisibility = visibilities.mapValues(\.version)
         do {
             let fetched = try await backend.boards(sort: requested)
             guard !Task.isCancelled, requested == sort else { return false }
             let fetchedIDs = Set(fetched.map(\.id))
             let missingNew = created[startCreated...].filter { !fetchedIDs.contains($0.id) }
-            apply(missingNew.reversed() + fetched, keepOrder: startOrder != orderVersion || sendingMoves, startVisibility: startVisibility)
+            apply(
+                missingNew.reversed() + fetched,
+                keepOrder: startOrder != orderVersion || sendingMoves,
+                startNames: startNames,
+                startVisibility: startVisibility
+            )
             loadedSort = requested
             phase = .loaded
             return true
@@ -125,9 +146,12 @@ final class BoardsModel {
         defaults.set(newSort.rawValue, forKey: Self.sortKey)
     }
 
-    private func apply(_ answer: [BoardSummary], keepOrder: Bool, startVisibility: [String: Int]) {
+    private func apply(
+        _ answer: [BoardSummary], keepOrder: Bool, startNames: [String: Int], startVisibility: [String: Int]
+    ) {
         let fetched = answer.filter { !wasDeleted($0.id) }
         for board in fetched {
+            nameWriter(for: board).applyRead(board.name, startedAt: startNames[board.id] ?? -1)
             if let writer = visibilities[board.id] {
                 writer.applyRead(board.visibility, startedAt: startVisibility[board.id] ?? -1)
             } else {
@@ -163,6 +187,7 @@ final class BoardsModel {
     func insert(created board: BoardSummary) {
         guard !wasDeleted(board.id), !confirmedBoards.contains(where: { $0.id == board.id }) else { return }
         created.append(board)
+        _ = nameWriter(for: board)
         _ = visibilityWriter(for: board)
         confirmedBoards.insert(board, at: 0)
         phase = .loaded
@@ -220,6 +245,32 @@ final class BoardsModel {
         idsAboveDeleted[boardID] != nil
     }
 
+    // MARK: - Renaming
+
+    /// Shows a board's new name at once, then saves it.
+    ///
+    /// A failed save brings back that board's last known name with a toast, then reloads the boards to learn what the
+    /// server has, since it may have applied the write.
+    ///
+    /// - Parameters:
+    ///   - board: The board to rename.
+    ///   - name: Its new name, trimmed and within ``NameBoardSheet/maxLength``.
+    func rename(_ board: BoardSummary, to name: String) async {
+        let writer = nameWriter(for: board)
+        guard writer.current != name || !writer.isConfirmedKnown else { return }
+        let backend = backend
+        let boardID = board.id
+        await writer.request(name) { [weak self] wanted in
+            let saved = try await backend.rename(boardID, to: wanted).name
+            self?.renames += 1
+            return saved
+        } failed: { [weak self] _, _ in
+            guard let self, !wasDeleted(boardID) else { return }
+            toast = .failure("Couldn't rename the board — try again")
+            Task { await self.load() }
+        }
+    }
+
     // MARK: - Visibility
 
     /// Switches a board between private and friends-visible, at once with its toast, then saves it.
@@ -260,13 +311,12 @@ final class BoardsModel {
 
     /// Takes a board as it is after changes on its own screen.
     ///
-    /// Its name, Tag count and cover replace the ones here. Its visibility needs nothing: both screens share one
-    /// writer for it.
+    /// Its Tag count and cover replace the ones here. Its name and visibility need nothing: both screens share one
+    /// writer for each.
     ///
     /// - Parameter board: The board as it is now.
     func update(_ board: BoardSummary) {
         guard let index = confirmedBoards.firstIndex(where: { $0.id == board.id }) else { return }
-        confirmedBoards[index].name = board.name
         confirmedBoards[index].tagCount = board.tagCount
         confirmedBoards[index].cover = board.cover
     }

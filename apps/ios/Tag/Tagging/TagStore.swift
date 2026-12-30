@@ -23,6 +23,14 @@ final class TagStore {
         enum Mode: Equatable {
             case new
             case edit
+
+            /// Whether the sheet offers Skip. On a saved Tag, Skip would take it off its boards.
+            var canSkip: Bool { self == .new }
+
+            /// Whether Save works with these boards checked: a saved Tag may leave all its boards, a new one skips instead.
+            ///
+            /// - Parameter picked: The checked boards.
+            func canSave(to picked: [BoardSummary]) -> Bool { self == .edit || !picked.isEmpty }
         }
 
         let product: ProductCard
@@ -81,8 +89,12 @@ final class TagStore {
     static let failureMessage = "Couldn't save — try again"
     /// The toast after removing a Tag.
     static let removedMessage = "Removed from your Tags"
-    /// The toast after Skip.
+    /// The toast after saving to no boards.
     static let skippedMessage = "Saved to your Tags · private"
+    /// The most Tags the API lets a board hold.
+    static let boardTagLimit = 200
+    /// The longest board name the full-board toast shows whole, so it fits at every standard text size.
+    static let fullNameLimit = 20
     /// The most toasts kept waiting; the oldest successes go first.
     static let toastLimit = 4
 
@@ -289,7 +301,9 @@ final class TagStore {
         }
     }
 
-    /// Saves the open sheet's Tag onto the picked boards, or into Tags only when none are picked (Skip).
+    /// Saves the open sheet's Tag onto the picked boards, or into Tags only when none are picked.
+    ///
+    /// None picked takes a saved Tag off every board it was on.
     ///
     /// - Parameter boards: The picked boards.
     func save(to boards: [BoardSummary]) {
@@ -331,7 +345,7 @@ final class TagStore {
     /// The success toast after a save.
     ///
     /// - Parameters:
-    ///   - boards: The names of the boards it was saved to; empty for Skip.
+    ///   - boards: The names of the boards it was saved to; empty for none.
     ///   - newBoard: Whether the last of `boards` was just created.
     /// - Returns: e.g. `Tagged to Summer linen`, `Tagged to 2 boards` or `Saved to your Tags · private`.
     static func savedMessage(boards: [String], newBoard: Bool) -> String {
@@ -341,6 +355,17 @@ final class TagStore {
         case 1: "Tagged to \(boards[0])"
         default: "Tagged to \(boards.count) boards"
         }
+    }
+
+    /// The failure toast when a picked board already holds ``boardTagLimit`` Tags.
+    ///
+    /// - Parameter board: The full board's name, or `nil` when it isn't known.
+    /// - Returns: e.g. `Not saved. Summer linen is full (200 Tags).`
+    static func boardFullMessage(board: String?) -> String {
+        guard let board else { return "Not saved. That board is full (\(boardTagLimit) Tags)." }
+        guard board.count > fullNameLimit else { return "Not saved. \(board) is full (\(boardTagLimit) Tags)." }
+        let start = board.prefix(fullNameLimit - 1).trimmingCharacters(in: .whitespaces)
+        return "Not saved. \(start)… is full (\(boardTagLimit) Tags)."
     }
 
     // MARK: - Calls
@@ -421,7 +446,7 @@ final class TagStore {
     /// Runs `call` after every call already queued for the product, then the next.
     ///
     /// A failure clears the intent so the product shows its confirmed state, drops the calls queued behind it, and
-    /// shows a failure toast whose Retry queues the call again.
+    /// shows a failure toast whose Retry queues the call again. A full board has no Retry, since it would fail again.
     private func enqueue(
         _ productID: String,
         intent: Intent,
@@ -443,13 +468,20 @@ final class TagStore {
                     entries[productID]?.generation += 1
                     entries[productID]?.intent = nil
                     boardsLoaded(for: productID)
-                    show(Toast(message: Self.failureMessage, kind: .failure, retry: retry))
+                    show(failureToast(for: error, retry: retry))
                 }
             }
             entries[productID]?.queued -= 1
             if entries[productID]?.queued == 0 { entries[productID]?.intent = nil }
         }
         entries[productID] = entry
+    }
+
+    private func failureToast(for error: any Error, retry: @escaping @MainActor () -> Void) -> Toast {
+        guard case TaggingError.boardFull(let boardID) = error else {
+            return Toast(message: Self.failureMessage, kind: .failure, retry: retry)
+        }
+        return .failure(Self.boardFullMessage(board: boards.boards.first { $0.id == boardID }?.name))
     }
 
     private func boardCreated(_ board: BoardSummary) {

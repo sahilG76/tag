@@ -153,45 +153,18 @@ struct UnfriendSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(spacing: Theme.Spacing.space3) {
-            Text("Unfriend \(firstName)?")
-                .font(Theme.Typography.heading.font)
-                .foregroundStyle(Theme.colors.text)
-                .accessibilityAddTraits(.isHeader)
-            Text("You and \(firstName) won't be able to see each other's boards or new Tags anymore.")
-                .font(Theme.Typography.body.font)
-                .foregroundStyle(Theme.colors.muted)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            Button {
-                Task {
-                    if await model.unfriend() { unfriended() } else { dismiss() }
-                }
-            } label: {
-                ZStack {
-                    Text("Unfriend").opacity(model.isUnfriending ? 0 : 1)
-                    if model.isUnfriending { ProgressView().tint(Theme.colors.onRed) }
-                }
-                .font(.custom(Theme.Typography.family, size: 16).weight(.bold))
-                .foregroundStyle(Theme.colors.onRed)
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .background(Theme.colors.red, in: .capsule)
-                .contentShape(.capsule)
+        DestructiveConfirmSheet(
+            title: "Unfriend \(firstName)?",
+            message: "You and \(firstName) won't be able to see each other's boards or new Tags anymore.",
+            actionTitle: "Unfriend",
+            isWorking: model.isUnfriending,
+            error: nil
+        ) {
+            Task {
+                if await model.unfriend() { unfriended() } else { dismiss() }
             }
-            .buttonStyle(.plain)
-            .padding(.top, Theme.Spacing.space2)
-            Button("Cancel") { dismiss() }
-                .font(.custom(Theme.Typography.family, size: 16).weight(.bold))
-                .foregroundStyle(Theme.colors.text)
-                .frame(maxWidth: .infinity, minHeight: 44)
         }
-        .disabled(model.isUnfriending)
-        .padding(Theme.Spacing.space6)
-        .presentationDetents([.height(300)])
-        .presentationBackground(Theme.colors.surface)
-        .interactiveDismissDisabled(model.isUnfriending)
         .postingToasts(model.toast, to: tags)
-        .preferredColorScheme(.dark)
     }
 }
 

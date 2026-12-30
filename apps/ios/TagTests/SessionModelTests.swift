@@ -22,6 +22,7 @@ private final class FakeBackend: SessionBackend {
     var currentUserResult: Result<CurrentUser, any Error>
     var signOutResult: Result<Void, any Error> = .success(())
     var deleteResult: Result<AccountDeletion, any Error> = .success(.deleted)
+    var friendsAnswer: @MainActor () async throws -> Bool = { false }
     private(set) var exchanged: [ProviderCredential] = []
     private(set) var signedOutTokens: [String] = []
     private(set) var deletions = 0
@@ -38,6 +39,10 @@ private final class FakeBackend: SessionBackend {
 
     func currentUser() async throws -> CurrentUser {
         try currentUserResult.get()
+    }
+
+    func hasFriends() async throws -> Bool {
+        try await friendsAnswer()
     }
 
     func signOut(token: String) async throws {
@@ -69,6 +74,68 @@ struct SessionModelTests {
         await model.restore()
         #expect(model.phase == .signedIn(onboardingStep: .taste))
         #expect(identified == userID)
+    }
+
+    @Test(arguments: [true, false])
+    func knowsWhetherThereAreFriendsBeforeTheTabsShow(hasFriends: Bool) async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: {})
+        var phaseWhileAsking: SessionModel.Phase?
+        backend.friendsAnswer = {
+            try await Task.sleep(for: .milliseconds(20))
+            phaseWhileAsking = model.phase
+            return hasFriends
+        }
+        await model.restore()
+        #expect(phaseWhileAsking == .restoring)
+        #expect(model.phase == .signedIn(onboardingStep: .done))
+        #expect(model.hasFriends == hasFriends)
+    }
+
+    @Test func aFailedFriendsAnswerStillShowsTheTabs() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
+        backend.friendsAnswer = { throw URLError(.notConnectedToInternet) }
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: {})
+        await model.restore()
+        #expect(model.phase == .signedIn(onboardingStep: .done))
+        #expect(!model.hasFriends)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSlowFriendsAnswerDoesNotHoldTheTabs() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
+        backend.friendsAnswer = {
+            try await Task.sleep(for: .seconds(600))
+            return true
+        }
+        let model = SessionModel(
+            backend: backend, friendsWait: .milliseconds(20), identify: { _ in }, resetAnalytics: {}
+        )
+        await model.restore()
+        #expect(model.phase == .signedIn(onboardingStep: .done))
+        #expect(!model.hasFriends)
+    }
+
+    @Test func tryingAgainAfterBeingOfflineAsksForFriendsAgain() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .failure(URLError(.notConnectedToInternet)))
+        backend.friendsAnswer = { throw URLError(.notConnectedToInternet) }
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: {})
+        await model.restore()
+        #expect(model.phase == .unreachable)
+        backend.currentUserResult = .success(.user(id: userID, onboardingStep: .done))
+        backend.friendsAnswer = { true }
+        await model.restore()
+        #expect(model.phase == .signedIn(onboardingStep: .done))
+        #expect(model.hasFriends)
+    }
+
+    @Test func finishingOnboardingDoesNotCountAsHavingFriends() async {
+        let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .friends)))
+        backend.friendsAnswer = { true }
+        let model = SessionModel(backend: backend, identify: { _ in }, resetAnalytics: {})
+        await model.restore()
+        model.showOnboardingStep(.done)
+        #expect(!model.hasFriends)
     }
 
     @Test func forgetsASessionTheAPIRejects() async {

@@ -45,6 +45,10 @@ protocol SessionBackend {
     ///
     /// - Throws: A transport error or an unexpected response.
     func currentUser() async throws -> CurrentUser
+    /// Whether the signed-in user has any friends.
+    ///
+    /// - Throws: A transport error or an unexpected response.
+    func hasFriends() async throws -> Bool
     /// Ends a session on the server.
     ///
     /// - Parameter token: The bearer token of the session to end.
@@ -97,6 +101,10 @@ struct APISessionBackend: SessionBackend {
         default:
             throw SignInError.unexpectedResponse
         }
+    }
+
+    func hasFriends() async throws -> Bool {
+        try await !APIFriendsBackend(client: api.client).friends().isEmpty
     }
 
     func signOut(token: String) async throws {

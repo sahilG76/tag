@@ -212,6 +212,44 @@ struct AccountStoreTests {
         #expect(account.profile?.name == "Alex Rivera")
     }
 
+    @Test func theLastKnownProfileShowsWhenLoadingFailsAndLoadingAgainUpdatesIt() async throws {
+        let name = "AccountStoreTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        await AccountStore(backend: backend, accountID: "A", defaults: defaults).load()
+
+        backend.profileResult = .failure(SaveFailure())
+        let reopened = AccountStore(backend: backend, accountID: "a", defaults: defaults)
+        await reopened.load()
+        #expect(reopened.profile?.name == "Alex Rivera")
+        #expect(!reopened.isCurrent)
+
+        backend.profileResult = .success(AccountProfile(name: "ava", username: "ava", pronouns: nil, photoKey: "u/1/new"))
+        await reopened.load()
+        #expect(reopened.profile?.photoKey == "u/1/new")
+        #expect(reopened.isCurrent)
+
+        #expect(AccountStore(backend: backend, accountID: "b", defaults: defaults).profile == nil)
+        defaults.set("kept", forKey: "viewed.recent.a")
+        AccountStore.forgetAll(defaults: defaults)
+        #expect(AccountStore(backend: backend, accountID: "a", defaults: defaults).profile == nil)
+        #expect(defaults.string(forKey: "viewed.recent.a") == "kept")
+    }
+
+    @Test func anAnswerAfterSignOutIsNotStored() async throws {
+        let name = "AccountStoreTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        var isSignedIn = true
+        let account = AccountStore(backend: backend, accountID: "a", defaults: defaults, isSignedIn: { isSignedIn })
+        backend.whileLoadingProfile = {
+            isSignedIn = false
+            AccountStore.forgetAll(defaults: defaults)
+        }
+        await account.load()
+        #expect(AccountStore(backend: backend, accountID: "a", defaults: defaults).profile == nil)
+    }
+
     @Test func anAnswerFromBeforeAnEditIsDropped() async {
         let account = AccountStore(backend: backend)
         let edited = AccountProfile(name: "ava", username: "ava", pronouns: nil, photoKey: nil)

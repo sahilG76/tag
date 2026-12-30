@@ -272,7 +272,7 @@ struct BoardView: View {
         }
         .modifier(EdgeScrolling(drag: drag, position: $scroll))
         .scrollDismissesKeyboard(.immediately)
-        .tagRefreshable { await model.load() }
+        .tagRefreshable { await model.load(quietly: false) }
         .animation(.snappy, value: model.items)
     }
 

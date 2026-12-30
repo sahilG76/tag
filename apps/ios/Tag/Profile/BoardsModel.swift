@@ -24,6 +24,8 @@ final class BoardsModel {
     static let sortKey = "profile.boardSort"
     /// The longest board name the deleted toast shows whole, so the rest of it fits at every standard text size.
     static let deletedNameLimit = 12
+    /// How many times a move of a board, or of a Tag on one, is sent before the failure toast shows.
+    static let moveAttempts = 3
 
     private(set) var phase: Phase = .loading
     /// The order asked for.
@@ -41,6 +43,7 @@ final class BoardsModel {
 
     @ObservationIgnored private let backend: any BoardsBackend
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private var orderVersion = 0
     @ObservationIgnored private var created: [BoardSummary] = []
     @ObservationIgnored private var moveQueue: [(boardID: String, previousNeighbor: String?)] = []
@@ -50,9 +53,11 @@ final class BoardsModel {
     /// - Parameters:
     ///   - backend: The boards API.
     ///   - defaults: Where the chosen sort is remembered.
-    init(backend: any BoardsBackend, defaults: UserDefaults = .standard) {
+    ///   - retryDelay: The wait between board move attempts.
+    init(backend: any BoardsBackend, defaults: UserDefaults = .standard, retryDelay: Duration = .seconds(1)) {
         self.backend = backend
         self.defaults = defaults
+        self.retryDelay = retryDelay
         sort = defaults.string(forKey: Self.sortKey).flatMap(BoardSort.init(rawValue:)) ?? .recent
     }
 
@@ -100,9 +105,10 @@ final class BoardsModel {
     /// A failed refresh keeps whatever had loaded, an empty list included. Names, visibility and order changed
     /// while the fetch was out keep their new values.
     ///
+    /// - Parameter quietly: Whether to skip the toast when boards already showing can't be refreshed.
     /// - Returns: Whether the fetch succeeded.
     @discardableResult
-    func load() async -> Bool {
+    func load(quietly: Bool = true) async -> Bool {
         if phase == .failed { phase = .loading }
         let requested = sort
         let startOrder = orderVersion
@@ -125,7 +131,11 @@ final class BoardsModel {
             return true
         } catch {
             guard !Task.isCancelled, !TagAPI.isCancellation(error) else { return false }
-            if phase != .loaded { phase = .failed }
+            if phase != .loaded {
+                phase = .failed
+            } else if !quietly {
+                toast = .failure("Couldn't refresh your boards — try again")
+            }
             return false
         }
     }
@@ -326,8 +336,9 @@ final class BoardsModel {
     /// Moves a board in the Custom order, at once, then saves the move.
     ///
     /// Moves are sent one at a time, each placed after the nearest board above it that isn't itself waiting to move,
-    /// so the server ends in the order on screen. A failed move puts back only that board, after the neighbor it had,
-    /// and shows a failure toast; later moves stay. A move of a board deleted meanwhile is dropped, and one placed after
+    /// so the server ends in the order on screen. A failed move keeps the new order and is sent again. After
+    /// ``moveAttempts`` tries only that board goes back, after the neighbor it had, and a failure toast shows; later
+    /// moves stay. A move of a board deleted meanwhile is dropped, and one placed after
     /// a deleted board is sent again after the next one above it.
     ///
     /// - Parameters:
@@ -350,22 +361,32 @@ final class BoardsModel {
         sendingMoves = true
         defer { sendingMoves = false }
         while !moveQueue.isEmpty {
-            let move = moveQueue.removeFirst()
-            guard confirmedBoards.contains(where: { $0.id == move.boardID }) else { continue }
+            await send(moveQueue.removeFirst())
+        }
+    }
+
+    private func send(_ move: (boardID: String, previousNeighbor: String?)) async {
+        for attempt in 1...Self.moveAttempts {
+            guard confirmedBoards.contains(where: { $0.id == move.boardID }) else { return }
             let waiting = Set(moveQueue.map(\.boardID))
             let after = Self.settledNeighbor(before: move.boardID, in: confirmedBoards.map(\.id), skipping: waiting)
             do {
                 try await backend.moveBoard(move.boardID, after: after)
+                return
             } catch {
-                if await isGone(move.boardID) { continue }
+                if await isGone(move.boardID) { return }
                 let neighborGone = if let after { await isGone(after) } else { false }
-                guard !moveQueue.contains(where: { $0.boardID == move.boardID }) else { continue }
+                guard !moveQueue.contains(where: { $0.boardID == move.boardID }) else { return }
                 if neighborGone {
                     moveQueue.insert(move, at: 0)
-                    continue
+                    return
                 }
-                putBack(move.boardID, after: move.previousNeighbor)
-                toast = .failure("Couldn't save the new order — try again")
+                guard attempt < Self.moveAttempts else {
+                    putBack(move.boardID, after: move.previousNeighbor)
+                    toast = .failure("Couldn't save the new order — try again")
+                    return
+                }
+                try? await Task.sleep(for: retryDelay)
             }
         }
     }

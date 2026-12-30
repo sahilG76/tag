@@ -30,10 +30,10 @@ struct FriendsScreen: View {
 
     @Environment(TagStore.self) private var tags
     @Environment(AccountStore.self) private var account
+    @Environment(FriendsListModel.self) private var friends
     @Environment(\.scenePhase) private var scenePhase
     @State private var feed: FriendsFeedModel
     @State private var requests: FriendRequestsModel
-    @State private var friends: FriendsListModel
     @State private var path = NavigationPath()
     @State private var isTabShowing = false
     @State private var position = ScrollPosition(idType: String.self)
@@ -45,7 +45,6 @@ struct FriendsScreen: View {
         self.backend = backend
         _feed = State(initialValue: FriendsFeedModel(backend: backend))
         _requests = State(initialValue: FriendRequestsModel(backend: backend))
-        _friends = State(initialValue: FriendsListModel(backend: backend))
     }
 
     var body: some View {
@@ -60,7 +59,7 @@ struct FriendsScreen: View {
         .task { await friends.load(quietly: true) }
         .task { if feed.phase != .loaded { await feed.refresh(quietly: true) } }
         .task(id: seenKey) { await feed.markSeen(asOf: seenKey) }
-        .task { if account.profile == nil { await account.load() } }
+        .task { if !account.isCurrent { await account.load() } }
         .onAppear {
             isTabShowing = true
             Analytics.capture(.feedOpened)
@@ -416,6 +415,7 @@ private struct FeedPlaceholder: View {
     FriendsFeedView()
         .environment(api)
         .environment(AccountStore(backend: APIAccountBackend(api: api)))
+        .environment(FriendsListModel(backend: APIFriendsBackend(client: api.client)))
         .environment(tags)
         .preferredColorScheme(.dark)
 }

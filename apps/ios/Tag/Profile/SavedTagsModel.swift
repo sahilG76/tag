@@ -19,6 +19,8 @@ final class SavedTagsModel {
     private(set) var hasMore = false
     /// Whether the last attempt to load another page failed.
     private(set) var loadMoreFailed = false
+    /// The latest failed pull to refresh's toast.
+    private(set) var toast: TagStore.Toast?
 
     @ObservationIgnored private let backend: any BoardsBackend
     @ObservationIgnored private var nextCursor: String?
@@ -33,7 +35,9 @@ final class SavedTagsModel {
     ///
     /// Keeping the length means returning to the list never cuts it short. A failed refresh keeps whatever had
     /// loaded, an empty list included.
-    func load() async {
+    ///
+    /// - Parameter quietly: Whether to skip the toast when a list already showing can't be refreshed.
+    func load(quietly: Bool = true) async {
         if phase == .failed { phase = .loading }
         generation += 1
         let current = generation
@@ -53,7 +57,11 @@ final class SavedTagsModel {
             phase = .loaded
         } catch {
             guard !Task.isCancelled, !TagAPI.isCancellation(error), current == generation else { return }
-            if phase != .loaded { phase = .failed }
+            if phase != .loaded {
+                phase = .failed
+            } else if !quietly {
+                toast = .failure("Couldn't refresh your Tags — try again")
+            }
         }
     }
 

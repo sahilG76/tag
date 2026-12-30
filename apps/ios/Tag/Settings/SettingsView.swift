@@ -113,7 +113,7 @@ private struct DeleteAccountSheet: View {
         } check: {
             usernameCheck
         }
-        .task { if account.profile == nil { await account.load() } }
+        .task { if !account.isCurrent { await account.load() } }
     }
 
     private var usernameCheck: some View {

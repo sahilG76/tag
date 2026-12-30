@@ -1,5 +1,6 @@
 """Streamlit script for the admin app: the sign-in gate, then the pages. Start it with `tag-pipeline-admin`."""
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 
@@ -26,6 +27,7 @@ def _claims(settings: AdminSettings) -> Mapping[str, Any]:
 
 def main() -> None:
     """Refuse anyone not signed in with an allowlisted Google account, then run the selected page."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     st.set_page_config(page_title="Tag admin", layout="wide")
     settings = AdminSettings.from_env()
     email = allowed_email(_claims(settings), settings.allowed_emails)

@@ -98,6 +98,7 @@ def import_source(
     if source.kind != "shopify":
         raise PermanentJobError(f"source {source.id} is {source.kind}; only shopify sources can be imported")
 
+    log.info("importing %s (%s)", source.domain, source.id)
     started_at = datetime.now(UTC)
     throttle = shopify.THROTTLES.for_domain(source.domain)
     try:

@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from uuid import UUID
@@ -229,3 +230,16 @@ def test_a_failing_line_is_rolled_back_and_the_run_goes_on(
     assert results[0].label == "Error: RuntimeError: queue is down"
     assert [s.domain for s in sources.list_sources(db)] == ["titled.example.com"]
     assert db.execute("select count(*) from jobs").fetchone() == (1,)
+
+
+def test_every_result_is_logged(db: Connection, http: httpx.Client, caplog: pytest.LogCaptureFixture) -> None:
+    lines = bulk_add.parse("named.example.com\nmissing.example.com\nnot a domain")
+
+    with caplog.at_level(logging.INFO, logger="tag_pipeline.admin.bulk_add"):
+        list(bulk_add.bulk_add(db, http, lines, interval=0))
+
+    assert caplog.messages == [
+        "bulk add: named.example.com: Added",
+        "bulk add: missing.example.com: Not Shopify / no feed",
+        "bulk add: not a domain: Not a domain",
+    ]

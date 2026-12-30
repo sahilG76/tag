@@ -2,11 +2,11 @@ import APIClient
 import Foundation
 import Observation
 
-/// One of the viewer's boards: its Tags in board order, view and edit modes, who can see it, and adding,
-/// removing and reordering Tags.
+/// One of the viewer's boards: its Tags in board order, view and edit modes, who can see it, renaming it,
+/// and adding, removing and reordering Tags.
 ///
-/// Every change shows at once. Visibility goes through the board's one writer in ``BoardsModel``, shared with its card
-/// and the save sheet's prompt. Tag moves are queued, and each is placed after the nearest Tag above it that isn't
+/// Every change shows at once. The name and visibility each go through the board's one writer in ``BoardsModel``, shared
+/// with its card and the save sheet's prompt. Tag moves are queued, and each is placed after the nearest Tag above it that isn't
 /// itself waiting to move, so the server ends in the order on screen. A failed write undoes only its own change, and
 /// a refresh never overwrites a change still being saved; it runs again once the change is saved.
 @MainActor
@@ -27,12 +27,15 @@ final class BoardModel {
     private(set) var items: [BoardItem] = []
     private(set) var phase: Phase = .loading
     /// Edit mode: drag to reorder, ✕ removes from this board.
-    var isEditing = false
+    private(set) var isEditing = false
+    /// The name being typed in edit mode, or `nil` while the name isn't being changed.
+    private(set) var nameDraft: String?
     var toast: TagStore.Toast?
     /// Whether the one-time "Share with friends?" prompt is up.
     var offersShare = false
 
     private var summary: BoardSummary
+    private let name: LatestWrite<String>
     private let visibility: LatestWrite<BoardVisibility>
 
     @ObservationIgnored private let boards: BoardsModel
@@ -49,7 +52,7 @@ final class BoardModel {
 
     /// - Parameters:
     ///   - board: The board as Profile last saw it, shown in the header while its Tags load.
-    ///   - boards: The viewer's boards, which own the board's visibility writer.
+    ///   - boards: The viewer's boards, which own the board's name and visibility writers.
     ///   - backend: The boards API.
     ///   - sharePrompt: Records the one-time "Share with friends?" prompt.
     ///   - retryDelay: The wait between Tag move attempts.
@@ -64,6 +67,7 @@ final class BoardModel {
         changes: TagBoardChanges = .ignored
     ) {
         summary = board
+        name = boards.nameWriter(for: board)
         visibility = boards.visibilityWriter(for: board)
         self.boards = boards
         self.backend = backend
@@ -75,6 +79,7 @@ final class BoardModel {
     /// The board as it shows now, pending changes included.
     var board: BoardSummary {
         var shown = summary
+        shown.name = name.current
         shown.visibility = visibility.current
         return shown
     }
@@ -89,21 +94,85 @@ final class BoardModel {
         isEditing ? "Drag to reorder · ✕ removes from this board" : board.countLabel
     }
 
+    // MARK: - Editing
+
+    /// Whether edit mode can end: never while the name being typed is empty.
+    var canFinishEditing: Bool {
+        nameDraft.map { !Self.trimmed($0).isEmpty } ?? true
+    }
+
+    /// Enters edit mode.
+    func startEditing() {
+        isEditing = true
+    }
+
+    /// Leaves edit mode and saves the name being typed. Does nothing while that name is empty.
+    func finishEditing() async {
+        guard canFinishEditing else { return }
+        isEditing = false
+        await saveName()
+    }
+
+    /// Takes the name exactly as typed; ``fitName(after:)`` then makes it one a board can have.
+    ///
+    /// - Parameter text: The name field's text.
+    func typeName(_ text: String) {
+        guard isEditing, text != board.name || nameDraft != nil else { return }
+        nameDraft = text
+    }
+
+    /// Cuts the name being typed to the longest a board name may be, with line breaks as spaces. A line break typed on
+    /// its own is the Return key, and is taken back out.
+    ///
+    /// It runs after the field shows what was typed, so the field shows the change too.
+    ///
+    /// - Parameter previous: The name being typed before the last change, or `nil` when that change was the first.
+    /// - Returns: Whether the last change was the Return key.
+    func fitName(after previous: String?) -> Bool {
+        guard let typed = nameDraft else { return false }
+        let before = previous ?? board.name
+        let isReturn = typed != before && typed.filter { !$0.isNewline } == before
+        let fitted = isReturn ? before : Self.fitted(typed)
+        if fitted != typed { nameDraft = fitted }
+        return isReturn
+    }
+
+    /// Shows the typed name at once, then saves it.
+    ///
+    /// An empty or unchanged name saves nothing and the board keeps its name. A failed save brings the old name back
+    /// with a toast.
+    func saveName() async {
+        guard let draft = nameDraft else { return }
+        nameDraft = nil
+        let typed = Self.trimmed(Self.fitted(draft))
+        guard !typed.isEmpty else { return }
+        await boards.rename(board, to: typed)
+    }
+
+    private static func fitted(_ name: String) -> String {
+        NameBoardSheet.limited(name.replacing(/\R/, with: " "))
+    }
+
+    private static func trimmed(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     // MARK: - Loading
 
     /// Fetches the board and its Tags.
     ///
-    /// A failed refresh keeps whatever had loaded. Tags and visibility changed while the fetch was out keep their
-    /// new values.
+    /// A failed refresh keeps whatever had loaded. Tags, name and visibility changed while the fetch was out keep
+    /// their new values.
     func load() async {
         if phase == .failed { phase = .loading }
         let startItems = itemsVersion
+        let startName = name.version
         let startVisibility = visibility.version
         let idleAtStart = itemWritesInFlight == 0
         do {
             let contents = try await backend.board(summary.id)
             guard !Task.isCancelled else { return }
-            summary.name = contents.board.name
+            name.applyRead(contents.board.name, startedAt: startName)
             visibility.applyRead(contents.board.visibility, startedAt: startVisibility)
             if idleAtStart, itemWritesInFlight == 0, startItems == itemsVersion {
                 items = contents.items

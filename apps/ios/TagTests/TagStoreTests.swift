@@ -47,6 +47,13 @@ private final class FakeTaggingBackend: TaggingBackend, BoardsBackend {
         }
     }
 
+    func rename(_ boardID: String, to name: String) async throws -> BoardSummary {
+        calls.append("rename \(boardID) \(name)")
+        guard let index = boardList.firstIndex(where: { $0.id == boardID }) else { throw BoardsError.notFound }
+        boardList[index].name = name
+        return boardList[index]
+    }
+
     func setVisibility(_ visibility: BoardVisibility, of boardID: String) async throws -> BoardSummary {
         calls.append("visibility \(boardID) \(visibility.rawValue)")
         guard let index = boardList.firstIndex(where: { $0.id == boardID }) else { throw BoardsError.notFound }

@@ -64,6 +64,7 @@ private final class FakeBackend: BoardsBackend {
 
     var onBoards: (BoardSort) async throws -> [BoardSummary] = { _ in [] }
     var onCreate: (String) async throws -> BoardSummary = { summary("new", name: $0) }
+    var onRename: (String) async throws -> String = { $0 }
     var onSetVisibility: (BoardVisibility) async throws -> BoardVisibility = { $0 }
     var onDelete: (String) async throws -> Void = { _ in }
     var onMoveBoard: (String, String?) async throws -> Void = { _, _ in }
@@ -92,6 +93,11 @@ private final class FakeBackend: BoardsBackend {
     func createBoard(name: String) async throws -> BoardSummary {
         record("create \(name)")
         return try await onCreate(name)
+    }
+
+    func rename(_ boardID: String, to name: String) async throws -> BoardSummary {
+        record("rename \(boardID) \(name)")
+        return summary(boardID, name: try await onRename(name))
     }
 
     func setVisibility(_ visibility: BoardVisibility, of boardID: String) async throws -> BoardSummary {
@@ -576,8 +582,152 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
     }
 }
 
+// MARK: - Renaming
+
+@MainActor
+@Suite struct RenameBoardTests {
+    private func editing(_ backend: FakeBackend) async -> (model: BoardModel, boards: BoardsModel) {
+        backend.onBoards = { _ in [summary("b1", count: 1), summary("b2", name: "Desk")] }
+        backend.onBoard = { BoardContents(board: summary(count: 1), items: items(["a"])) }
+        let boards = BoardsModel(backend: backend, defaults: isolatedDefaults())
+        await boards.load()
+        let model = BoardModel(board: boards.boards[0], boards: boards, backend: backend, sharePrompt: noPrompt)
+        await model.load()
+        model.startEditing()
+        return (model, boards)
+    }
+
+    @Test func aNewNameShowsEverywhereAtOnceThenSaves() async {
+        let backend = FakeBackend()
+        let (model, boards) = await editing(backend)
+        let gate = Gate()
+        backend.onRename = { name in
+            await gate.wait()
+            return name
+        }
+
+        model.typeName("  Winter wool ")
+        let saving = Task { await model.finishEditing() }
+        await eventually { backend.calls("rename").count == 1 }
+
+        #expect(!model.isEditing)
+        #expect(model.board.name == "Winter wool")
+        #expect(boards.boards.map(\.name) == ["Winter wool", "Desk"])
+        #expect(boards.renames == 0)
+        gate.open()
+        await saving.value
+        #expect(backend.calls("rename") == ["rename b1 Winter wool"])
+        #expect(boards.renames == 1)
+        #expect(boards.toast == nil)
+    }
+
+    @Test(arguments: ["", "   "])
+    func anEmptyNameIsNeverSaved(name: String) async {
+        let backend = FakeBackend()
+        let (model, _) = await editing(backend)
+
+        model.typeName(name)
+        #expect(!model.canFinishEditing)
+        await model.finishEditing()
+        #expect(model.isEditing)
+
+        await model.saveName()
+        #expect(model.nameDraft == nil)
+        #expect(model.canFinishEditing)
+        #expect(model.board.name == "Summer linen")
+        #expect(backend.calls("rename").isEmpty)
+    }
+
+    @Test func anUnchangedNameSavesNothing() async {
+        let backend = FakeBackend()
+        let (model, _) = await editing(backend)
+
+        model.typeName("Summer")
+        model.typeName("Summer linen ")
+        await model.finishEditing()
+
+        #expect(!model.isEditing)
+        #expect(model.board.name == "Summer linen")
+        #expect(backend.calls("rename").isEmpty)
+    }
+
+    @Test func aNameTooLongIsCut() async {
+        let backend = FakeBackend()
+        let (model, _) = await editing(backend)
+
+        model.typeName(String(repeating: "a", count: 75))
+        #expect(!model.fitName(after: nil))
+        #expect(model.nameDraft == String(repeating: "a", count: 60))
+        await model.finishEditing()
+
+        #expect(model.board.name == String(repeating: "a", count: 60))
+        #expect(backend.calls("rename") == ["rename b1 \(String(repeating: "a", count: 60))"])
+    }
+
+    @Test func pastedLineBreaksBecomeSpaces() async {
+        let (model, _) = await editing(FakeBackend())
+
+        model.typeName("Winter\r\nwool")
+        #expect(!model.fitName(after: nil))
+
+        #expect(model.nameDraft == "Winter wool")
+    }
+
+    @Test func returnFinishesTheNameWithoutChangingIt() async {
+        let (model, _) = await editing(FakeBackend())
+
+        model.typeName("Summer\n linen")
+        #expect(model.fitName(after: nil))
+        #expect(model.nameDraft == "Summer linen")
+
+        model.typeName("Winter wool")
+        model.typeName("Winter wool\n")
+        #expect(model.fitName(after: "Winter wool"))
+        #expect(model.nameDraft == "Winter wool")
+    }
+
+    @Test func aFailedSaveBringsTheOldNameBackWithAMessage() async {
+        let backend = FakeBackend()
+        let (model, boards) = await editing(backend)
+        backend.onRename = { _ in throw Failed() }
+
+        model.typeName("Winter wool")
+        await model.finishEditing()
+
+        #expect(model.board.name == "Summer linen")
+        #expect(boards.boards.map(\.name) == ["Summer linen", "Desk"])
+        #expect(boards.toast?.message == "Couldn't rename the board — try again")
+        #expect(boards.renames == 0)
+    }
+
+    @Test func aLoadNeverOverwritesANameBeingSavedOrTyped() async {
+        let backend = FakeBackend()
+        let (model, boards) = await editing(backend)
+        let gate = Gate()
+        backend.onRename = { name in
+            await gate.wait()
+            return name
+        }
+
+        model.typeName("Winter wool")
+        let saving = Task { await model.saveName() }
+        await eventually { backend.calls("rename").count == 1 }
+        model.typeName("Winter wool coats")
+        await model.load()
+        await boards.load()
+
+        #expect(model.board.name == "Winter wool")
+        #expect(boards.boards[0].name == "Winter wool")
+        #expect(model.nameDraft == "Winter wool coats")
+        gate.open()
+        await saving.value
+        #expect(model.board.name == "Winter wool")
+    }
+}
+
 // MARK: - Share prompt
 
+@MainActor
 @Suite struct SharePromptTests {
     @Test func notOfferedWhenAnotherBoardAlreadyHoldsTags() async {
         let prompt = SharePrompt(accountID: "u1", defaults: isolatedDefaults())

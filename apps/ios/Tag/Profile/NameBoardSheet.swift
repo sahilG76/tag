@@ -1,7 +1,8 @@
 import DesignTokens
 import SwiftUI
 
-/// The Name board sheet: name a new board, which starts private.
+/// The Name board sheet: name a new board, which starts private. The sheet grows with its text, and scrolls when that is
+/// taller than the screen.
 struct NameBoardSheet: View {
     /// Creates the board; returns whether it was made, closing the sheet when it was.
     let create: (String) async -> Bool
@@ -10,7 +11,10 @@ struct NameBoardSheet: View {
     @State private var name = ""
     @State private var creating = false
     @State private var failed = false
+    @State private var contentHeight = Self.minHeight
     @FocusState private var focused: Bool
+
+    private static let minHeight: CGFloat = 300
 
     /// The most UTF-16 code units a board name may have, as the API counts them.
     static let maxLength = 60
@@ -34,6 +38,19 @@ struct NameBoardSheet: View {
     }
 
     var body: some View {
+        ScrollView {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(Theme.colors.surface)
+        .presentationDetents([.height(max(contentHeight, Self.minHeight))])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.colors.surface)
+        .onAppear { focused = true }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Name your board")
                 .font(.custom(Theme.Typography.family, size: 20).weight(.bold))
@@ -54,7 +71,8 @@ struct NameBoardSheet: View {
                     failed = false
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 52)
+                .padding(.vertical, Theme.Spacing.space1)
+                .frame(minHeight: 52)
                 .background(Theme.colors.ground, in: .rect(cornerRadius: Theme.Radius.md))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.colors.text, lineWidth: 1.5))
             if failed {
@@ -76,8 +94,8 @@ struct NameBoardSheet: View {
                 }
                 .font(.custom(Theme.Typography.family, size: 16).weight(.bold))
                 .foregroundStyle(trimmed.isEmpty ? Theme.colors.muted : Theme.colors.ink)
-                .frame(maxWidth: .infinity)
-                .frame(height: 52)
+                .padding(.vertical, Theme.Spacing.space1)
+                .frame(maxWidth: .infinity, minHeight: 52)
                 .background(trimmed.isEmpty ? Theme.colors.line : Theme.colors.lavender, in: .capsule)
                 .contentShape(.capsule)
             }
@@ -87,12 +105,8 @@ struct NameBoardSheet: View {
         .padding(.horizontal, 20)
         .padding(.top, Theme.Spacing.space6)
         .padding(.bottom, Theme.Spacing.space4)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(Theme.colors.surface)
-        .presentationDetents([.height(300)])
-        .presentationDragIndicator(.visible)
-        .presentationBackground(Theme.colors.surface)
-        .onAppear { focused = true }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity)
     }
 
     private func submit() {

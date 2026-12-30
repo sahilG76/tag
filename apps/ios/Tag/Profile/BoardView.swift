@@ -3,13 +3,14 @@ import SwiftUI
 
 /// Board: one of your boards. View mode shows its Tags in Compact, Default or Wide with Add Tags floating below;
 /// the header switches who can see it, shares its link and enters edit mode, where Tags are dragged to reorder, ✕ takes
-/// one off the board and the header can delete the board.
+/// one off the board and the header renames or deletes the board.
 struct BoardView: View {
     @State private var model: BoardModel
     @Environment(TagStore.self) private var tags
     @Environment(\.dismiss) private var dismiss
     @State private var addingTags = false
     @State private var confirmingDelete = false
+    @FocusState private var naming: Bool
     @Environment(\.dynamicTypeSize) private var textSize
     /// Whether the layout switch has scrolled off the page and floats in the navigation bar.
     @State private var switchFloats = false
@@ -89,7 +90,10 @@ struct BoardView: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         if model.isEditing {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Delete board", systemImage: "trash") { confirmingDelete = true }
+                Button("Delete board", systemImage: "trash") {
+                    naming = false
+                    confirmingDelete = true
+                }
                     .tint(Theme.colors.redText)
             }
         } else if model.phase != .gone {
@@ -98,7 +102,7 @@ struct BoardView: View {
                     .sharedBackgroundVisibility(.hidden)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Edit board", systemImage: "pencil") { model.isEditing = true }
+                Button("Edit board", systemImage: "pencil") { model.startEditing() }
                     .disabled(model.phase != .loaded)
             }
         }
@@ -111,24 +115,66 @@ struct BoardView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Spacing.space2))
             : AnyLayout(HStackLayout(spacing: Theme.Spacing.space2))
         return row {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(model.board.name)
-                    .font(.custom(Theme.Typography.family, size: 28).weight(.bold))
-                    .foregroundStyle(Theme.colors.text)
-                    .lineLimit(isLargeText ? nil : 2)
-                Text(model.headerSubtitle)
-                    .font(Theme.Typography.caption.font)
-                    .foregroundStyle(Theme.colors.muted)
+            if model.isEditing {
+                VStack(alignment: .leading, spacing: Theme.Spacing.space1) {
+                    nameField
+                    subtitle
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(model.board.name)
+                        .font(Self.nameFont)
+                        .foregroundStyle(Theme.colors.text)
+                        .lineLimit(isLargeText ? nil : 2)
+                    subtitle
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            .frame(maxWidth: .infinity, alignment: .leading)
             if !model.isEditing, model.phase != .gone {
                 HStack(spacing: Theme.Spacing.space2) { sharing }
             }
         }
         .padding(.leading, Theme.Spacing.space1)
         .padding(.bottom, Theme.Spacing.space3)
+    }
+
+    private static let nameFont = Font.custom(Theme.Typography.family, size: 28).weight(.bold)
+
+    private var subtitle: some View {
+        Text(model.headerSubtitle)
+            .font(Theme.Typography.caption.font)
+            .foregroundStyle(Theme.colors.muted)
+    }
+
+    /// The board's name in edit mode, changed in place. It saves on Return and when typing ends elsewhere.
+    private var nameField: some View {
+        TextField("Board name", text: Binding(get: { model.nameDraft ?? model.board.name }, set: model.typeName), axis: .vertical)
+            .font(Self.nameFont)
+            .foregroundStyle(Theme.colors.text)
+            .tint(Theme.colors.lavender)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .focused($naming)
+            .submitLabel(.done)
+            .onChange(of: model.nameDraft) { previous, _ in
+                if model.fitName(after: previous) { naming = false }
+            }
+            .onChange(of: naming) { _, typing in
+                if !typing { Task { await model.saveName() } }
+            }
+            .padding(.horizontal, Theme.Spacing.space3)
+            .padding(.vertical, Theme.Spacing.space1)
+            .frame(minHeight: 52)
+            .background(Theme.colors.surface, in: .rect(cornerRadius: Theme.Radius.md))
+            .overlay {
+                RoundedRectangle(cornerRadius: Theme.Radius.md)
+                    .strokeBorder(naming ? Theme.colors.text : Theme.colors.lineStrong, lineWidth: 1.5)
+            }
+            .contentShape(.rect)
+            .onTapGesture { naming = true }
+            .accessibilityLabel("Board name")
     }
 
     @ViewBuilder private var sharing: some View {
@@ -177,10 +223,24 @@ struct BoardView: View {
             ProfileMessage(title: "This board is no longer available", message: "It may have been deleted.", actionTitle: nil, action: nil)
         default:
             if model.items.isEmpty {
-                still { EmptyBoardCard { addingTags = true } }
+                emptyBoard
             } else {
                 grid
             }
+        }
+    }
+
+    /// The board's title over the empty board's card, which fills the page and scrolls when the keyboard leaves it no room.
+    private var emptyBoard: some View {
+        GeometryReader { page in
+            ScrollView {
+                VStack(spacing: 0) {
+                    title.padding(.horizontal, Theme.Spacing.space3)
+                    EmptyBoardCard { addingTags = true }
+                }
+                .frame(minHeight: page.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
     }
 
@@ -211,6 +271,7 @@ struct BoardView: View {
             }
         }
         .modifier(EdgeScrolling(drag: drag, position: $scroll))
+        .scrollDismissesKeyboard(.immediately)
         .tagRefreshable { await model.load() }
         .animation(.snappy, value: model.items)
     }
@@ -230,8 +291,10 @@ struct BoardView: View {
     @ViewBuilder private var floatingButton: some View {
         if model.isEditing {
             FloatingCapsuleButton(title: "Done", systemImage: nil, fill: Theme.colors.text) {
-                model.isEditing = false
+                Task { await model.finishEditing() }
             }
+            .disabled(!model.canFinishEditing)
+            .opacity(model.canFinishEditing ? 1 : 0.5)
         } else if model.phase == .loaded, !model.items.isEmpty {
             FloatingCapsuleButton(title: "Add Tags", systemImage: "plus", fill: Theme.colors.lavender) {
                 addingTags = true

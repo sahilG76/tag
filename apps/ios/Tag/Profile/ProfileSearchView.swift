@@ -41,6 +41,7 @@ struct ProfileSearchView: View {
                 typing = true
             }
             .onChange(of: tags.revision) { Task { await model.refresh() } }
+            .onChange(of: boards.renames) { Task { await model.refresh() } }
     }
 
     private var header: some View {

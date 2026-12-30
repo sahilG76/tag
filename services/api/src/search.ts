@@ -3,6 +3,7 @@ import { spreadBrands } from "./brand-spread.js";
 import type { Database, Db } from "./db.js";
 import { rankingConfig } from "./ranking-config.js";
 import {
+  hasPhoto,
   type ProductCard,
   productCardColumns,
   taggedProductIds,
@@ -120,10 +121,14 @@ function hasSearchableWord(words: string[]) {
   return sql<boolean>`exists (select 1 from unnest(${sql.val(words)}::text[]) as query_word(word) where numnode(plainto_tsquery('english', query_word.word)) > 0)`;
 }
 
+function searchable() {
+  return sql<boolean>`(products.listed and ${hasPhoto()})`;
+}
+
 function matchingProducts(db: QueryCreator<Database>, filters: SearchFilters) {
   return db
     .selectFrom("products")
-    .where("products.listed", "=", true)
+    .where(searchable())
     .where(hasSearchableWord(queryWords(filters.q)))
     .where((eb) => eb.and(queryWords(filters.q).map((word) => matchesWord(sql.val(word)))))
     .$if(filters.departments.length > 0, (qb) =>
@@ -156,8 +161,8 @@ function tasteScore(viewerId: string) {
 }
 
 /**
- * Finds one page of listed products matching the query and filters (Tech Spec §5.6). Every word
- * of the query must match, through full-text search or through trigram similarity for typos, and at
+ * Finds one page of listed products with a photo matching the query and filters (Tech Spec §5.6).
+ * Every word of the query must match, through full-text search or through trigram similarity for typos, and at
  * least one must be searchable: a query of only stop words or punctuation matches nothing. Relevance is `ts_rank` plus
  * trigram similarity rounded to 2 decimals, with the viewer's decayed label taste breaking ties.
  * That order then has at most 3 products of one brand in any 10 while other brands match. Products of
@@ -299,7 +304,7 @@ async function sortedPage(
 }
 
 /**
- * Counts listed products matching the query and filters, for "Show N results".
+ * Counts listed products with a photo matching the query and filters, for "Show N results".
  *
  * @param db - The database.
  * @param filters - The query and filters, as for {@link searchProducts}.
@@ -313,14 +318,15 @@ export async function countProducts(db: Db, filters: SearchFilters) {
 }
 
 /**
- * Corrects the misspelled words of a query to the closest catalog words. A word that matches a
- * listed product is never changed, and neither is a brand name.
+ * Corrects the misspelled words of a query to the closest catalog words. A word of a listed product
+ * is never changed, and neither is a brand name.
  *
  * @param db - The database.
  * @param words - The catalog's words.
  * @param q - The query as typed.
- * @param match - What counts as a match: `search` for what search itself finds, typos included, or
- * `text` for full-text matches only, to find the correct spelling of a typo search tolerates.
+ * @param match - What counts as a match: `search` for what search itself finds, typos included and
+ * only products with a photo, or `text` for full-text matches in any listed product, to find the
+ * correct spelling of a typo search tolerates.
  * @returns The corrected query, normalized, or null when no word changes.
  */
 export async function correctQuery(
@@ -331,14 +337,17 @@ export async function correctQuery(
 ): Promise<string | null> {
   const typed = queryWords(q);
   if (typed.length === 0) return null;
-  const matches = match === "search" ? matchesWord : matchesText;
+  const known = (word: RawBuilder<string>) =>
+    match === "search"
+      ? sql`${searchable()} and ${matchesWord(word)}`
+      : sql`products.listed and ${matchesText(word)}`;
   const { rows } = await sql<{ word: string }>`${sql.join(
     [...new Set(typed)].map((item) => {
       const word = sql.val(item);
       return sql`
         select ${word}::text as word
         where numnode(plainto_tsquery('english', ${word})) > 0
-          and not exists (select 1 from products where products.listed and ${matches(word)})
+          and not exists (select 1 from products where ${known(word)})
       `;
     }),
     sql` union all `,
@@ -397,7 +406,7 @@ export function visibleStyles(db: Db) {
 /**
  * Lists the most searched queries of the last {@link POPULAR_WINDOW_DAYS} days that were searched
  * at least {@link MIN_POPULAR_SEARCHES} times and aren't a visible style's name, keeping those of the
- * 20 most searched that still match a listed product.
+ * 20 most searched that still match a listed product with a photo.
  *
  * @param db - The database.
  * @returns Up to {@link MAX_POPULAR_QUERIES} normalized queries, most searched first.

@@ -3,7 +3,12 @@ import type { Db } from "./db.js";
 import { recordServed } from "./impressions.js";
 import { rankingConfig } from "./ranking-config.js";
 import { type RankedProduct, rerank } from "./rerank.js";
-import { type ProductCard, productCardColumns, toProductCard } from "./routes/product-card.js";
+import {
+  hasPhoto,
+  type ProductCard,
+  productCardColumns,
+  toProductCard,
+} from "./routes/product-card.js";
 import { brandDimId, brandKey, decayedScore, topTaste } from "./taste.js";
 
 const { candidates, score: weights, snapshot: snapshotConfig } = rankingConfig;
@@ -103,7 +108,7 @@ function inBrowse({ browse }: Viewer) {
 function showable(viewer: Viewer) {
   return sql<boolean>`(
     products.listed and products.availability = 'available'
-    and products.image_key is not null and products.image_w is not null and products.image_h is not null
+    and ${hasPhoto()}
     and not exists (
       select 1 from tags where tags.user_id = ${viewer.id} and tags.product_id = products.id
     )

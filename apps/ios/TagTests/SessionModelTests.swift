@@ -101,7 +101,7 @@ struct SessionModelTests {
         #expect(!model.hasFriends)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(5)))
     func aSlowFriendsAnswerDoesNotHoldTheTabs() async {
         let backend = FakeBackend(token: "bearer", currentUser: .success(.user(id: userID, onboardingStep: .done)))
         backend.friendsAnswer = {

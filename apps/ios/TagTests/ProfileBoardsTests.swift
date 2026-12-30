@@ -656,7 +656,7 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
         let (model, _) = await editing(backend)
 
         model.typeName(String(repeating: "a", count: 75))
-        model.fitName()
+        #expect(!model.fitName(after: nil))
         #expect(model.nameDraft == String(repeating: "a", count: 60))
         await model.finishEditing()
 
@@ -668,8 +668,21 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
         let (model, _) = await editing(FakeBackend())
 
         model.typeName("Winter\r\nwool")
-        model.fitName()
+        #expect(!model.fitName(after: nil))
 
+        #expect(model.nameDraft == "Winter wool")
+    }
+
+    @Test func returnFinishesTheNameWithoutChangingIt() async {
+        let (model, _) = await editing(FakeBackend())
+
+        model.typeName("Summer\n linen")
+        #expect(model.fitName(after: nil))
+        #expect(model.nameDraft == "Summer linen")
+
+        model.typeName("Winter wool")
+        model.typeName("Winter wool\n")
+        #expect(model.fitName(after: "Winter wool"))
         #expect(model.nameDraft == "Winter wool")
     }
 

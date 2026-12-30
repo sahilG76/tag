@@ -113,7 +113,7 @@ final class BoardModel {
         await saveName()
     }
 
-    /// Takes the name exactly as typed; ``fitName()`` then makes it one a board can have.
+    /// Takes the name exactly as typed; ``fitName(after:)`` then makes it one a board can have.
     ///
     /// - Parameter text: The name field's text.
     func typeName(_ text: String) {
@@ -121,13 +121,20 @@ final class BoardModel {
         nameDraft = text
     }
 
-    /// Cuts the name being typed to the longest a board name may be, and turns its line breaks into spaces.
+    /// Cuts the name being typed to the longest a board name may be, with line breaks as spaces. A line break typed on
+    /// its own is the Return key, and is taken back out.
     ///
     /// It runs after the field shows what was typed, so the field shows the change too.
-    func fitName() {
-        guard let nameDraft else { return }
-        let fitted = NameBoardSheet.limited(nameDraft.replacing(/\R/, with: " "))
-        if fitted != nameDraft { self.nameDraft = fitted }
+    ///
+    /// - Parameter previous: The name being typed before the last change, or `nil` when that change was the first.
+    /// - Returns: Whether the last change was the Return key.
+    func fitName(after previous: String?) -> Bool {
+        guard let typed = nameDraft else { return false }
+        let before = previous ?? board.name
+        let isReturn = typed != before && typed.filter { !$0.isNewline } == before
+        let fitted = isReturn ? before : Self.fitted(typed)
+        if fitted != typed { nameDraft = fitted }
+        return isReturn
     }
 
     /// Shows the typed name at once, then saves it.
@@ -135,12 +142,15 @@ final class BoardModel {
     /// An empty or unchanged name saves nothing and the board keeps its name. A failed save brings the old name back
     /// with a toast.
     func saveName() async {
-        fitName()
         guard let draft = nameDraft else { return }
         nameDraft = nil
-        let typed = Self.trimmed(draft)
+        let typed = Self.trimmed(Self.fitted(draft))
         guard !typed.isEmpty else { return }
         await boards.rename(board, to: typed)
+    }
+
+    private static func fitted(_ name: String) -> String {
+        NameBoardSheet.limited(name.replacing(/\R/, with: " "))
     }
 
     private static func trimmed(_ name: String) -> String {

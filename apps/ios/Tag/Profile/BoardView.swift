@@ -150,7 +150,7 @@ struct BoardView: View {
 
     /// The board's name in edit mode, changed in place. It saves on Return and when typing ends elsewhere.
     private var nameField: some View {
-        TextField("Board name", text: Binding(get: { model.nameDraft ?? model.board.name }, set: model.typeName))
+        TextField("Board name", text: Binding(get: { model.nameDraft ?? model.board.name }, set: model.typeName), axis: .vertical)
             .font(Self.nameFont)
             .foregroundStyle(Theme.colors.text)
             .tint(Theme.colors.lavender)
@@ -158,7 +158,9 @@ struct BoardView: View {
             .autocorrectionDisabled()
             .focused($naming)
             .submitLabel(.done)
-            .onChange(of: model.nameDraft) { model.fitName() }
+            .onChange(of: model.nameDraft) { previous, _ in
+                if model.fitName(after: previous) { naming = false }
+            }
             .onChange(of: naming) { _, typing in
                 if !typing { Task { await model.saveName() } }
             }

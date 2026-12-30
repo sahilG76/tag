@@ -656,6 +656,8 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
         let (model, _) = await editing(backend)
 
         model.typeName(String(repeating: "a", count: 75))
+        model.fitName()
+        #expect(model.nameDraft == String(repeating: "a", count: 60))
         await model.finishEditing()
 
         #expect(model.board.name == String(repeating: "a", count: 60))
@@ -666,6 +668,7 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
         let (model, _) = await editing(FakeBackend())
 
         model.typeName("Winter\r\nwool")
+        model.fitName()
 
         #expect(model.nameDraft == "Winter wool")
     }

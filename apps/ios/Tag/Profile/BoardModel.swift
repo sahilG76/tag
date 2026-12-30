@@ -113,12 +113,21 @@ final class BoardModel {
         await saveName()
     }
 
-    /// Takes the name as typed, cut to the longest a board name may be, with line breaks as spaces.
+    /// Takes the name exactly as typed; ``fitName()`` then makes it one a board can have.
     ///
     /// - Parameter text: The name field's text.
     func typeName(_ text: String) {
         guard isEditing, text != board.name || nameDraft != nil else { return }
-        nameDraft = NameBoardSheet.limited(text.replacing(/\R/, with: " "))
+        nameDraft = text
+    }
+
+    /// Cuts the name being typed to the longest a board name may be, and turns its line breaks into spaces.
+    ///
+    /// It runs after the field shows what was typed, so the field shows the change too.
+    func fitName() {
+        guard let nameDraft else { return }
+        let fitted = NameBoardSheet.limited(nameDraft.replacing(/\R/, with: " "))
+        if fitted != nameDraft { self.nameDraft = fitted }
     }
 
     /// Shows the typed name at once, then saves it.
@@ -126,6 +135,7 @@ final class BoardModel {
     /// An empty or unchanged name saves nothing and the board keeps its name. A failed save brings the old name back
     /// with a toast.
     func saveName() async {
+        fitName()
         guard let draft = nameDraft else { return }
         nameDraft = nil
         let typed = Self.trimmed(draft)

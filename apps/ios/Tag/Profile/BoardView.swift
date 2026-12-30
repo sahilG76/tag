@@ -90,7 +90,10 @@ struct BoardView: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         if model.isEditing {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Delete board", systemImage: "trash") { confirmingDelete = true }
+                Button("Delete board", systemImage: "trash") {
+                    naming = false
+                    confirmingDelete = true
+                }
                     .tint(Theme.colors.redText)
             }
         } else if model.phase != .gone {
@@ -155,6 +158,7 @@ struct BoardView: View {
             .autocorrectionDisabled()
             .focused($naming)
             .submitLabel(.done)
+            .onChange(of: model.nameDraft) { model.fitName() }
             .onChange(of: naming) { _, typing in
                 if !typing { Task { await model.saveName() } }
             }
@@ -217,10 +221,24 @@ struct BoardView: View {
             ProfileMessage(title: "This board is no longer available", message: "It may have been deleted.", actionTitle: nil, action: nil)
         default:
             if model.items.isEmpty {
-                still { EmptyBoardCard { addingTags = true } }
+                emptyBoard
             } else {
                 grid
             }
+        }
+    }
+
+    /// The board's title over the empty board's card, which fills the page and scrolls when the keyboard leaves it no room.
+    private var emptyBoard: some View {
+        GeometryReader { page in
+            ScrollView {
+                VStack(spacing: 0) {
+                    title.padding(.horizontal, Theme.Spacing.space3)
+                    EmptyBoardCard { addingTags = true }
+                }
+                .frame(minHeight: page.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
     }
 

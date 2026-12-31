@@ -9,7 +9,7 @@ from uuid import UUID
 import psycopg
 from psycopg import Connection
 
-from tag_pipeline import backups, catalog_copy, catalog_load, production, store_cap
+from tag_pipeline import backups, catalog_copy, catalog_load, hidden_images, production, store_cap
 from tag_pipeline.admin import sources
 from tag_pipeline.config import Settings
 from tag_pipeline.images import COPY_JOB_KIND, PRUNE_JOB_KIND
@@ -42,6 +42,7 @@ SCHEDULES: tuple[Schedule, ...] = (
 AFTER_IMPORTS: tuple[Schedule, ...] = (
     Schedule(store_cap.JOB_KIND),
     Schedule(COPY_JOB_KIND),
+    Schedule(hidden_images.JOB_KIND),
     Schedule(LABEL_JOB_KIND),
     Schedule(catalog_copy.JOB_KIND),
 )
@@ -84,7 +85,7 @@ def enqueue_due(conn: Connection, today: date, schedules: Iterable[Schedule] = S
 
 
 def enqueue_imports(conn: Connection) -> list[UUID]:
-    """Enqueue an import of every active Shopify source that has none queued or running.
+    """Enqueue an import of every active, shown Shopify source that has none queued or running.
 
     Args:
         conn: Database connection in autocommit mode.
@@ -93,12 +94,14 @@ def enqueue_imports(conn: Connection) -> list[UUID]:
         Ids of the jobs enqueued.
     """
     enqueued: list[UUID] = []
-    rows = conn.execute("select id, name from sources where status = 'active' and kind = 'shopify' order by id")
+    rows = conn.execute(
+        "select id, name from sources where status = 'active' and hidden_at is null and kind = 'shopify' order by id"
+    )
     for source_id, name in rows.fetchall():
         try:
             job_id = sources.import_now(conn, source_id)
-        except sources.SourceNotFoundError, sources.SourcePausedError:
-            log.info("source %s (%s) was removed or paused; import skipped", source_id, name)
+        except sources.SourceNotFoundError, sources.SourcePausedError, sources.SourceHiddenError:
+            log.info("source %s (%s) was removed, paused or hidden; import skipped", source_id, name)
             continue
         if job_id is None:
             log.info("import of %s (%s) already pending; skipped", source_id, name)

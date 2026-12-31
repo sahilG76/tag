@@ -81,7 +81,8 @@ IN_FLIGHT = """exists (
   select 1 from label_batches b, jsonb_array_elements(b.items) item
   where b.status in ('pending', 'submitted') and (item ->> 'product_id')::uuid = p.id
 )"""
-CAN_BE_LABELED = "p.listed and jsonb_array_length(p.source_images) > 0 and p.text_imported_at is not null"
+CAN_BE_LABELED = """p.listed and jsonb_array_length(p.source_images) > 0 and p.text_imported_at is not null
+  and exists (select from sources shown where shown.id = p.source_id and shown.hidden_at is null)"""
 CONTENT_IS_NEW = "(p.label_version is null or p.labeled_content_hash is distinct from p.content_hash)"
 NEEDS_LABELS = f"({CONTENT_IS_NEW} or (%(relabel)s and p.label_version < %(version)s))"
 TRIES = """(

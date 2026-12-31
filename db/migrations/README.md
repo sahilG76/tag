@@ -17,6 +17,7 @@ Each file has `-- migrate:up` and `-- migrate:down` sections, and the down secti
 
 - Ids are `uuid` with `default uuidv7()` (Postgres 18).
 - A column with a fixed set of values is `text` with `check (col in (...))`, never a Postgres enum. The type generator turns that list into a string-literal union and a `Literal`.
+- The API reads products only through the views `catalog_products` and `catalog_product_images`, which apply hidden brands. To give it a new product column, recreate the view with that column and add it to `CatalogProducts` in `services/api/src/db.ts`.
 - Changes are additive: old API versions keep running against the new schema.
 
 ## Where it runs

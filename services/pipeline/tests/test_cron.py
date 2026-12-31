@@ -32,6 +32,7 @@ def test_the_store_cap_image_copying_labeling_and_catalog_copy_are_enqueued_afte
     assert (
         Schedule("apply_store_cap"),
         Schedule("copy_images"),
+        Schedule("sync_hidden_images"),
         Schedule("label_products"),
         Schedule("save_catalog_copy"),
     ) == AFTER_IMPORTS

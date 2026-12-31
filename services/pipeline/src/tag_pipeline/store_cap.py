@@ -97,7 +97,7 @@ def enforce(conn: Connection, source_id: UUID) -> int:
 
 
 def enforce_all(conn: Connection) -> int:
-    """Apply the cap to every source, paused ones included.
+    """Apply the cap to every source, paused ones included. A hidden brand is left as it was.
 
     Args:
         conn: Database connection in autocommit mode.
@@ -106,7 +106,7 @@ def enforce_all(conn: Connection) -> int:
         How many products were hidden.
     """
     total = 0
-    for source_id, name in conn.execute("select id, name from sources order by id").fetchall():
+    for source_id, name in conn.execute("select id, name from sources where hidden_at is null order by id").fetchall():
         hidden = enforce(conn, source_id)
         if hidden:
             log.info("source %s (%s): %d products over the cap hidden", source_id, name, hidden)

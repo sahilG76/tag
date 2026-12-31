@@ -121,6 +121,22 @@ describe("forwardToApi", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
+  it("keeps the session token out of reach of page scripts", async () => {
+    await startApi((_, res) => {
+      res.writeHead(200, {
+        "set-cookie": "better-auth.session_token=signed; HttpOnly",
+        "set-auth-token": "signed",
+        "access-control-expose-headers": "set-auth-token",
+      });
+      res.end("{}");
+    });
+
+    const response = await forwardToApi(new Request("https://web.test/api/auth/get-session"));
+
+    expect(response.headers.getSetCookie()).toEqual(["better-auth.session_token=signed; HttpOnly"]);
+    expect(response.headers.has("set-auth-token")).toBe(false);
+  });
+
   it("leaves redirects to the browser", async () => {
     await startApi((_, res) => {
       res.writeHead(302, { location: "/sign-in?error=access_denied" });

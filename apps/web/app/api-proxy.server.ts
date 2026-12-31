@@ -20,13 +20,15 @@ const DROPPED_RESPONSE_HEADERS = [
   "content-encoding",
   "content-length",
   "keep-alive",
+  "set-auth-token",
   "transfer-encoding",
 ];
 
 /**
  * Passes a browser's request on to the API at `API_ORIGIN`, so the browser only talks to the web
- * app and the session cookie stays first-party. Redirects go back to the browser, and nothing is
- * cached.
+ * app and the session cookie stays first-party. Redirects go back to the browser, nothing is
+ * cached, and the session token the API also sends as a header for iOS is left out, so page scripts
+ * can't read it.
  *
  * @param request - The browser's request. Its path and query are kept.
  * @returns The API's answer, `413` for a body over 1 MB, or `502` when the API can't be reached.

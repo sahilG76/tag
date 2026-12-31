@@ -17,12 +17,35 @@ final class FriendsFeedModel {
         case failed
     }
 
+    /// Why a loaded feed has no cards.
+    enum EmptyFeed: Equatable {
+        case noFriends
+        /// There are friends, but none has a Tag on a board the viewer can see.
+        case nothingShared
+
+        /// The headline over the empty feed.
+        var title: String {
+            switch self {
+            case .noFriends: "Your feed is quiet"
+            case .nothingShared: "Nothing shared with you yet"
+            }
+        }
+
+        /// The line under ``title``.
+        var message: String {
+            switch self {
+            case .noFriends: "Tag is better with friends. Invite a few and you'll see what they're tagging here."
+            case .nothingShared: "Friends' boards start private. When a friend shares one with you, its Tags show up here."
+            }
+        }
+    }
+
     /// The toast after a failed pull to refresh of a feed that stays on screen.
     static let refreshFailedMessage = "Couldn't refresh your feed — try again"
 
     private(set) var phase: Phase = .loading
     private(set) var cards: [FeedCard] = []
-    /// Tells the two empty feeds apart.
+    /// Tells the two empty feeds apart, ``FriendsFeedModel/emptyFeed``.
     private(set) var hasFriends = false
     /// The time of the feed on screen, to mark it seen with; `nil` until it loads. Newer cards still waiting don't count.
     private(set) var asOf: Date?
@@ -48,6 +71,12 @@ final class FriendsFeedModel {
     private struct Feed {
         let cards: [FeedCard]
         let asOf: Date
+    }
+
+    /// Which empty feed to show, or `nil` while the feed has cards or hasn't loaded.
+    var emptyFeed: EmptyFeed? {
+        guard phase == .loaded, cards.isEmpty else { return nil }
+        return hasFriends ? .nothingShared : .noFriends
     }
 
     /// - Parameter backend: The friends API.

@@ -97,7 +97,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile** (`App/Ro
 |---|---|---|
 | Friends feed | One card per friend (their latest 5 Tags across boards) plus "shared a new board" cards, each a row of Tags to swipe through | `Friends/FriendsFeedView.swift` |
 | Friends list | How many friends you have, with search by name or username, rows for Add friends and Friend requests, and everyone by name: open their profile, or Unfriend from the … button. Opens from the button beside the Friends feed's title | `Friends/FriendsListView.swift` |
-| Empty feed | No friends (your username to copy, Find friends by username), or friends with no activity | `Friends/FriendsFeedView.swift` |
+| Empty feed | No friends (your username to copy, Find friends by username), or friends who have shared nothing with you yet | `Friends/FriendsFeedView.swift` |
 | Friend requests | Incoming requests: Accept / Decline. Opens from the Friends list; a dot on the Friends feed's button says some are waiting | `Friends/FriendRequestsView.swift` |
 | Add friends | Username search: Add, Requested (tap to cancel) or Accept. Opens from the Friends list and the empty feed; also onboarding's step 3 | `Friends/PeopleSearchView.swift` |
 | Friend profile | A friend's friends-visible boards, read-only; Unfriend in the overflow menu | `Friends/FriendProfileView.swift` |
@@ -121,7 +121,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile** (`App/Ro
 | Tags | Your private list of every Tag, with where each lives | `Profile/ProfileView.swift` |
 | Board | One of your boards in view mode: layouts, visibility, Add Tags. Not built yet: Share, which stays hidden until the web app has an address | `Profile/BoardView.swift` |
 | Board edit | Rename the board, reorder and remove Tags, delete the board | `Profile/BoardView.swift` |
-| Name board sheet | Name a new board | `Profile/NameBoardSheet.swift` |
+| Name board sheet | Name a new board and pick Private or Friends | `Profile/NameBoardSheet.swift` |
 | Add Tags picker | Pick from your Tags to add to a board | `Profile/AddTagsView.swift` |
 | Profile search | One search across your boards and Tags | `Profile/ProfileSearchView.swift` |
 | Edit profile | Opened by your photo and name: photo, name, username, pronouns | `EditProfile/EditProfileView.swift` |
@@ -135,7 +135,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile** (`App/Ro
 |---|---|---|
 | Move and Scale | Opens on a photo picked in Make your profile or Edit profile: drag, pinch or double-tap to choose the part inside the circle, then Choose or Cancel | `Shared/MoveAndScaleView.swift` |
 | Product card | The card on Explore, search and friend board grids: photo, title, price · store, Tag button. Compact shows only the photo and button. Boards and Tags use their own version (`Profile/SavedTagCardView.swift`) | `Shared/ProductCardView.swift` |
-| Save sheet | Opened by the Tag button: pick boards, + New board, Skip, Remove from my Tags | `Tagging/SaveSheet.swift` |
+| Save sheet | Opened by the Tag button: pick boards, + New board (name it and pick Private or Friends), Skip, Remove from my Tags | `Tagging/SaveSheet.swift` |
 | Tag detail | Full product view: photos, price, department, fit note, View at [store], style label once saved. For a hidden brand: no photos, "No longer available", and no View at [store]. From a friend it also says whose board it came from (`Friends/FriendTagDetailView.swift`) | `Shared/TagDetailView.swift` |
 | Store page | The product at its store, in a browser inside the app. Opens from View at [store] | `Shared/SafariView.swift` |
 | Board preview | What a non-friend sees from a shared board link: name and owner, add-friend prompt | **Not built yet** |

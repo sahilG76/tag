@@ -237,6 +237,23 @@ private final class FakeFriends: FriendsBackend {
         #expect(!model.hasFriends)
     }
 
+    @Test func anEmptyFeedWithFriendsSaysNothingIsSharedYet() async {
+        backend.feeds = [{ page([], hasFriends: true) }, { page([], hasFriends: false) }, { page([friendCard("a")]) }]
+        let model = FriendsFeedModel(backend: backend)
+        #expect(model.emptyFeed == nil)
+
+        await model.refresh()
+        #expect(model.emptyFeed == .nothingShared)
+        #expect(model.emptyFeed?.title == "Nothing shared with you yet")
+        #expect(model.emptyFeed?.message.contains("start private") == true)
+
+        await model.refresh()
+        #expect(model.emptyFeed == .noFriends)
+
+        await model.refresh()
+        #expect(model.emptyFeed == nil)
+    }
+
     /// Loads a and b, then c, with the reader scrolled down.
     private func scrolledModel() async -> FriendsFeedModel {
         backend.feeds = [

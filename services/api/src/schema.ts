@@ -272,6 +272,10 @@ export interface Sources {
   permission_note: string | null;
   last_import_at: Timestamp | null;
   hidden_at: Timestamp | null;
+  shop_id: string | null;
+  country: string | null;
+  currency: string | null;
+  has_shipping_policy: boolean | null;
 }
 
 export interface StoredImages {

@@ -28,6 +28,7 @@ from tag_pipeline.config import MissingSettingError
 from tag_pipeline.jobs import PermanentJobError, enqueue
 from tag_pipeline.schema import Jobs
 from tag_pipeline.storage import BucketSettings, S3Store
+from tag_pipeline.store_client import RefusedRequestError
 
 log = logging.getLogger(__name__)
 
@@ -220,8 +221,9 @@ def refresh_product(conn: Connection, job: Jobs) -> None:
 
     Raises:
         PermanentJobError: The payload has no valid `product_id`, the product doesn't exist or can't be
-            refreshed, or the store answered with a client error. A 429 never gets here: it pauses the store
-            and the refresh is skipped.
+            refreshed, the store answered with a client error or redirected too many times, or
+            `store_client` refused the request. A 429 never gets here: it pauses the store and the refresh
+            is skipped.
     """
     payload = job.payload if isinstance(job.payload, dict) else {}
     try:
@@ -237,6 +239,8 @@ def refresh_product(conn: Connection, job: Jobs) -> None:
         if 400 <= status < 500:
             raise PermanentJobError(f"{error.request.url} answered {status}") from error
         raise
+    except (RefusedRequestError, httpx.TooManyRedirects) as error:
+        raise PermanentJobError(f"product {product_id} can't be refreshed: {error}") from error
     log.info("product %s refresh: %s", product_id, result.value)
 
 

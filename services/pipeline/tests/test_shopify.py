@@ -5,7 +5,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tag_pipeline import shopify
+from tag_pipeline import shopify, store_client
 from tag_pipeline.catalog import FeedImage
 from tag_pipeline.shopify import Throttle, TooManyPagesError
 
@@ -212,9 +212,9 @@ def test_fetch_pages_pages_until_a_short_page(monkeypatch: pytest.MonkeyPatch) -
     assert [str(r.url) for r in requests] == [
         f"https://shop.example.com/products.json?limit=2&page={n}" for n in (1, 2, 3)
     ]
-    assert requests[0].headers["User-Agent"] == shopify.USER_AGENT
-    assert "Tag" in shopify.USER_AGENT
-    assert "@" not in shopify.USER_AGENT
+    assert requests[0].headers["User-Agent"] == store_client.USER_AGENT
+    assert "Tag" in store_client.USER_AGENT
+    assert "@" not in store_client.USER_AGENT
 
 
 def test_fetch_pages_waits_for_the_throttle_before_every_request(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -251,18 +251,72 @@ def test_fetch_pages_raises_on_an_error_status() -> None:
         list(shopify.fetch_pages(http, "shop.example.com", no_wait()))
 
 
-def test_fetch_currency() -> None:
-    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"currency": "cad"}))
-
-    with shopify.client(transport) as http:
-        assert shopify.fetch_currency(http, "shop.example.com", no_wait()) == "CAD"
+def meta_answer(body: dict[str, object]) -> httpx.MockTransport:
+    return httpx.MockTransport(lambda request: httpx.Response(200, json=body))
 
 
-def test_fetch_currency_requires_one() -> None:
-    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"name": "Shop"}))
+def test_fetch_meta() -> None:
+    with shopify.client(meta_answer({"id": 2147483999, "currency": "cad", "country": "ca", "name": "Shop"})) as http:
+        meta = shopify.fetch_meta(http, "shop.example.com", no_wait())
 
-    with shopify.client(transport) as http, pytest.raises(ValueError, match="no currency"):
-        shopify.fetch_currency(http, "shop.example.com", no_wait())
+    assert meta == shopify.StoreMeta(currency="CAD", shop_id="2147483999", country="CA")
+
+
+@pytest.mark.parametrize(
+    "odd", [{}, {"id": None, "country": None}, {"id": True, "country": "Canada"}, {"id": "x", "country": 1}]
+)
+def test_fetch_meta_leaves_out_a_missing_or_odd_shop_id_and_country(odd: dict[str, object]) -> None:
+    with shopify.client(meta_answer({"currency": "USD", **odd})) as http:
+        meta = shopify.fetch_meta(http, "shop.example.com", no_wait())
+
+    assert meta == shopify.StoreMeta(currency="USD", shop_id=None, country=None)
+
+
+def test_fetch_meta_requires_a_currency() -> None:
+    with shopify.client(meta_answer({"name": "Shop"})) as http, pytest.raises(ValueError, match="no currency"):
+        shopify.fetch_meta(http, "shop.example.com", no_wait())
+
+
+POLICY = "https://shop.example.com/policies/shipping-policy"
+
+
+@pytest.mark.parametrize(
+    ("answers", "found"),
+    [
+        ({POLICY: httpx.Response(200, text="<h1>Shipping</h1>")}, True),
+        (
+            {
+                POLICY: httpx.Response(
+                    301, headers={"Location": "https://www.example.com/en/policies/shipping-policy"}
+                ),
+                "https://www.example.com/en/policies/shipping-policy": httpx.Response(200),
+            },
+            True,
+        ),
+        ({POLICY: httpx.Response(404)}, False),
+        ({POLICY: httpx.Response(403)}, None),
+        ({POLICY: httpx.Response(429)}, None),
+        ({POLICY: httpx.Response(503)}, None),
+        (
+            {
+                POLICY: httpx.Response(302, headers={"Location": "/password"}),
+                "https://shop.example.com/password": httpx.Response(200),
+            },
+            None,
+        ),
+        ({POLICY: httpx.Response(302, headers={"Location": "https://10.0.0.5/"})}, None),
+        ({}, None),
+    ],
+    ids=["found", "found on its other domain", "404", "403", "429", "503", "password page", "unsafe redirect", "down"],
+)
+def test_has_shipping_policy(answers: dict[str, httpx.Response], found: bool | None) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) not in answers:
+            raise httpx.ConnectError("refused")
+        return answers[str(request.url)]
+
+    with shopify.client(httpx.MockTransport(handler)) as http:
+        assert shopify.has_shipping_policy(http, "shop.example.com", no_wait()) is found
 
 
 def test_a_price_beyond_the_integer_column_is_no_price() -> None:

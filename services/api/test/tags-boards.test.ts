@@ -247,6 +247,22 @@ describe("Tags and boards", () => {
       ]);
     });
 
+    it("creates a board friends can see, shared once it has a Tag", async () => {
+      const res = await call(me, "POST", "/boards", { name: "Spring trip", visibility: "friends" });
+      expect(res.status).toBe(201);
+      const board = await json<{ id: string }>(res);
+      expect(board).toMatchObject({ name: "Spring trip", visibility: "friends", tagCount: 0 });
+      expect((await boardRow(board.id)).shared_at).toBeNull();
+
+      await tag(me, coat, [board.id]);
+      expect((await boardRow(board.id)).shared_at).not.toBeNull();
+    });
+
+    it("refuses a board with an unknown visibility", async () => {
+      const res = await call(me, "POST", "/boards", { name: "Spring trip", visibility: "public" });
+      expect(res.status).toBe(400);
+    });
+
     it("Skip saves to Tags only", async () => {
       const id = await tag(me, coat, []);
       const page = await json<{ tags: { id: string; boards: unknown[] }[] }>(

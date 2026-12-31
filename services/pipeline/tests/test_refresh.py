@@ -12,7 +12,7 @@ import pytest
 from psycopg import Connection
 from pydantic import JsonValue
 
-from tag_pipeline import importer, refresh, shopify
+from tag_pipeline import importer, refresh, shopify, store_client
 from tag_pipeline.admin import sources
 from tag_pipeline.admin.sources import NewSource
 from tag_pipeline.config import Settings
@@ -130,7 +130,7 @@ def test_updates_price_and_availability_from_the_product_js(db: Connection, shop
     assert (price, availability) == (12850, "available")
     assert refreshed_at is not None
     assert [str(request.url) for request in shop.requests] == ["https://shop.example.com/products/wool-overshirt.js"]
-    assert shop.requests[0].headers["User-Agent"] == shopify.USER_AGENT
+    assert shop.requests[0].headers["User-Agent"] == store_client.USER_AGENT
 
 
 def test_a_hidden_tagged_product_is_still_refreshed(
@@ -490,6 +490,24 @@ def test_a_refresh_job_for_a_paused_store_is_done_without_asking_it(
     assert db.execute("select status from jobs").fetchone() == ("done",)
     assert shop.requests == []
     assert stored(db, product_id) == (9900, "unavailable", None)
+
+
+@pytest.mark.usefixtures("in_production")
+@pytest.mark.parametrize("location", ["https://10.0.0.5/", "/products/wool-overshirt.js"])
+def test_a_refresh_job_redirected_somewhere_unsafe_or_forever_fails_permanently(
+    db: Connection, lock_conn: Connection, shop: FakeShop, location: str
+) -> None:
+    shop.status = 302
+    shop.headers = {"Location": location}
+    product_id = add_product(db)
+    enqueue(db, refresh.JOB_KIND, {"product_id": str(product_id)})
+
+    run_once(db, lock_conn, HANDLERS)
+
+    row = db.execute("select status, attempts, error from jobs").fetchone()
+    assert row is not None
+    assert row[:2] == ("failed", 1)
+    assert "can't be refreshed" in row[2]
 
 
 def test_the_worker_refresher_skips_a_paused_store(db: Connection, database_url: str, shop: FakeShop) -> None:

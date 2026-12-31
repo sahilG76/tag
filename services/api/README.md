@@ -46,7 +46,7 @@ The two `openapi:*` scripts also run from the repo root. Regenerate and commit t
 | `PIPELINE_URL` | from `.railway/railway.ts` | The pipeline worker's private origin, `http://<private domain>:<PORT>`. Tag detail calls its `POST /internal/refresh/{productId}` for a Shopify product not refreshed in the last hour, waiting at most 1.5 s, and queues a `refresh_product` job when that fails. Unset, it only queues the job |
 | `BETTER_AUTH_SECRET` | required | At least 32 random characters. On Railway, `.railway/railway.ts` has Railway generate it (`${{secret(48)}}`) once and keep it. Signs session cookies and bearer tokens and encrypts stored provider tokens. Changing it signs everyone out |
 | `BETTER_AUTH_URL` | `https://$RAILWAY_PUBLIC_DOMAIN` | The API's public origin. Required off Railway |
-| `WEB_ORIGINS` | none | Comma-separated web origins allowed to call the API with cookies (CORS) and to be redirected to after web sign-in |
+| `WEB_ORIGINS` | none | Comma-separated web origins allowed to call the API with cookies (CORS) and to be redirected to after web sign-in. The first is the web app: Google redirects to its `/api/auth/callback/google` |
 | `APPLE_BUNDLE_ID` | unset | The iOS app's bundle id. Turns on Sign in with Apple from the app |
 | `APPLE_SERVICE_ID` | unset | The Services ID. Turns on Sign in with Apple on web, with the key below |
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | unset | The Sign in with Apple key (`.p8` PEM text). Signs client secrets for web sign-in and for storing Apple's refresh token |
@@ -59,7 +59,7 @@ The two `openapi:*` scripts also run from the repo root. Regenerate and commit t
 [Better Auth](https://better-auth.com) serves its own endpoints under `/api/auth` (`src/auth/auth.ts`), per [Tech Spec §5.2](https://linear.app/sahbuilds/document/mvp-tech-spec-fce968f0f4de). Its tables (`user`, `session`, `account`, `verification`) come from `db/migrations`; user ids are `uuidv7()`.
 
 - **iOS:** `POST /api/auth/sign-in/social` with `{ "provider": "apple" | "google", "idToken": { "token": "<ID token>", "nonce": "<raw nonce>" } }`. Keep the `set-auth-token` response header in the Keychain and send it as `Authorization: Bearer <token>`. After Sign in with Apple, send the authorization code to `POST /v1/me/apple-authorization` so the API can store Apple's refresh token, encrypted, for the revoke on account deletion.
-- **Web:** `POST /api/auth/sign-in/social` with `{ "provider", "callbackURL" }` returns the provider's URL; the callback at `/api/auth/callback/<provider>` sets the session cookie and redirects to `callbackURL`, which must be on a `WEB_ORIGINS` origin.
+- **Web:** `POST /api/auth/sign-in/social` with `{ "provider", "callbackURL" }` returns the provider's URL; the callback at `/api/auth/callback/<provider>` sets the session cookie and redirects to `callbackURL`, which must be on a `WEB_ORIGINS` origin. The web app calls all of it on its own origin and passes it on ([`apps/web`](../../apps/web/README.md#how-its-built)), so the cookie belongs to the web app.
 - **Routes:** `requireSession(auth)` (`src/middleware/session.ts`) answers `401` without a session and gives handlers `c.get("user")`. Declare `security: sessionSecurity` and spread `sessionResponses` into the route's responses so `openapi.yaml` shows it.
 
 Tests verify real ID tokens against mocked provider keys (`test/auth.ts`); nothing in the app skips verification.

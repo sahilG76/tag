@@ -18,7 +18,7 @@ export default function SignIn() {
       <button
         className="button"
         type="button"
-        disabled={signIn.isPending || signIn.isSuccess}
+        disabled={signIn.isPending}
         onClick={() => signIn.mutate()}
       >
         Continue with Google

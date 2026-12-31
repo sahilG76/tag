@@ -314,7 +314,7 @@ describe("sign-in with a redirect (web)", () => {
     );
     expect(authorizeUrl.searchParams.get("client_id")).toBe(googleWebClientId);
     expect(authorizeUrl.searchParams.get("redirect_uri")).toBe(
-      "http://localhost:3000/api/auth/callback/google",
+      `${webOrigin}/api/auth/callback/google`,
     );
 
     mock.googleTokenIdToken = await mock.googleIdToken({ email, aud: googleWebClientId });
@@ -327,8 +327,20 @@ describe("sign-in with a redirect (web)", () => {
     expect(callback.status).toBe(302);
     expect(callback.headers.get("location")).toBe(`${webOrigin}/welcome`);
     expect(mock.tokenRequests.at(-1)?.body.get("code")).toBe("web-code");
+    expect(mock.tokenRequests.at(-1)?.body.get("redirect_uri")).toBe(
+      `${webOrigin}/api/auth/callback/google`,
+    );
     const me = await getMe(app, { cookie: sessionCookie(callback) });
     expect(me.status).toBe(200);
+  });
+
+  it("returns a sign-in that can't be matched to its start to the web app's Sign in page", async () => {
+    const { app } = testApp(db, mock);
+
+    const callback = await app.request("/api/auth/callback/google?code=web-code&state=unknown");
+
+    expect(callback.status).toBe(302);
+    expect(callback.headers.get("location")).toMatch(new RegExp(`^${webOrigin}/sign-in\\?error=`));
   });
 
   it("refuses a callback URL outside the trusted web origins", async () => {

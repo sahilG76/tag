@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
@@ -16,7 +17,12 @@ Opens a page of the web app in headless Chrome and saves a screenshot. Without
   --path <path>       A path instead of a page name, e.g. /sign-in?error=1
   --url <origin>      A running web app, such as a PR environment's
   --api <origin>      API the local web app uses. Default: http://localhost:3000
-  --cookie <n=v>      Cookie to open the page with, to see it signed in
+  --signed-in-as <username>
+                      Open the page signed in as a person from db/seed (ava,
+                      ben.k, cleo_m or dev). Works only with an API on this Mac:
+                      --api must be on localhost, --url is refused, and
+                      DATABASE_URL and BETTER_AUTH_SECRET must be set to the
+                      values that API runs with
   --width <px>        Default: 390
   --height <px>       Default: 844
   --out <dir>         Where to save files. Default: .build/verify-web/out
@@ -39,7 +45,7 @@ const { values } = parseArgs({
     path: { type: "string" },
     url: { type: "string" },
     api: { type: "string", default: "http://localhost:3000" },
-    cookie: { type: "string" },
+    "signed-in-as": { type: "string" },
     width: { type: "string", default: "390" },
     height: { type: "string", default: "844" },
     out: { type: "string", default: join(repo, ".build/verify-web/out") },
@@ -52,6 +58,36 @@ if (values.help) {
 }
 const path = values.path ?? pages[values.page?.toLowerCase()];
 if (!path) die(`--page must be one of: Landing, "Sign in" (or pass --path)`);
+
+const person = values["signed-in-as"];
+const isLocal = (url) => ["localhost", "127.0.0.1"].includes(URL.parse(url)?.hostname);
+
+function startSession() {
+  const { DATABASE_URL, BETTER_AUTH_SECRET, PATH, HOME } = process.env;
+  if (values.url) die("use --signed-in-as or --url, not both");
+  if (!isLocal(values.api)) die(`refusing --signed-in-as for ${values.api}: it works only with an API on this Mac`);
+  if (!DATABASE_URL || !BETTER_AUTH_SECRET) die("--signed-in-as needs DATABASE_URL and BETTER_AUTH_SECRET, set to the values the API runs with");
+  if (!/^postgres(ql)?:\/\/([^@/]*@)?(localhost|127\.0\.0\.1)(:\d+)?\/[^?]*(\?sslmode=disable)?$/.test(DATABASE_URL)) {
+    die("refusing --signed-in-as: DATABASE_URL isn't a database on localhost or 127.0.0.1");
+  }
+  const query = spawnSync("psql", [DATABASE_URL, "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-v", `username=${person}`], {
+    encoding: "utf8",
+    env: { PATH, HOME },
+    input: `insert into "session" ("token", "userId", "expiresAt", "updatedAt")
+      select replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''), "user"."id", now() + interval '7 days', now()
+      from "user" join profiles on profiles.user_id = "user"."id"
+      where profiles.username = :'username' and "user"."email" like '%@fixtures.invalid'
+      returning "token";`,
+  });
+  if (query.error) die("psql is missing: see Local setup in services/api/README.md");
+  if (query.status !== 0) die(`couldn't start a session in the database at DATABASE_URL\n${query.stderr}`);
+  const token = query.stdout.trim();
+  if (!token) die(`no seeded person '${person}' in the database at DATABASE_URL: use ava, ben.k, cleo_m or dev`);
+  const signature = createHmac("sha256", BETTER_AUTH_SECRET).update(token).digest("base64");
+  return encodeURIComponent(`${token}.${signature}`);
+}
+
+const session = person ? startSession() : undefined;
 
 async function freePort() {
   const server = createServer();
@@ -90,9 +126,8 @@ try {
     viewport: { width: Number(values.width), height: Number(values.height) },
     deviceScaleFactor: 2,
   });
-  if (values.cookie) {
-    const [name, ...value] = values.cookie.split("=");
-    await context.addCookies([{ name, value: value.join("="), url: web.origin }]);
+  if (session) {
+    await context.addCookies([{ name: "better-auth.session_token", value: session, url: web.origin, httpOnly: true, sameSite: "Lax" }]);
   }
   const page = await context.newPage();
   page.on("response", (response) => {

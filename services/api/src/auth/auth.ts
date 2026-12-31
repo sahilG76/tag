@@ -32,7 +32,10 @@ export interface AuthConfig {
   secret: string;
   /** The API's public origin, such as `https://api.example.com`. */
   baseURL: string;
-  /** Web origins allowed to call sign-in with cookies, and to be redirected back to. */
+  /**
+   * Web origins allowed to call sign-in with cookies, and to be redirected back to. The first is the
+   * web app, which passes sign-in requests on to the API, so Google redirects there.
+   */
   trustedOrigins: string[];
   apple: AppleConfig;
   google: GoogleConfig;
@@ -90,13 +93,17 @@ function appleProvider({ bundleId, serviceId, signingKey }: AppleConfig) {
   };
 }
 
-function googleProvider({ iosClientId, webClientId, webClientSecret }: GoogleConfig) {
+function googleProvider(
+  { iosClientId, webClientId, webClientSecret }: GoogleConfig,
+  webOrigin: string | undefined,
+) {
   const clientIds = [webClientId, iosClientId].filter((id): id is string => id !== undefined);
   if (clientIds.length === 0) return {};
   return {
     google: {
       clientId: clientIds,
       ...(webClientSecret ? { clientSecret: webClientSecret } : {}),
+      ...(webOrigin ? { redirectURI: `${webOrigin}${AUTH_BASE_PATH}/callback/google` } : {}),
     },
   };
 }
@@ -112,6 +119,7 @@ function googleProvider({ iosClientId, webClientId, webClientSecret }: GoogleCon
  * @returns The Better Auth instance.
  */
 export function createAuth(db: Db, config: AuthConfig) {
+  const [webOrigin] = config.trustedOrigins;
   return betterAuth({
     appName: "Tag",
     baseURL: config.baseURL,
@@ -122,7 +130,11 @@ export function createAuth(db: Db, config: AuthConfig) {
     telemetry: { enabled: false },
     advanced: { database: { generateId: "uuid" }, disableOriginCheck: false },
     account: { encryptOAuthTokens: true },
-    socialProviders: { ...appleProvider(config.apple), ...googleProvider(config.google) },
+    socialProviders: {
+      ...appleProvider(config.apple),
+      ...googleProvider(config.google, webOrigin),
+    },
+    ...(webOrigin ? { onAPIError: { errorURL: `${webOrigin}/sign-in` } } : {}),
     plugins: [bearer({ requireSignature: true })],
   });
 }

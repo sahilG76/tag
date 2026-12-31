@@ -61,7 +61,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 | Move and Scale | Opens on a photo picked in Make your profile or Edit profile: drag, pinch or double-tap to choose the part inside the circle, then Choose or Cancel |
 | Product card | The card on every grid: photo, title, price · store, Tag button |
 | Save sheet | Opened by the Tag button: pick boards, + New board, Skip, Remove from my Tags |
-| Tag detail | Full product view: photos, price, department, fit note, View at [store], style label once saved |
+| Tag detail | Full product view: photos, price, department, fit note, View at [store], style label once saved. For a hidden brand: no photos, "No longer available", and no View at [store] |
 | Board preview | What a non-friend sees from a shared board link: name and owner, add-friend prompt |
 
 ## Web (thin)
@@ -78,7 +78,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 
 | Page | What it is |
 |---|---|
-| Sources | The brand list: add, pause, import now |
+| Sources | The brand list: add, pause, hide or show a brand in the whole app, import now |
 | Import health | Last runs, failures, validation rate |
 | Labeling | Products labeled and cost per month, how many are waiting, and why it stopped |
 | Label queue | Candidates to approve, reject or merge |

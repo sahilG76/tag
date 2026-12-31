@@ -67,13 +67,13 @@ def read_until_filled(
 def import_source(
     conn: Connection, source_id: UUID, transport: httpx.BaseTransport | None = None
 ) -> ImportReport | None:
-    """Import one source up to the store cap, unless it is paused, and record the run's counts in `import_runs`.
+    """Import one source up to the store cap, unless it is paused or hidden, and record the run in `import_runs`.
 
     The feed is read only until the cap can be filled. Once the products read are written, products over the cap
     are hidden (`store_cap.enforce`).
 
-    The source's status is checked before fetching and again when the feed is written, so a source
-    paused while its job was queued or running is not imported.
+    Both are checked before fetching and again when the feed is written, so a source paused or hidden
+    while its job was queued or running is not imported.
 
     Args:
         conn: Database connection in autocommit mode.
@@ -81,7 +81,7 @@ def import_source(
         transport: Transport to use instead of the network, for tests.
 
     Returns:
-        What was written, or None when the source is paused.
+        What was written, or None when the source is paused or hidden.
 
     Raises:
         PermanentJobError: The source doesn't exist, its kind has no importer yet, or its feed fails in a way
@@ -94,6 +94,9 @@ def import_source(
         raise PermanentJobError(f"source {source_id} does not exist")
     if source.status == "paused":
         log.info("source %s (%s) is paused; import skipped", source.id, source.name)
+        return None
+    if source.hidden_at is not None:
+        log.info("source %s (%s) is hidden; import skipped", source.id, source.name)
         return None
     if source.kind != "shopify":
         raise PermanentJobError(f"source {source.id} is {source.kind}; only shopify sources can be imported")
@@ -129,7 +132,7 @@ def import_source(
     except catalog.EmptyFeedError as error:
         raise PermanentJobError(f"{source.domain} returned no products") from error
     if report is None:
-        log.info("source %s (%s) was paused during its import; nothing written", source.id, source.name)
+        log.info("source %s (%s) was paused or hidden during its import; nothing written", source.id, source.name)
         return None
     hidden = store_cap.enforce(conn, source.id)
     log.info(

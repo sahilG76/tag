@@ -218,7 +218,7 @@ const listMyTagsRoute = defineRoute({
 export async function loadTags(db: Db, viewerId: string, tagIds: string[]): Promise<Tag[]> {
   if (tagIds.length === 0) return [];
   const rows = await ownTags(db, viewerId)
-    .innerJoin("products", "products.id", "tags.product_id")
+    .innerJoin("catalog_products as products", "products.id", "tags.product_id")
     .select((eb) => [
       "tags.id as tag_id",
       "tags.source",
@@ -282,7 +282,7 @@ export function tagRoutes({ db, auth }: TagRoutesDeps) {
       const boardIds = [...new Set(body.boardIds)];
 
       const product = await db
-        .selectFrom("products")
+        .selectFrom("catalog_products as products")
         .select(["id", "availability", "price_cents"])
         .where("id", "=", body.productId)
         .executeTakeFirst();

@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast, override
 
 from tag_pipeline import images, profile_photos
+from tag_pipeline.hidden_images import HiddenImages
 from tag_pipeline.storage import CACHE_CONTROL, CONTENT_TYPE, BucketSettings, ImageStore, S3Store
 
 log = logging.getLogger(__name__)
@@ -33,8 +34,10 @@ class _Handler(BaseHTTPRequestHandler):
         if not is_profile_photo and not images.KEY_PATTERN.fullmatch(key):
             self._respond(HTTPStatus.NOT_FOUND, b"not found", "text/plain", MISSING_CACHE_CONTROL, with_body)
             return
+        proxy = cast(ImageProxy, self.server)
         try:
-            body = cast(ImageProxy, self.server).store.get(key)
+            is_hidden = not is_profile_photo and key.rsplit("/", 1)[0] in proxy.hidden
+            body = None if is_hidden else proxy.store.get(key)
         except Exception:
             log.exception("reading %s from the bucket failed", key)
             self._respond(HTTPStatus.BAD_GATEWAY, b"bucket unavailable", "text/plain", "no-store", with_body)
@@ -67,7 +70,7 @@ class ImageProxy(ThreadingHTTPServer):
     profile photo key (`/u/<user id>/<32 hex>/<96|240|480>.webp`); query strings are ignored, and a profile
     photo's `original` is never served. Found images are cacheable for a year as immutable. A missing profile
     photo is a 404 cached for 5 seconds, since its sizes appear about a second after it is set; anything else is a
-    404 cached for a minute.
+    404 cached for a minute, including a photo of a hidden brand.
     A bucket error is a 502 that is never cached. `GET /health` answers 200. Nothing lists the bucket.
     """
 
@@ -82,6 +85,7 @@ class ImageProxy(ThreadingHTTPServer):
             store: The images bucket, with read-only credentials.
         """
         self.store = store
+        self.hidden = HiddenImages(store)
         super().__init__(("::", port), _Handler)
 
     @override

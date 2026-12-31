@@ -443,7 +443,8 @@ def copy_product(
 
 _PICK = """
     select p.id, p.source_images, s.domain from products p join sources s on s.id = p.source_id
-    where p.listed and p.images_source is distinct from p.source_images
+    where p.listed and (select shown.hidden_at is null from sources shown where shown.id = p.source_id)
+      and p.images_source is distinct from p.source_images
       and (p.image_key is not null) = %(has_image)s and p.id < %(before)s
     order by p.id desc
     limit %(limit)s
@@ -467,9 +468,9 @@ def _imported_since(conn: Connection, started_at: datetime) -> bool:
     row = conn.execute(
         """
         select exists (
-          select from products
-          where listed and images_source is distinct from source_images and image_key is null
-            and first_seen_at > %s
+          select from products p join sources s on s.id = p.source_id
+          where p.listed and s.hidden_at is null and p.images_source is distinct from p.source_images
+            and p.image_key is null and p.first_seen_at > %s
         )
         """,
         (started_at,),

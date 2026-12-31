@@ -24,7 +24,7 @@ The API records the send and queues a `read_link` job. The worker reads the stor
 
 ### Where it fits
 
-White boxes and plain arrows exist today. Purple boxes and arrows are new.
+White boxes and plain arrows exist today. Purple boxes and arrows are new. Add from a link opens from the + in the header of your own Profile tab.
 
 ```mermaid
 flowchart TB
@@ -32,7 +32,7 @@ flowchart TB
     direction LR
     share["Share to Tag<br/>(share menu)"]
     paste["Add from a link"]
-    boards["Boards, Tags"]
+    boards["Your own<br/>Profile tab"]
     browse["Explore, Search,<br/>Friends feed,<br/>Friend board"]
     detail["Tag detail"]
     save["Save sheet"]
@@ -69,7 +69,7 @@ flowchart TB
 
   stores(["Shopify stores"])
 
-  boards -.-> paste
+  boards -.->|"+ in its header"| paste
   boards --> detail
   browse --> detail
   detail --> save

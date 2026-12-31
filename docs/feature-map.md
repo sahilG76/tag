@@ -63,7 +63,7 @@ flowchart TB
   board --> detail
   tags --> detail
   psearch --> detail
-  boards -.-> paste
+  boards -.->|"+ in the header"| paste
   paste -.-> save
   share -.-> save
 
@@ -127,7 +127,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile** (`App/Ro
 | Edit profile | Opened by your photo and name: photo, name, username, pronouns | `EditProfile/EditProfileView.swift` |
 | Settings | Your style, sign out, delete account. Debug builds add API environment (`Dev/DevEnvironmentView.swift`) | `Settings/SettingsView.swift` |
 | Your style | Your picks from Pick your taste, to change later. Opens from Settings | `EditProfile/YourStyleView.swift` |
-| Add from a link | Paste a store's product link to save it ([Send to Tag](adr/0001-send-to-tag.md)) | **Not built yet** |
+| Add from a link | Paste a store's product link to save it. Opens from the + in the header of your own Profile tab ([Send to Tag](adr/0001-send-to-tag.md)) | **Not built yet** |
 
 ### Shared across tabs
 

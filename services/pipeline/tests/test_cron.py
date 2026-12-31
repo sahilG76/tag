@@ -16,11 +16,15 @@ def test_due_honours_weekdays() -> None:
     assert due([nightly, weekly], SUNDAY) == [nightly, weekly]
 
 
-def test_enqueue_due_enqueues_the_heartbeat_and_image_pruning(conn: Connection) -> None:
+def test_enqueue_due_enqueues_the_heartbeat_the_backup_and_image_pruning(conn: Connection) -> None:
     enqueued = enqueue_due(conn, MONDAY)
 
     rows = conn.execute("select id, kind, status from jobs order by run_after").fetchall()
-    assert [(row[1], row[2]) for row in rows] == [("heartbeat", "queued"), ("prune_images", "queued")]
+    assert [(row[1], row[2]) for row in rows] == [
+        ("heartbeat", "queued"),
+        ("save_backup", "queued"),
+        ("prune_images", "queued"),
+    ]
     assert enqueued == [row[0] for row in rows]
 
 

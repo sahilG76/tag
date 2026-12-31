@@ -2,8 +2,10 @@
 
 import logging
 from collections.abc import Callable, Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import wraps
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import UUID
 
 import httpx
@@ -11,6 +13,7 @@ from psycopg import Connection
 from pydantic import TypeAdapter, ValidationError
 
 from tag_pipeline import (
+    backups,
     catalog_copy,
     catalog_load,
     hidden_images,
@@ -280,6 +283,32 @@ def save_catalog_copy(conn: Connection, job: Jobs) -> None:
     log.info("catalog copy saved: %d bytes, rows %s", len(copy.body), copy.rows)
 
 
+def save_backup(conn: Connection, job: Jobs) -> None:
+    """Back up the whole database to the private `backups` bucket, then delete backups past their retention.
+
+    Nothing is deleted unless the new backup is complete and in the bucket.
+
+    Args:
+        conn: Database connection.
+        job: The claimed job.
+
+    Raises:
+        PermanentJobError: The database has no products, or `BACKUPS_BUCKET` is a bucket others can read.
+        BackupError: The dump failed or is incomplete, or it didn't arrive whole in the bucket; the job retries.
+    """
+    settings = BucketSettings.from_env(prefix="BACKUPS")
+    backups.refuse_shared_bucket(settings.bucket)
+    store = S3Store(settings)
+    taken_at = datetime.now(UTC)
+    with TemporaryDirectory(prefix="backup-") as directory:
+        path = Path(directory, "postgres.dump")
+        backups.dump(conn, path)
+        size = path.stat().st_size
+        key = backups.save(store, path, taken_at)
+    deleted = backups.prune(store, key, taken_at)
+    log.info("backup saved: %s, %d bytes; %d old backups deleted", key, size, deleted)
+
+
 def load_catalog_copy(conn: Connection, job: Jobs) -> None:
     """Load the latest catalog copy, only in an environment known not to be production.
 
@@ -324,6 +353,7 @@ HANDLERS: Mapping[str, Handler] = {
     refresh.JOB_KIND: _production_only(refresh_product),
     catalog_copy.JOB_KIND: _production_only(save_catalog_copy),
     catalog_load.JOB_KIND: load_catalog_copy,
+    backups.JOB_KIND: _production_only(save_backup),
 }
 
 FIRST_KINDS: tuple[str, ...] = (profile_photos.JOB_KIND, hidden_images.JOB_KIND, refresh.JOB_KIND)

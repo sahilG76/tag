@@ -24,7 +24,7 @@ All four build from [`Dockerfile`](Dockerfile) with the repo root as the build c
 - **Other errors** in the loop (schema missing, a row that does not validate) are logged, and the worker reconnects after 5 s instead of exiting.
 - **Hangs:** connections time out after 10 s, use TCP keepalives (a dead peer is noticed in about a minute), and cancel any statement after 5 minutes. If the loop still makes no progress for 2 minutes (no poll, lock renewal or error backoff), the watchdog exits the process with code 1 and Railway's ON_FAILURE policy restarts it.
 - **Shutdown:** on SIGTERM the worker finishes its current job. A result that could not be recorded because a connection broke is written once on a fresh connection, or logged at error level if that fails (the job is then reclaimed once stale).
-- **Schedules** live in `cron.SCHEDULES`: `heartbeat` and `prune_images`, daily. Imports are scheduled per source by `cron.enqueue_imports`, then `cron.AFTER_IMPORTS` (`apply_store_cap`, `copy_images`, `sync_hidden_images`, `label_products`, then `save_catalog_copy`) is enqueued after them, so the worker runs those once the imports are done. Outside production only `cron.OUTSIDE_PRODUCTION` (the heartbeat and `load_catalog_copy`) is enqueued.
+- **Schedules** live in `cron.SCHEDULES`: `heartbeat`, `save_backup` and `prune_images`, daily. Imports are scheduled per source by `cron.enqueue_imports`, then `cron.AFTER_IMPORTS` (`apply_store_cap`, `copy_images`, `sync_hidden_images`, `label_products`, then `save_catalog_copy`) is enqueued after them, so the worker runs those once the imports are done. Outside production only `cron.OUTSIDE_PRODUCTION` (the heartbeat and `load_catalog_copy`) is enqueued.
 - **On every deploy** the worker enqueues `worker.STARTUP_JOBS` (today `sync_labels`) as it starts, unless one is already pending, before it starts the watchdog. A database that is unreachable or not migrated yet is logged and skipped.
 - **Enqueue once:** `jobs.enqueue_unless_pending` (used by the cron and the startup jobs) only tries its per-kind advisory lock. A caller that finds it held skips, since the holder is enqueuing the same kind.
 
@@ -35,7 +35,7 @@ Only the production environment asks stores, downloads photos or pays for labels
 An environment with `RAILWAY_ENVIRONMENT_ID` but no `PRODUCTION_ENVIRONMENT_ID` is broken, and may be production: the skipped work logs an error and the nightly cron exits with code 1, so the run shows as failed.
 
 - **Clients:** `store_client.open_client` (behind `shopify.client` and `images.client`) and `labeling.client_from_env` are the only ways out, and raise `NotProductionError` anywhere else. Tests pass a fake transport.
-- **Jobs:** `import_source`, `copy_images`, `label_products`, `poll_label_batch`, `refresh_product` and `save_catalog_copy` finish without doing anything. Opening a product answers with the stored data. Each kind of work logs once per process that it is off.
+- **Jobs:** `import_source`, `copy_images`, `label_products`, `poll_label_batch`, `refresh_product`, `save_catalog_copy` and `save_backup` finish without doing anything. Opening a product answers with the stored data. Each kind of work logs once per process that it is off.
 - **Admin:** Import now and bulk add are disabled.
 
 **If production's `PRODUCTION_ENVIRONMENT_ID` is ever missing, its imports and labeling stop** until it is set again.
@@ -62,6 +62,54 @@ The `save_catalog_copy` job ([`catalog_copy.py`](src/tag_pipeline/catalog_copy.p
 Run by hand in production with `insert into jobs (kind) values ('save_catalog_copy')`.
 
 **Loading:** test environments load the copy when they are created or redeployed (the [seed](../../db/seed/README.md)) and once a day after that (the `load_catalog_copy` job, [`catalog_load.py`](src/tag_pipeline/catalog_load.py)). Both run [`load_catalog_copy.sql`](src/tag_pipeline/load_catalog_copy.sql). The job runs only when both environment ids are set and differ, and the SQL refuses any database with import history. A refused copy is a warning in the log, and what is there is kept.
+
+## Backups
+
+The `save_backup` job ([`backups.py`](src/tag_pipeline/backups.py)) dumps production's whole database every night, before the imports, to `postgres/<UTC time>.dump` in the private `backups` bucket.
+
+- **Personal data:** a backup holds everything about people. The bucket is used for nothing else, only `pipeline-worker` has its key, and the job refuses to run if it is the `images` or `catalog-copy` bucket. Logs and errors name only the file, its size, tables and `pg_dump`'s own error lines. Set `BACKUPS_*` only as references to the bucket, never as plain values: PR environments inherit plain values, while a reference gives each one its own bucket.
+- **Kept 14 days:** once the new backup is in the bucket at its full size, the job deletes its own files taken 14 or more calendar days ago, going by the time in their name. It never deletes the backup it just saved, or a file it didn't name. A deleted account is therefore gone from backups 14 days later, or later still while backups are failing.
+- **Failures:** the job fails with an error, and deletes nothing, when `pg_dump` fails or takes over 30 minutes, when the file is unreadable or lacks a table, when the database has no products, or when the upload fails or is cut short. All but the empty database are retried.
+- **Version:** `pg_dump` must be at least the server's major version, so the `Dockerfile` installs client 18. Raise it before upgrading Postgres.
+
+Run by hand in production with `insert into jobs (kind) values ('save_backup')`.
+
+### Restore a backup
+
+Restore into a new, empty database, check it, and only then point anything at it. Never restore over the live one. From `services/pipeline`, with Postgres 18 first on the `PATH` (`export PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH"`):
+
+1. Set `BACKUPS_BUCKET`, `BACKUPS_ENDPOINT`, `BACKUPS_REGION`, `BACKUPS_ACCESS_KEY_ID` and `BACKUPS_SECRET_ACCESS_KEY` in your shell, from the `backups` bucket's Credentials tab in Railway, and `SERVER_URL` to the server to restore to, with no database name (`postgres://user:password@host:5432`).
+2. Download the newest backup (or replace `max(…)` with the name of another):
+
+   ```sh
+   umask 077
+   uv run python - <<'PY'
+   from pathlib import Path
+   from tag_pipeline.storage import BucketSettings, S3Store
+   store = S3Store(BucketSettings.from_env(prefix="BACKUPS"))
+   key = max(key for key in store.sizes("postgres/") if key.endswith(".dump"))
+   Path("restore.dump").write_bytes(store.get(key) or b"")
+   print(key)
+   PY
+   ```
+
+3. Restore it into an empty database. It is all or nothing: any error leaves the database empty.
+
+   ```sh
+   createdb --maintenance-db="$SERVER_URL/postgres" tag_restored
+   pg_restore --no-owner --single-transaction --dbname="$SERVER_URL/tag_restored" restore.dump
+   ```
+
+4. Check it. This prints every table's row count and a checksum of its contents. Run it on the original too, if it still exists, and compare; rows written after the backup differ.
+
+   ```sh
+   psql -XAt "$SERVER_URL/tag_restored" <<'SQL'
+   select format('select %L, count(*), sum(hashtextextended(t::text, 0)::numeric) from %I t', tablename, tablename)
+   from pg_tables where schemaname = 'public' order by tablename \gexec
+   SQL
+   ```
+
+5. Delete the download, which is personal data: `rm restore.dump`.
 
 ## Shopify import
 
@@ -220,6 +268,7 @@ Run from `services/pipeline`:
 | `RAILWAY_ENVIRONMENT_ID` | set by Railway | With `PRODUCTION_ENVIRONMENT_ID`, decides whether this is production (see [Production only](#production-only)) |
 | `PRODUCTION_ENVIRONMENT_ID` | from `.railway/railway.ts` | Worker, cron and admin: the production environment's id |
 | `CATALOG_COPY_BUCKET`, `CATALOG_COPY_ENDPOINT`, `CATALOG_COPY_REGION`, `CATALOG_COPY_ACCESS_KEY_ID`, `CATALOG_COPY_SECRET_ACCESS_KEY` | from `.railway/railway.ts` | Worker: the `catalog-copy` bucket and its read-write key |
+| `BACKUPS_BUCKET`, `BACKUPS_ENDPOINT`, `BACKUPS_REGION`, `BACKUPS_ACCESS_KEY_ID`, `BACKUPS_SECRET_ACCESS_KEY` | from `.railway/railway.ts` | Worker: the `backups` bucket and its read-write key. Without them `save_backup` fails |
 | `CATALOG_COPY_READ_BUCKET`, `CATALOG_COPY_READ_ENDPOINT`, `CATALOG_COPY_READ_REGION`, `CATALOG_COPY_READ_ACCESS_KEY_ID`, `CATALOG_COPY_READ_SECRET_ACCESS_KEY` | none | Worker, in test environments: production's `catalog-copy` bucket and its read-only key. Without them `load_catalog_copy` does nothing |
 | `ANTHROPIC_API_KEY` | none | Worker: key from the Anthropic `tag-prod` workspace, for labeling in production. Without it, `label_products` does nothing |
 | `RELABEL_TO_VERSION` | none | Worker (the admin app reads the worker's): set to the current `labeling.LABEL_VERSION` to label already labeled products again (see [Labeling](#labeling)) |

@@ -1,9 +1,10 @@
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Barrier
 
 import boto3
 import pytest
-from botocore.stub import Stubber
+from botocore.stub import ANY, Stubber
 
 from tag_pipeline.config import MissingSettingError
 from tag_pipeline.storage import BucketSettings, S3Store, StorageError
@@ -98,6 +99,42 @@ def test_puts_webp_with_an_immutable_cache_lifetime(store: S3Store) -> None:
         )
 
         store.put("p/x/360.webp", b"webp")
+
+
+def test_puts_a_file_with_its_own_type_and_cache_lifetime(store: S3Store, tmp_path: Path) -> None:
+    path = tmp_path / "file.dump"
+    path.write_bytes(b"dump")
+    with Stubber(store._client) as stub:
+        stub.add_response(
+            "put_object",
+            {},
+            {
+                "Bucket": "images-abc123",
+                "Key": "postgres/x.dump",
+                "Body": ANY,
+                "ContentType": "application/octet-stream",
+                "CacheControl": "no-store",
+            },
+        )
+
+        store.put_file("postgres/x.dump", path, "application/octet-stream", "no-store")
+
+
+def test_sizes_reads_every_page(store: S3Store) -> None:
+    first = {"Bucket": "images-abc123", "Prefix": "postgres/"}
+    with Stubber(store._client) as stub:
+        stub.add_response(
+            "list_objects_v2",
+            {"IsTruncated": True, "NextContinuationToken": "next", "Contents": [{"Key": "postgres/a", "Size": 1}]},
+            first,
+        )
+        stub.add_response(
+            "list_objects_v2",
+            {"IsTruncated": False, "Contents": [{"Key": "postgres/b", "Size": 2}]},
+            {**first, "ContinuationToken": "next"},
+        )
+
+        assert store.sizes("postgres/") == {"postgres/a": 1, "postgres/b": 2}
 
 
 def test_a_delete_with_per_key_errors_raises(store: S3Store) -> None:

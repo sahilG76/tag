@@ -1,8 +1,9 @@
-"""The `images` and `catalog-copy` buckets: Railway Object Storage, reached through its S3-compatible API."""
+"""The `images`, `catalog-copy` and `backups` buckets: Railway Object Storage, reached through its S3-compatible API."""
 
 import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 import boto3
@@ -142,6 +143,32 @@ class S3Store:
         self._client.put_object(
             Bucket=self._bucket, Key=key, Body=body, ContentType=content_type, CacheControl=cache_control
         )
+
+    def put_file(self, key: str, path: Path, content_type: str, cache_control: str) -> None:
+        """Store a file under `key`, streamed from disk.
+
+        Args:
+            key: Object key.
+            path: The file, at most 5 GB.
+            content_type: Its media type.
+            cache_control: Its cache lifetime.
+        """
+        with path.open("rb") as body:
+            self._client.put_object(
+                Bucket=self._bucket, Key=key, Body=body, ContentType=content_type, CacheControl=cache_control
+            )
+
+    def sizes(self, prefix: str) -> dict[str, int]:
+        """List the objects whose key starts with `prefix`.
+
+        Args:
+            prefix: Start of the keys to list.
+
+        Returns:
+            Each object's size in bytes, by key.
+        """
+        pages = self._client.get_paginator("list_objects_v2").paginate(Bucket=self._bucket, Prefix=prefix)
+        return {item["Key"]: item["Size"] for page in pages for item in page.get("Contents", [])}
 
     def get(self, key: str) -> bytes | None:
         """The object stored under `key`.

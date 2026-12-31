@@ -191,7 +191,8 @@ struct FriendsScreen: View {
                             actionTitle: nil, action: nil
                         )
                         .padding(.horizontal, Theme.Spacing.space4)
-                        .containerRelativeFrame(.vertical) { height, _ in height * 0.8 }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: visibleHeight * 0.8)
                     } else {
                         cards
                     }

@@ -11,7 +11,7 @@ import psycopg
 import pytest
 from psycopg import Connection, sql
 
-from tag_pipeline import production
+from tag_pipeline import production, store_client
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ADMIN_URL = os.environ.get("DATABASE_URL", "postgres://localhost:5432/tag_test?sslmode=disable")
@@ -39,6 +39,11 @@ def _no_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("RAILWAY_ENVIRONMENT_ID", "PRODUCTION_ENVIRONMENT_ID", "ANTHROPIC_API_KEY", "RELABEL_TO_VERSION"):
         monkeypatch.delenv(name, raising=False)
     production._log_skipped.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(store_client, "_resolve", lambda host: ["93.184.216.34"])
 
 
 @pytest.fixture

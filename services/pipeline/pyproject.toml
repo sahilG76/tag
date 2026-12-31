@@ -7,6 +7,7 @@ dependencies = [
     "anthropic>=2.21",
     "blurhash>=1.1.5",
     "boto3>=1.45.0",
+    "httpcore>=1.0.9",
     "httpx>=0.28",
     "pillow>=13.0.0",
     "pillow-heif>=1.9",

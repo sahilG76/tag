@@ -159,7 +159,8 @@ def test_a_brand_hidden_during_its_import_is_not_written(db: Connection, monkeyp
         yield [FEED]
         sources.set_hidden(db, source_id, hidden=True)
 
-    monkeypatch.setattr(shopify, "fetch_currency", lambda *_: "USD")
+    monkeypatch.setattr(shopify, "fetch_meta", lambda *_: shopify.StoreMeta("USD", None, None))
+    monkeypatch.setattr(shopify, "has_shipping_policy", lambda *_: None)
     monkeypatch.setattr(shopify, "fetch_pages", pages)
 
     assert import_source(db, source_id) is None

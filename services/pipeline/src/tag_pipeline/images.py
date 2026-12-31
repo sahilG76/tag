@@ -5,10 +5,8 @@ differs from its `source_images`. The import only writes `source_images`; this m
 """
 
 import hashlib
-import ipaddress
 import logging
 import re
-import socket
 import threading
 from collections import Counter, deque
 from collections.abc import Sequence
@@ -27,9 +25,8 @@ from psycopg.types.json import Jsonb
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from tag_pipeline.catalog import FeedImage
-from tag_pipeline.production import require_production
-from tag_pipeline.shopify import USER_AGENT
 from tag_pipeline.storage import ImageStore
+from tag_pipeline.store_client import RefusedRequestError, open_client
 
 log = logging.getLogger(__name__)
 
@@ -49,13 +46,12 @@ WEBP_QUALITY = 80
 BLURHASH_SIZE = 32
 BLURHASH_COMPONENTS = (4, 3)
 RETENTION = timedelta(days=90)
-TIMEOUT = httpx.Timeout(30.0)
-MAX_REDIRECTS = 5
 KEY_PATTERN = re.compile(r"p/[0-9a-f]{64}/(?:" + "|".join(str(width) for width in ALL_WIDTHS) + r")\.webp")
 
 _SOURCE_IMAGES = TypeAdapter(list[FeedImage])
 _TOP = UUID(int=(1 << 128) - 1)
 _PERMANENT_DOWNLOAD_ERRORS = (
+    RefusedRequestError,
     httpx.DecodingError,
     httpx.TooManyRedirects,
     httpx.InvalidURL,
@@ -63,7 +59,6 @@ _PERMANENT_DOWNLOAD_ERRORS = (
     httpx.LocalProtocolError,
     httpx.RemoteProtocolError,
 )
-_INTERNAL_HOSTS = ("localhost", "railway.internal")
 
 
 class PermanentImageError(Exception):
@@ -147,61 +142,18 @@ def sized_key(key: str, width: int) -> str:
 
 
 def client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
-    """An HTTP client for downloading source photos.
+    """The shared store client (`store_client.open_client`), asking for images of at most `MAX_SOURCE_BYTES`.
 
     Args:
         transport: Transport to use instead of the network, for tests.
 
     Returns:
-        A client that names Tag in its User-Agent and doesn't follow redirects: `fetch_source` checks each hop.
+        The client. The caller closes it.
 
     Raises:
         NotProductionError: It would use the network outside the production environment.
     """
-    if transport is None:
-        require_production("downloading store photos")
-    return httpx.Client(
-        headers={"User-Agent": USER_AGENT, "Accept": "image/*"},
-        timeout=TIMEOUT,
-        follow_redirects=False,
-        transport=transport,
-    )
-
-
-def _resolve(host: str, port: int) -> list[str]:
-    try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except socket.gaierror as error:
-        raise httpx.ConnectError(f"can't resolve {host}: {error}") from error
-    return [str(info[4][0]) for info in infos]
-
-
-def check_public_https(url: httpx.URL) -> None:
-    """Refuse a URL that isn't https or whose host is, or resolves to, a non-public address.
-
-    Args:
-        url: A source photo URL, or a redirect target.
-
-    Raises:
-        PermanentImageError: The URL isn't https, its host is `localhost` or under `railway.internal`, or any
-            address it resolves to is private, loopback, link-local or otherwise not globally routable.
-        httpx.ConnectError: The host can't be resolved.
-    """
-    if url.scheme != "https":
-        raise PermanentImageError(f"{url} is not https")
-    host = url.host.lower().rstrip(".")
-    if not host or any(host == name or host.endswith(f".{name}") for name in _INTERNAL_HOSTS):
-        raise PermanentImageError(f"{url} is on an internal host")
-    try:
-        addresses = [str(ipaddress.ip_address(host))]
-    except ValueError:
-        addresses = _resolve(host, url.port or 443)
-    for address in addresses:
-        ip = ipaddress.ip_address(address.split("%", 1)[0])
-        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        if not ip.is_global:
-            raise PermanentImageError(f"{url} resolves to the non-public address {ip}")
+    return open_client("image/*", MAX_SOURCE_BYTES, transport)
 
 
 def fetch_source(http: httpx.Client, url: str) -> bytes:
@@ -215,39 +167,20 @@ def fetch_source(http: httpx.Client, url: str) -> bytes:
         The photo's bytes.
 
     Raises:
-        PermanentImageError: The URL or a redirect isn't public https (`check_public_https`), there are more
-            than `MAX_REDIRECTS` redirects, the store answered with a client error other than 429 or a
-            malformed response, or the photo is larger than `MAX_SOURCE_BYTES`.
+        PermanentImageError: The client refused the URL, a redirect or the photo's size, there are too many
+            redirects, or the store answered with a client error other than 429 or a malformed response.
         httpx.HTTPStatusError: The store answered 429 or a server error.
-        httpx.TransportError: The download failed on the network.
+        httpx.TransportError: The download failed on the network or took too long.
     """
     try:
-        request = http.build_request("GET", url)
-        for _ in range(MAX_REDIRECTS + 1):
-            check_public_https(request.url)
-            with http.stream(request.method, request.url) as response:
-                if response.next_request is not None:
-                    request = response.next_request
-                    continue
-                return _read(response)
+        response = http.get(url)
     except _PERMANENT_DOWNLOAD_ERRORS as error:
         raise PermanentImageError(f"{url} can't be downloaded: {error!r}") from error
-    raise PermanentImageError(f"{url} redirects more than {MAX_REDIRECTS} times")
-
-
-def _read(response: httpx.Response) -> bytes:
     status = response.status_code
     if 300 <= status < 500 and status != 429:
         raise PermanentImageError(f"{response.url} answered {status}")
     response.raise_for_status()
-    chunks: list[bytes] = []
-    size = 0
-    for chunk in response.iter_bytes():
-        size += len(chunk)
-        if size > MAX_SOURCE_BYTES:
-            raise PermanentImageError(f"{response.url} is larger than {MAX_SOURCE_BYTES} bytes")
-        chunks.append(chunk)
-    return b"".join(chunks)
+    return response.content
 
 
 def decode(data: bytes) -> Image.Image:

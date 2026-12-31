@@ -8,7 +8,7 @@ import pytest
 from psycopg import Connection
 from pydantic import JsonValue
 
-from tag_pipeline import jobs, shopify
+from tag_pipeline import jobs, shopify, store_client
 from tag_pipeline.admin import bulk_add, sources
 from tag_pipeline.admin.bulk_add import Line, Outcome, Result, TooManyDomainsError
 from tag_pipeline.admin.sources import NewSource
@@ -149,7 +149,7 @@ def test_check_sends_the_importer_user_agent() -> None:
     with shopify.client(httpx.MockTransport(record)) as client:
         bulk_add.check_feed(client, "brand.example.com", Throttle(0))
 
-    assert agents == [shopify.USER_AGENT]
+    assert agents == [store_client.USER_AGENT]
 
 
 def test_check_spaces_requests_to_a_domain(http: httpx.Client) -> None:

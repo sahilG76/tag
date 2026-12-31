@@ -14,7 +14,7 @@ from PIL import Image
 from psycopg import Connection
 from psycopg.rows import dict_row
 
-from tag_pipeline import images
+from tag_pipeline import images, store_client
 from tag_pipeline.catalog import FeedImage, FeedProduct, write_feed
 
 
@@ -96,7 +96,7 @@ ADDRESSES = {
 
 @pytest.fixture(autouse=True)
 def dns(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(images, "_resolve", lambda host, port: ADDRESSES.get(host, ["93.184.216.34"]))
+    monkeypatch.setattr(store_client, "_resolve", lambda host: ADDRESSES.get(host, ["93.184.216.34"]))
 
 
 @pytest.fixture
@@ -698,7 +698,7 @@ def test_too_many_redirects_fail_the_product(db: Connection, source_id: UUID, sh
     report = copy()
 
     assert report.failed == 1
-    assert len(shop.requests) == images.MAX_REDIRECTS + 1
+    assert len(shop.requests) == store_client.MAX_REDIRECTS + 1
 
 
 def test_prune_keeps_the_photos_of_hidden_products(

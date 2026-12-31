@@ -138,10 +138,10 @@ private final class FakeTaggingBackend: TaggingBackend, BoardsBackend {
         if let productID = saved.first(where: { $0.value.id == tagID })?.key { saved[productID] = nil }
     }
 
-    func createBoard(name: String) async throws -> BoardSummary {
-        calls.append("createBoard \(name)")
+    func createBoard(name: String, visibility: BoardVisibility) async throws -> BoardSummary {
+        calls.append("createBoard \(name) \(visibility.rawValue)")
         try await step("createBoard")
-        let board = BoardSummary(id: "new-\(name)", name: name, visibility: .private, tagCount: 0, cover: [])
+        let board = BoardSummary(id: "new-\(name)", name: name, visibility: visibility, tagCount: 0, cover: [])
         boardList.insert(board, at: 0)
         return board
     }
@@ -249,7 +249,7 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         await store.loadBoards()
         backend.failOnce = ["createBoard"]
         store.tapTagButton(product(), source: .explore)
-        store.saveToNewBoard(named: "Spring trip", with: [summer])
+        store.saveToNewBoard(named: "Spring trip", visibility: .private, with: [summer])
         await settleToast()
         let failure = store.toast
         #expect(await store.boards.delete(summer))
@@ -266,7 +266,7 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         await store.loadBoards()
         backend.failOnce = ["tag"]
         store.tapTagButton(product(), source: .explore)
-        store.saveToNewBoard(named: "Spring trip", with: [desk])
+        store.saveToNewBoard(named: "Spring trip", visibility: .private, with: [desk])
         await settleToast()
         let failure = store.toast
         let created = store.boards.boards.first { $0.name == "Spring trip" }
@@ -393,11 +393,35 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
     @Test func newBoardIsCreatedAndChecked() async {
         store.tapTagButton(product(), source: .explore)
 
-        store.saveToNewBoard(named: "Spring trip", with: [])
+        store.saveToNewBoard(named: "Spring trip", visibility: .private, with: [])
 
         await settleToast()
-        #expect(backend.taggingCalls == ["createBoard Spring trip", "tag p1 [\"new-Spring trip\"] explore"])
+        #expect(backend.taggingCalls == ["createBoard Spring trip private", "tag p1 [\"new-Spring trip\"] explore"])
         #expect(store.toast?.message == "Tagged to Spring trip (new, private)")
+    }
+
+    @Test func aNewBoardFriendsCanSeeIsCreatedInOneCallAndTheToastSaysSo() async {
+        store.tapTagButton(product(), source: .explore)
+
+        store.saveToNewBoard(named: "Spring trip", visibility: .friends, with: [])
+
+        await settleToast()
+        #expect(backend.taggingCalls == ["createBoard Spring trip friends", "tag p1 [\"new-Spring trip\"] explore"])
+        #expect(store.toast?.message == "Tagged to Spring trip (new, friends can see)")
+    }
+
+    @Test func retryingAFailedNewBoardKeepsWhoCanSeeIt() async throws {
+        backend.failOnce = ["createBoard"]
+        store.tapTagButton(product(), source: .explore)
+        store.saveToNewBoard(named: "Spring trip", visibility: .friends, with: [])
+        await settleToast()
+        let toast = try #require(store.toast)
+        store.dismissToast(toast)
+
+        toast.retry?()
+
+        await settleToast()
+        #expect(backend.calls.filter { $0.hasPrefix("createBoard") } == Array(repeating: "createBoard Spring trip friends", count: 2))
     }
 
     @Test func aFailedSaveRollsBackWithRetry() async throws {
@@ -426,7 +450,7 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         backend.failOnce = ["tag"]
         store.tapTagButton(product(), source: .explore)
 
-        store.saveToNewBoard(named: "Spring trip", with: [summer])
+        store.saveToNewBoard(named: "Spring trip", visibility: .private, with: [summer])
 
         await settleToast()
         #expect(!store.isTagged(product()))
@@ -436,7 +460,7 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         toast.retry?()
         await settleToast()
         #expect(store.isTagged(product()))
-        #expect(backend.calls.filter { $0 == "createBoard Spring trip" }.count == 1)
+        #expect(backend.calls.filter { $0 == "createBoard Spring trip private" }.count == 1)
         #expect(backend.taggingCalls.last == "tag p1 [\"b1\", \"new-Spring trip\"] explore")
     }
 
@@ -702,10 +726,10 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
     }
 
     @Test func formatsSavedMessages() {
-        #expect(TagStore.savedMessage(boards: [], newBoard: false) == "Saved to your Tags · private")
-        #expect(TagStore.savedMessage(boards: ["Summer linen"], newBoard: false) == "Tagged to Summer linen")
-        #expect(TagStore.savedMessage(boards: ["Spring trip"], newBoard: true) == "Tagged to Spring trip (new, private)")
-        #expect(TagStore.savedMessage(boards: ["Summer linen", "Spring trip"], newBoard: true) == "Tagged to 2 boards")
+        #expect(TagStore.savedMessage(boards: [], newBoard: nil) == "Saved to your Tags · private")
+        #expect(TagStore.savedMessage(boards: ["Summer linen"], newBoard: nil) == "Tagged to Summer linen")
+        #expect(TagStore.savedMessage(boards: ["Spring trip"], newBoard: .private) == "Tagged to Spring trip (new, private)")
+        #expect(TagStore.savedMessage(boards: ["Summer linen", "Spring trip"], newBoard: .private) == "Tagged to 2 boards")
     }
 
     @Test func anAlreadyTaggedProductKeepsItsBoards() {
@@ -874,7 +898,7 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         backend.hold("tag")
         store.tapTagButton(product(), source: .explore)
 
-        store.saveToNewBoard(named: "Spring trip", with: [summer])
+        store.saveToNewBoard(named: "Spring trip", visibility: .private, with: [summer])
         await settle { backend.isWaiting("tag") }
 
         #expect(store.boardIDs(for: "p1") == nil)

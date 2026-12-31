@@ -180,18 +180,19 @@ struct FriendsScreen: View {
             }
         case .loaded:
             ScrollView {
-                if feed.cards.isEmpty, !feed.hasFriends {
+                if feed.emptyFeed == .noFriends {
                     quietPage
                 } else {
                     title
-                    if feed.cards.isEmpty {
+                    if let empty = feed.emptyFeed {
                         ProfileMessage(
-                            title: "Your friends haven't tagged anything yet",
-                            message: "When they add Tags to a board friends can see, they show up here.",
+                            title: empty.title,
+                            message: empty.message,
                             actionTitle: nil, action: nil
                         )
                         .padding(.horizontal, Theme.Spacing.space4)
-                        .containerRelativeFrame(.vertical) { height, _ in height * 0.8 }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: visibleHeight * 0.8)
                     } else {
                         cards
                     }
@@ -282,12 +283,12 @@ private struct QuietFeed: View {
             }
             .frame(width: 150, height: 96, alignment: .topLeading)
             .accessibilityHidden(true)
-            Text("Your feed is quiet")
+            Text(FriendsFeedModel.EmptyFeed.noFriends.title)
                 .font(.custom(Theme.Typography.family, size: 20).weight(.bold))
                 .foregroundStyle(Theme.colors.text)
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
-            Text("Tag is better with friends. Invite a few and you'll see what they're tagging here.")
+            Text(FriendsFeedModel.EmptyFeed.noFriends.message)
                 .font(.custom(Theme.Typography.family, size: 14))
                 .foregroundStyle(Theme.colors.muted)
                 .multilineTextAlignment(.center)

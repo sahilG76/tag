@@ -326,6 +326,10 @@ class Sources(BaseModel):
     permission_note: str | None
     last_import_at: datetime | None
     hidden_at: datetime | None
+    shop_id: str | None
+    country: str | None
+    currency: str | None
+    has_shipping_policy: bool | None
 
 
 class StoredImages(BaseModel):

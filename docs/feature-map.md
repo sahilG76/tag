@@ -24,7 +24,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 |---|---|
 | Friends feed | One card per friend (their latest 5 Tags across boards) plus "shared a new board" cards, each a row of Tags to swipe through |
 | Friends list | How many friends you have, with search by name or username, rows for Add friends and Friend requests, and everyone by name: open their profile, or Unfriend from the … button. Opens from the button beside the Friends feed's title |
-| Empty feed | No friends, or friends with no activity |
+| Empty feed | No friends, or friends who have shared nothing with you yet |
 | Friend requests | Incoming requests: Accept / Decline. Opens from the Friends list; a dot on the Friends feed's button says some are waiting |
 | Add friends | Username search: Add, Requested (tap to cancel) or Accept. Opens from the Friends list and the empty feed; also onboarding's step 3 |
 | Friend profile | A friend's friends-visible boards, read-only; Unfriend in the overflow menu |
@@ -47,7 +47,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 | Tags | Your private list of every Tag, with where each lives |
 | Board | One of your boards in view mode: layouts, visibility, Share, Add Tags |
 | Board edit | Reorder and remove Tags, delete the board |
-| Name board sheet | Name a new board |
+| Name board sheet | Name a new board and pick Private or Friends |
 | Add Tags picker | Pick from your Tags to add to a board |
 | Profile search | One search across your boards and Tags |
 | Edit profile | Opened by your photo and name: photo, name, username, pronouns |
@@ -60,7 +60,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 |---|---|
 | Move and Scale | Opens on a photo picked in Make your profile or Edit profile: drag, pinch or double-tap to choose the part inside the circle, then Choose or Cancel |
 | Product card | The card on every grid: photo, title, price · store, Tag button |
-| Save sheet | Opened by the Tag button: pick boards, + New board, Skip, Remove from my Tags |
+| Save sheet | Opened by the Tag button: pick boards, + New board (name it and pick Private or Friends), Skip, Remove from my Tags |
 | Tag detail | Full product view: photos, price, department, fit note, View at [store], style label once saved |
 | Board preview | What a non-friend sees from a shared board link: name and owner, add-friend prompt |
 

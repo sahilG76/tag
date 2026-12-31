@@ -701,6 +701,12 @@ components:
           maxLength: 60
           minLength: 1
           type: string
+        visibility:
+          default: private
+          enum:
+            - private
+            - friends
+          type: string
       required:
         - name
       type: object
@@ -1392,7 +1398,8 @@ openapi: 3.1.0
 paths:
   /v1/boards:
     post:
-      description: New boards start private and empty, first in the Custom order.
+      description: New boards start empty, first in the Custom order, and private
+        unless `visibility` says otherwise.
       operationId: postBoard
       requestBody:
         content:

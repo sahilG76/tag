@@ -104,8 +104,8 @@ struct ProfileScreen: View {
                 ProfileSearchView(backend: backend, layout: $tagsLayout, path: $path)
             }
             .sheet(isPresented: $naming) {
-                NameBoardSheet { name in
-                    guard let board = await boards.create(name: name) else { return false }
+                NameBoardSheet { name, visibility in
+                    guard let board = await boards.create(name: name, visibility: visibility) else { return false }
                     path.append(board)
                     return true
                 }

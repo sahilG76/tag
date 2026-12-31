@@ -51,11 +51,13 @@ protocol TaggingBackend {
     ///
     /// - Parameter tagID: The Tag.
     func removeTag(tagID: String) async throws
-    /// Creates a private board.
+    /// Creates a board.
     ///
-    /// - Parameter name: The board's name.
+    /// - Parameters:
+    ///   - name: The board's name.
+    ///   - visibility: Who can see it.
     /// - Returns: The new board.
-    func createBoard(name: String) async throws -> BoardSummary
+    func createBoard(name: String, visibility: BoardVisibility) async throws -> BoardSummary
 }
 
 /// The live ``TaggingBackend`` on the current ``APIStore`` environment.
@@ -131,8 +133,8 @@ struct APITaggingBackend: TaggingBackend {
         }
     }
 
-    func createBoard(name: String) async throws -> BoardSummary {
-        guard case .created(let created) = try await api.client.postBoard(body: .json(.init(name: name))) else {
+    func createBoard(name: String, visibility: BoardVisibility) async throws -> BoardSummary {
+        guard case .created(let created) = try await api.client.postBoard(body: .json(.init(name: name, visibility: visibility))) else {
             throw TaggingError.unexpectedResponse
         }
         return BoardSummary(try created.body.json)

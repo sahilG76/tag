@@ -15,7 +15,7 @@ export interface paths {
         put?: never;
         /**
          * Create a board
-         * @description New boards start private and empty, first in the Custom order.
+         * @description New boards start empty, first in the Custom order, and private unless `visibility` says otherwise.
          */
         post: operations["postBoard"];
         delete?: never;
@@ -1120,6 +1120,11 @@ export interface components {
              * @example Summer linen
              */
             name: string;
+            /**
+             * @default private
+             * @enum {string}
+             */
+            visibility: "private" | "friends";
         };
         PostBoardItems: {
             tagIds: string[];

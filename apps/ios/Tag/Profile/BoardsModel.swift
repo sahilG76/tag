@@ -180,12 +180,14 @@ final class BoardsModel {
 
     // MARK: - Creating
 
-    /// Creates a private, empty board and puts it first.
+    /// Creates an empty board and puts it first.
     ///
-    /// - Parameter name: The board's name.
+    /// - Parameters:
+    ///   - name: The board's name.
+    ///   - visibility: Who can see it.
     /// - Returns: The new board, or `nil` when it couldn't be made.
-    func create(name: String) async -> BoardSummary? {
-        guard let board = try? await backend.createBoard(name: name) else { return nil }
+    func create(name: String, visibility: BoardVisibility) async -> BoardSummary? {
+        guard let board = try? await backend.createBoard(name: name, visibility: visibility) else { return nil }
         insert(created: board)
         Analytics.capture(.boardCreated)
         return board

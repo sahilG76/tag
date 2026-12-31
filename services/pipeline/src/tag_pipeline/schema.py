@@ -116,6 +116,14 @@ class Impressions(BaseModel):
     shown_at: datetime
 
 
+class Invites(BaseModel):
+    """A row of `invites`."""
+
+    user_id: UUID
+    code: str
+    created_at: datetime
+
+
 class Jobs(BaseModel):
     """A row of `jobs`."""
 

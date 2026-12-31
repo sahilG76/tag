@@ -492,7 +492,7 @@ private struct EmptyProfileCard: View {
                 .font(.custom(Theme.Typography.family, size: 24).weight(.bold))
                 .foregroundStyle(Theme.colors.text)
                 .accessibilityAddTraits(.isHeader)
-            Text("Make your first board. It starts private — share it with friends whenever you're ready.")
+            Text("Make your first board, just for you or to share with friends.")
                 .font(.custom(Theme.Typography.family, size: 14))
                 .foregroundStyle(Theme.colors.muted)
                 .multilineTextAlignment(.center)

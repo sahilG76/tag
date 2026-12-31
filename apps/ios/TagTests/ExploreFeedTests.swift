@@ -305,6 +305,7 @@ private final class FakeExplore: ExploreBackend {
         var ranking = "r1"
         var layout = GridLayout.default
         var products = [card("a"), card("b")]
+        var hidden: Set<String> = []
         @ObservationIgnored var views: [String] = []
     }
 
@@ -314,6 +315,7 @@ private final class FakeExplore: ExploreBackend {
         var body: some View {
             ProductResultsGrid(
                 products: feed.products,
+                hidden: feed.hidden,
                 layout: feed.layout,
                 source: .explore,
                 hasMore: false,
@@ -336,6 +338,21 @@ private final class FakeExplore: ExploreBackend {
         )
         window.isHidden = false
         return window
+    }
+
+    @Test func aHiddenCardLeavesTheGridAndComesBack() async throws {
+        let feed = Feed()
+        let window = try show(feed)
+        defer { window.isHidden = true }
+        await eventually { feed.views.sorted() == ["r1-a", "r1-b"] }
+
+        feed.hidden = ["a"]
+        feed.ranking = "r2"
+        await eventually { feed.views.contains("r2-b") }
+        #expect(!feed.views.contains("r2-a"))
+
+        feed.hidden = []
+        await eventually { feed.views.contains("r2-a") }
     }
 
     @Test func cardsStillOnScreenCountAgainInANewRanking() async throws {

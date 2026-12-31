@@ -34,7 +34,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 
 | Screen | What it is |
 |---|---|
-| Explore | One ranked masonry feed |
+| Explore | One ranked masonry feed. Press and hold a card, or tap its …, for the Quick actions menu |
 | Search | Search bar with recent and suggested searches, before any results |
 | Search results | Results with Filters · Department · Color · Price chips |
 | Filters sheet | Sort, Department, Color, Price, "Show N results" |
@@ -60,6 +60,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile**.
 |---|---|
 | Move and Scale | Opens on a photo picked in Make your profile or Edit profile: drag, pinch or double-tap to choose the part inside the circle, then Choose or Cancel |
 | Product card | The card on every grid: photo, title, price · store, Tag button |
+| Quick actions menu | One item, Suggest less like this: hides the product from Explore, with Undo in the toast. On an Explore card (press and hold, or the … beside its text; Compact has press and hold only) and on Tag detail (the … level with the store name), until the product is tagged |
 | Save sheet | Opened by the Tag button: pick boards, + New board, Skip, Remove from my Tags |
 | Tag detail | Full product view: photos, price, department, fit note, View at [store], style label once saved. For a hidden brand: no photos, "No longer available", and no View at [store] |
 | Board preview | What a non-friend sees from a shared board link: name and owner, add-friend prompt |

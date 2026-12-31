@@ -58,7 +58,11 @@ final class GridPlace {
 /// Changing the layout keeps the first card on screen in view.
 struct ProductResultsGrid<Header: View>: View {
     let products: [ProductCard]
+    /// Products to leave out until they are taken out of this set, their gaps closed.
+    var hidden: Set<String> = []
     let layout: GridLayout
+    /// Whether cards have the quick actions menu: a … beside the text, and press and hold.
+    var hasQuickActions = false
     /// Where the cards are, sent with a Tag saved from one.
     let source: TagSource
     let hasMore: Bool
@@ -77,6 +81,8 @@ struct ProductResultsGrid<Header: View>: View {
 
     /// How many cards before the end the next page starts loading.
     private var loadAhead: Int { 8 }
+
+    private var showing: [ProductCard] { products.filter { !hidden.contains($0.id) } }
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -105,14 +111,16 @@ struct ProductResultsGrid<Header: View>: View {
     }
 
     private var cards: some View {
-        let triggers = Set(products.suffix(loadAhead).map(\.id))
+        let showing = showing
+        let triggers = Set(showing.suffix(loadAhead).map(\.id))
         return VStack(spacing: Theme.Spacing.space4) {
-            MasonryGrid(items: products, layout: layout, aspectRatio: { $0.image?.aspectRatio ?? ProductPhoto.fallbackAspectRatio }) { product in
+            MasonryGrid(items: products, layout: layout, aspectRatio: { $0.image?.aspectRatio ?? ProductPhoto.fallbackAspectRatio }, hidden: hidden) { product in
                 let card = drawn(product, in: layout)
                 NavigationLink(value: product) {
-                    ProductCardView(product: product, layout: layout, source: source)
+                    ProductCardView(product: product, layout: layout, source: source, hasQuickActions: hasQuickActions)
                 }
                 .buttonStyle(.plain)
+                .quickActionsOnHold(hasQuickActions ? product : nil)
                 .background {
                     Color.clear
                         .onScrollVisibilityChange(threshold: 0.5) { visible in
@@ -125,6 +133,7 @@ struct ProductResultsGrid<Header: View>: View {
                     Task { await loadMore() }
                 }
             }
+            .animation(.snappy, value: hidden)
             .onGeometryChange(for: Bool.self) { $0.size.height > 0 } action: { hasCards = $0 }
             if loadMoreFailed {
                 VStack(spacing: Theme.Spacing.space2) {
@@ -135,14 +144,14 @@ struct ProductResultsGrid<Header: View>: View {
                         .buttonStyle(.bordered)
                         .tint(Theme.colors.lavender)
                 }
-            } else if hasMore, hasCards {
+            } else if hasMore, hasCards || showing.isEmpty {
                 ProgressView()
                     .tint(Theme.colors.muted)
                     .frame(minHeight: 44)
                     .onScrollVisibilityChange(threshold: 0.1) { visible in
                         if visible { Task { await loadMore() } }
                     }
-                    .id(products.count)
+                    .id(showing.count)
             }
         }
         .padding(.bottom, 96)
@@ -153,7 +162,7 @@ struct ProductResultsGrid<Header: View>: View {
     }
 
     private func drawn(in layout: GridLayout) -> [GridPlace.Card] {
-        products.map { drawn($0, in: layout) }
+        showing.map { drawn($0, in: layout) }
     }
 
     private func countView(_ card: GridPlace.Card) {

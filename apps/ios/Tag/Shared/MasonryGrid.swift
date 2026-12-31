@@ -40,10 +40,13 @@ enum MasonryColumns {
 /// A masonry grid: items flow into the shortest of 3, 2 or 1 columns, each a lazy stack so long lists stay smooth.
 ///
 /// Columns are balanced from each item's photo aspect ratio before anything loads, so cards never jump between columns.
+/// A hidden item keeps its place in that balance, so its gap closes within its own column and it comes back where it was.
 struct MasonryGrid<Item: Identifiable, Card: View>: View {
     let items: [Item]
     let layout: GridLayout
     let aspectRatio: (Item) -> CGFloat
+    /// Items to leave out of the grid for now.
+    var hidden: Set<Item.ID> = []
     @ViewBuilder let card: (Item) -> Card
 
     @State private var width: CGFloat = 0
@@ -63,6 +66,6 @@ struct MasonryGrid<Item: Identifiable, Card: View>: View {
 
     private var columns: [[Item]] {
         MasonryColumns.distribute(aspectRatios: items.map(aspectRatio), width: width, layout: layout)
-            .map { $0.map { items[$0] } }
+            .map { $0.map { items[$0] }.filter { !hidden.contains($0.id) } }
     }
 }

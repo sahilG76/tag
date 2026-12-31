@@ -1,7 +1,7 @@
 import DesignTokens
 import SwiftUI
 
-/// The tagging toast: an olive dot for success with OK, a red dot with Retry for a failure. It hides itself after a few
+/// The tagging toast: an olive dot for success with OK or Undo, a red dot with Retry for a failure. It hides itself after a few
 /// seconds, counting only while `isVisible`, so a toast under the save sheet waits.
 struct ToastView: View {
     let toast: TagStore.Toast
@@ -26,8 +26,8 @@ struct ToastView: View {
                 .foregroundStyle(Theme.colors.text)
                 .lineLimit(textSize.isAccessibilitySize ? nil : 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(toast.retry == nil ? "OK" : "Retry") {
-                toast.retry?()
+            Button(actionTitle) {
+                (toast.retry ?? toast.undo)?()
                 dismiss()
             }
             .font(.custom(Theme.Typography.family, size: 14).weight(.bold))
@@ -42,10 +42,15 @@ struct ToastView: View {
         .accessibilityElement(children: .contain)
         .task(id: TimerKey(id: toast.id, isVisible: isVisible)) {
             guard isVisible else { return }
-            try? await Task.sleep(for: toast.retry == nil ? .seconds(3) : .seconds(6))
+            try? await Task.sleep(for: toast.retry == nil && toast.undo == nil ? .seconds(3) : .seconds(6))
             guard !Task.isCancelled else { return }
             dismiss()
         }
+    }
+
+    private var actionTitle: String {
+        if toast.retry != nil { return "Retry" }
+        return toast.undo == nil ? "OK" : "Undo"
     }
 }
 
@@ -115,6 +120,11 @@ extension TagStore.Toast {
     /// A success toast with an olive dot, e.g. `Added 3 Tags`.
     static func success(_ message: String) -> TagStore.Toast {
         TagStore.Toast(message: message, kind: .success, retry: nil)
+    }
+
+    /// A success toast with Undo in place of OK. A new one replaces the last, so Undo is always for the latest change.
+    static func undoable(_ message: String, undo: @escaping () -> Void) -> TagStore.Toast {
+        TagStore.Toast(message: message, kind: .success, retry: nil, undo: undo)
     }
 
     /// A failure toast with a red dot, e.g. `Couldn't save the new order — try again`.

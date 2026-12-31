@@ -8,8 +8,11 @@ struct ProductCardView: View {
     let layout: GridLayout
     /// Where the card is, sent with a Tag saved from its button.
     let source: TagSource
+    /// Whether a … beside the text opens the product's quick actions while it isn't tagged. Compact has no text, so no ….
+    var hasQuickActions = false
 
     @Environment(TagStore.self) private var tags
+    @Environment(HiddenProducts.self) private var hidden: HiddenProducts?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.space2) {
@@ -23,12 +26,26 @@ struct ProductCardView: View {
                 }
                 .clipShape(.rect(cornerRadius: PhotoGrid.cardRadius))
             if layout.showsDetails {
-                details
+                HStack(spacing: 0) {
+                    details
+                    if hasQuickActions, !tags.isTagged(product) {
+                        QuickActionsButton(product: product, color: Theme.colors.muted)
+                            .padding(.vertical, -6)
+                            .padding(.leading, -4)
+                            .padding(.trailing, -6)
+                            .accessibilityHidden(true)
+                    }
+                }
             }
         }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: tags.isTagged(product) ? "Change Tag" : "Tag this") {
             tags.tapTagButton(product, source: source)
+        }
+        .accessibilityActions {
+            if hasQuickActions, let hidden, !tags.isTagged(product) {
+                Button(QuickActions.suggestLessTitle) { hidden.hide(product.id) }
+            }
         }
     }
 
@@ -47,6 +64,7 @@ struct ProductCardView: View {
             }
         }
         .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PhotoGrid.textInset)
     }
 }

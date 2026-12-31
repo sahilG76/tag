@@ -139,7 +139,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile** (`App/Ro
 | Tag detail | Full product view: photos, price, department, fit note, View at [store], style label once saved. For a hidden brand: no photos, "No longer available", and no View at [store]. From a friend it also says whose board it came from (`Friends/FriendTagDetailView.swift`) | `Shared/TagDetailView.swift` |
 | Store page | The product at its store, in a browser inside the app. Opens from View at [store] | `Shared/SafariView.swift` |
 | Board preview | What a non-friend sees from a shared board link: name and owner, add-friend prompt | **Not built yet** |
-| Share to Tag | Tag in the iPhone share menu: send a product page from another app ([Send to Tag](adr/0001-send-to-tag.md)) | **Not built yet** |
+| Share to Tag | Tag in the iPhone share menu, in debug builds only: shows the shared page's store address and whether you're signed in. Not built yet: sending a product page from another app ([Send to Tag](adr/0001-send-to-tag.md)) | `TagShare/SharePanel.swift` |
 
 ## Web (thin)
 

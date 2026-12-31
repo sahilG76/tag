@@ -48,6 +48,9 @@ final class APIStore {
         if let launched = LaunchTokenStore(origin: origin) {
             return launched
         }
+        if let kept = LaunchTokenStore.takeToken(for: origin, from: LaunchTokenStore.keptHandoffFile) {
+            try? KeychainTokenStore(origin: origin).save(kept)
+        }
         #endif
         return KeychainTokenStore(origin: origin)
     }

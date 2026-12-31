@@ -13,6 +13,7 @@
 		A10000000000000000000004 /* SentrySPM in Frameworks */ = {isa = PBXBuildFile; productRef = A30000000000000000000004 /* SentrySPM */; };
 		A10000000000000000000005 /* PostHog in Frameworks */ = {isa = PBXBuildFile; productRef = A30000000000000000000005 /* PostHog */; };
 		A10000000000000000000006 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = A30000000000000000000006 /* GoogleSignIn */; };
+		A10000000000000000000007 /* TagShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A70000000000000000000004 /* TagShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -23,12 +24,36 @@
 			remoteGlobalIDString = A60000000000000000000001;
 			remoteInfo = Tag;
 		};
+		A40000000000000000000002 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A50000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A60000000000000000000003;
+			remoteInfo = TagShare;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		B40000000000000000000001 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A10000000000000000000007 /* TagShare.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		A70000000000000000000001 /* Tag.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Tag.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A70000000000000000000002 /* TagTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TagTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A70000000000000000000003 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		A70000000000000000000004 /* TagShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TagShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A70000000000000000000005 /* Tag.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Tag.entitlements; sourceTree = "<group>"; };
+		A70000000000000000000006 /* TagShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TagShare.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -39,6 +64,28 @@
 			);
 			target = A60000000000000000000001 /* Tag */;
 		};
+		A80000000000000000000002 /* Exceptions for "Tag" folder in "TagShare" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Networking/APIEnvironment.swift,
+				Session/SessionTokenStore.swift,
+			);
+			target = A60000000000000000000003 /* TagShare */;
+		};
+		A80000000000000000000003 /* Exceptions for "TagShare" folder in "TagShare" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = A60000000000000000000003 /* TagShare */;
+		};
+		A80000000000000000000004 /* Exceptions for "TagShare" folder in "TagTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				SharedLink.swift,
+			);
+			target = A60000000000000000000002 /* TagTests */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -46,6 +93,7 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				A80000000000000000000001 /* Exceptions for "Tag" folder in "Tag" target */,
+				A80000000000000000000002 /* Exceptions for "Tag" folder in "TagShare" target */,
 			);
 			path = Tag;
 			sourceTree = "<group>";
@@ -53,6 +101,15 @@
 		A90000000000000000000002 /* TagTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = TagTests;
+			sourceTree = "<group>";
+		};
+		A90000000000000000000003 /* TagShare */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				A80000000000000000000003 /* Exceptions for "TagShare" folder in "TagShare" target */,
+				A80000000000000000000004 /* Exceptions for "TagShare" folder in "TagTests" target */,
+			);
+			path = TagShare;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -78,6 +135,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000000003 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -85,6 +149,7 @@
 			isa = PBXGroup;
 			children = (
 				A90000000000000000000001 /* Tag */,
+				A90000000000000000000003 /* TagShare */,
 				A90000000000000000000002 /* TagTests */,
 				AB0000000000000000000003 /* Config */,
 				AB0000000000000000000002 /* Products */,
@@ -96,6 +161,7 @@
 			children = (
 				A70000000000000000000001 /* Tag.app */,
 				A70000000000000000000002 /* TagTests.xctest */,
+				A70000000000000000000004 /* TagShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -104,6 +170,8 @@
 			isa = PBXGroup;
 			children = (
 				A70000000000000000000003 /* Debug.xcconfig */,
+				A70000000000000000000005 /* Tag.entitlements */,
+				A70000000000000000000006 /* TagShare.entitlements */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -118,11 +186,13 @@
 				AD0000000000000000000001 /* Sources */,
 				AA0000000000000000000001 /* Frameworks */,
 				AE0000000000000000000001 /* Resources */,
+				B40000000000000000000001 /* Embed Foundation Extensions */,
 				B30000000000000000000001 /* Upload dSYMs to Sentry */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				AF0000000000000000000002 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A90000000000000000000001 /* Tag */,
@@ -161,6 +231,26 @@
 			productReference = A70000000000000000000002 /* TagTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		A60000000000000000000003 /* TagShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AC0000000000000000000004 /* Build configuration list for PBXNativeTarget "TagShare" */;
+			buildPhases = (
+				AD0000000000000000000003 /* Sources */,
+				AA0000000000000000000003 /* Frameworks */,
+				AE0000000000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A90000000000000000000003 /* TagShare */,
+			);
+			name = TagShare;
+			productName = TagShare;
+			productReference = A70000000000000000000004 /* TagShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -177,6 +267,9 @@
 					A60000000000000000000002 = {
 						CreatedOnToolsVersion = 26.0;
 						TestTargetID = A60000000000000000000001;
+					};
+					A60000000000000000000003 = {
+						CreatedOnToolsVersion = 26.0;
 					};
 				};
 			};
@@ -204,6 +297,7 @@
 			targets = (
 				A60000000000000000000001 /* Tag */,
 				A60000000000000000000002 /* TagTests */,
+				A60000000000000000000003 /* TagShare */,
 			);
 		};
 /* End PBXProject section */
@@ -217,6 +311,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		AE0000000000000000000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AE0000000000000000000003 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -263,6 +364,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AD0000000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -270,6 +378,11 @@
 			isa = PBXTargetDependency;
 			target = A60000000000000000000001 /* Tag */;
 			targetProxy = A40000000000000000000001 /* PBXContainerItemProxy */;
+		};
+		AF0000000000000000000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A60000000000000000000003 /* TagShare */;
+			targetProxy = A40000000000000000000002 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -333,6 +446,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/Tag.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
@@ -365,9 +479,11 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/Tag.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
+				EXCLUDED_SOURCE_FILE_NAMES = TagShare.appex;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Tag/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Tag;
@@ -430,6 +546,63 @@
 			};
 			name = Release;
 		};
+		B20000000000000000000007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A70000000000000000000003 /* Debug.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/TagShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = TagShare/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Tag;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sahbuilds.tag.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		B20000000000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/TagShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = TagShare/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Tag;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sahbuilds.tag.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -456,6 +629,15 @@
 			buildConfigurations = (
 				B20000000000000000000005 /* Debug */,
 				B20000000000000000000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AC0000000000000000000004 /* Build configuration list for PBXNativeTarget "TagShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B20000000000000000000007 /* Debug */,
+				B20000000000000000000008 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -29,6 +29,9 @@ for it, --signed-in-as to open a screen signed in as a seeded person, or
                       http://localhost:<port> or http://127.0.0.1:<port>, and
                       DATABASE_URL and BETTER_AUTH_SECRET must be set to the
                       values that API runs with
+  --keep-signed-in    With --signed-in-as: keep the sign-in in the simulator's
+                      Keychain, as a real one is, so it outlasts the app and
+                      the share menu's Tag panel sees it
   --signed-out-tabs   Debug builds only: skip the sign-in gate so tabs show
                       while signed out, with their signed-out errors or empty
                       states
@@ -40,7 +43,7 @@ USAGE
 die() { echo "verify-ios: $*" >&2; exit 1; }
 
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-screen="" api="" device="iPhone 17 Pro" out="$repo/.build/verify-ios/out" settle=5 record=0 build=1 gate=1 person="" bearer=""
+screen="" api="" device="iPhone 17 Pro" out="$repo/.build/verify-ios/out" settle=5 record=0 build=1 gate=1 person="" bearer="" keep=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -51,6 +54,7 @@ while [[ $# -gt 0 ]]; do
     --wait) settle=${2:?}; shift 2 ;;
     --record) record=1; shift ;;
     --signed-in-as) person=${2:?}; shift 2 ;;
+    --keep-signed-in) keep=1; shift ;;
     --signed-out-tabs) gate=0; shift ;;
     --skip-build) build=0; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -111,6 +115,7 @@ print(urllib.parse.quote(f"{session}.{base64.b64encode(digest).decode()}", safe=
   die "the API at $api answered $status to the new session: DATABASE_URL and BETTER_AUTH_SECRET must be the values it runs with"
 }
 
+[[ $keep -eq 0 || -n "$person" ]] || die "--keep-signed-in needs --signed-in-as"
 if [[ -n "$person" ]]; then
   require_local_sign_in
   start_session
@@ -174,8 +179,10 @@ fi
 echo "API: $api"
 launch_args=(-apiBaseURL "$api")
 [[ $gate -eq 1 ]] || launch_args+=(-skipSignInGate YES)
-handoff="$(xcrun simctl get_app_container "$udid" "$bundle_id" data)/tmp/verify-ios-session"
-rm -f "$handoff"
+handoffs="$(xcrun simctl get_app_container "$udid" "$bundle_id" data)/tmp"
+rm -f "$handoffs/verify-ios-session" "$handoffs/verify-ios-kept-session"
+handoff="$handoffs/verify-ios-session"
+[[ $keep -eq 0 ]] || handoff="$handoffs/verify-ios-kept-session"
 if [[ -n "$person" ]]; then
   echo "Signed in as: $person"
   mkdir -p "$(dirname "$handoff")"

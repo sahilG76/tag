@@ -8,6 +8,7 @@ struct TagApp: App {
     init() {
         Monitoring.start()
         Analytics.start()
+        KeychainTokenStore.shareExistingSessions()
         let api = APIStore()
         StoredCookies.removeAPICookies(for: api.environment)
         let session = SessionModel(backend: APISessionBackend(api: api))
@@ -22,6 +23,9 @@ struct TagApp: App {
                 .environment(api)
                 .environment(session)
                 .onOpenURL { GoogleSignInProvider.handle($0) }
+                #if DEBUG
+                .onChange(of: api.environment, initial: true) { api.environment.shareWithExtension() }
+                #endif
         }
     }
 }

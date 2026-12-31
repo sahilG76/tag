@@ -7,6 +7,8 @@ export const rankingConfig = {
     eventWeights: { board: 1, skip: 0.6, friendBoard: 0.8, untag: -0.5 },
     /** Share of `w_event` the product's brand gets. */
     brandFactor: 0.5,
+    /** What "Suggest less like this" adds for each of the product's labels, by kind, and its brand. */
+    suggestLess: { style: -0.6, category: -0.15, brand: -0.4 },
     /** Days for a stored score to halve. */
     halfLifeDays: 45,
   },

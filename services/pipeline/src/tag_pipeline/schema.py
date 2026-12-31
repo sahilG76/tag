@@ -89,6 +89,15 @@ class Friendships(BaseModel):
     created_at: datetime
 
 
+class HiddenProducts(BaseModel):
+    """A row of `hidden_products`."""
+
+    user_id: UUID
+    product_id: UUID
+    taste: JsonValue
+    created_at: datetime
+
+
 class ImportRuns(BaseModel):
     """A row of `import_runs`."""
 

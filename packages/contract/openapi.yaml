@@ -1863,7 +1863,7 @@ paths:
       description: One feed ranked for the viewer, up to 300 products. Without
         `cursor` it ranks again, as on pull to refresh. With one it continues
         that ranking, which lasts 30 minutes. Never has products the viewer
-        tagged or that are unavailable. Rate-limited per user.
+        tagged or hid, or that are unavailable. Rate-limited per user.
       operationId: getExplore
       parameters:
         - description: "`nextCursor` from the previous page."
@@ -1923,6 +1923,97 @@ paths:
       security:
         - bearerAuth: []
       summary: The Explore feed
+      tags:
+        - explore
+  /v1/explore/hidden/{productId}:
+    delete:
+      description: Lets the product back into the viewer's Explore and gives back the
+        taste that hiding it took. Does nothing when it isn't hidden.
+      operationId: unhideProduct
+      parameters:
+        - in: path
+          name: productId
+          required: true
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "204":
+          description: The product isn't hidden.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Undo Suggest less like this
+      tags:
+        - explore
+    put:
+      description: Hides the product from the viewer's Explore, an open feed included,
+        and lowers their taste for its styles and brand, and less so its
+        category. Repeating it changes nothing. Search still finds the product.
+        Only the viewer knows.
+      operationId: hideProduct
+      parameters:
+        - in: path
+          name: productId
+          required: true
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "204":
+          description: The product is hidden.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadRequest"
+          description: A malformed X-App-Version header, or a request that fails the
+            route's schema.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unauthorized"
+          description: "No valid session: sign in again."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotFound"
+          description: No product has this id.
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlreadyTagged"
+          description: The viewer has tagged this product, so it isn't in their Explore.
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeRequired"
+          description: The app is older than the minimum supported version and must update.
+      security:
+        - bearerAuth: []
+      summary: Suggest less like this
       tags:
         - explore
   /v1/feed:
@@ -3418,7 +3509,7 @@ paths:
       description: "Saves the product to the viewer's Tags and appends it to each
         picked board. With no boards it is Skip: saved privately to Tags only.
         The price at save is read from the product. One Tag per person per
-        product."
+        product. A product hidden from Explore no longer is."
       operationId: postTag
       requestBody:
         content:

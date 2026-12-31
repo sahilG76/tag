@@ -140,6 +140,10 @@ async function giveEverything(user: Account, friend: Account) {
     .insertInto("feed_snapshots")
     .values({ user_id: user.id, product_ids: productIds })
     .execute();
+  await db
+    .insertInto("hidden_products")
+    .values({ user_id: user.id, product_id: productIds[0] ?? "", taste: JSON.stringify([]) })
+    .execute();
   return { boardId: board.id, tagIds: tags.map((tag) => tag.id) };
 }
 

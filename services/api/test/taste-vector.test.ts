@@ -86,6 +86,7 @@ describe("taste vector", () => {
   async function clearUserData() {
     await db.deleteFrom("boards").where("owner_id", "=", userId).execute();
     await db.deleteFrom("tags").where("user_id", "=", userId).execute();
+    await db.deleteFrom("hidden_products").where("user_id", "=", userId).execute();
     await db.deleteFrom("user_taste").where("user_id", "=", userId).execute();
   }
 
@@ -212,6 +213,98 @@ describe("taste vector", () => {
     await call("DELETE", `/boards/${board}/items/${id}`);
     await call("POST", `/boards/${board}/items`, { tagIds: [id] });
     await expectCoatEvents(0.6);
+  });
+
+  describe("Suggest less like this", () => {
+    const hide = async (id: string) =>
+      expect((await call("PUT", `/explore/hidden/${id}`)).status).toBe(204);
+    const undo = async (id: string) =>
+      expect((await call("DELETE", `/explore/hidden/${id}`)).status).toBe(204);
+    const hidden = async () =>
+      (
+        await db
+          .selectFrom("hidden_products")
+          .select("product_id")
+          .where("user_id", "=", userId)
+          .execute()
+      ).map((row) => row.product_id);
+    const age = async (days: number) => {
+      const back = sql.lit(days * 24);
+      await sql`update user_taste set updated_at = updated_at - make_interval(hours => ${back}) where user_id = ${userId}`.execute(
+        db,
+      );
+      await sql`update hidden_products set created_at = created_at - make_interval(hours => ${back}) where user_id = ${userId}`.execute(
+        db,
+      );
+    };
+
+    it("lowers the styles and brand, and the category less, once when repeated", async () => {
+      await Promise.all([hide(coat), hide(coat)]);
+      await hide(coat);
+      const now = await scores();
+      expect(now[`label:${minimal}`]).toBeCloseTo(-0.6 * 0.8, 4);
+      expect(now[`label:${coats}`]).toBeCloseTo(-0.15 * 0.5, 4);
+      expect(now["brand:acne studios"]).toBeCloseTo(-0.4, 4);
+      expect(await hidden()).toEqual([coat]);
+    });
+
+    it("adds up over products of one style", async () => {
+      await Promise.all(westernIds.map(hide));
+      const now = await scores();
+      expect(now[`label:${western}`]).toBeCloseTo(5 * -0.6 * 0.9, 4);
+      expect(now["brand:acne studios"]).toBeCloseTo(5 * -0.4, 4);
+    });
+
+    it("fades by half in 45 days", async () => {
+      const [first, second] = westernIds as [string, string];
+      await hide(first);
+      await age(45);
+      await hide(second);
+      expect((await scores())[`label:${western}`]).toBeCloseTo(-0.6 * 0.9 * 1.5, 4);
+    });
+
+    it("keeps a picked category well above zero after one hide", async () => {
+      await seed(coats, 1);
+      await hide(coat);
+      expect((await topTaste(db, userId, "label", 5)).map((entry) => entry.dimId)).toEqual([coats]);
+      expect((await scores())[`label:${coats}`]).toBeGreaterThan(0.9);
+    });
+
+    it("gives back exactly what it took on Undo, once, also after other changes and time", async () => {
+      await seed(minimal, 1);
+      await undo(coat);
+      expect(await scores()).toEqual({ [`label:${minimal}`]: 1 });
+
+      await hide(coat);
+      await tag(unbranded);
+      await age(45);
+      await Promise.all([undo(coat), undo(coat)]);
+
+      const now = await scores();
+      expect(now[`label:${minimal}`]).toBeCloseTo((1 + 0.6) / 2, 4);
+      expect(now[`label:${coats}`]).toBeCloseTo(0, 4);
+      expect(now["brand:acne studios"]).toBeCloseTo(0, 4);
+      expect(await hidden()).toEqual([]);
+    });
+
+    it("is undone by tagging the product, and refused while it is tagged", async () => {
+      await hide(coat);
+      const id = await tag(coat);
+      await expectCoatEvents(0.6);
+      expect(await hidden()).toEqual([]);
+
+      const refused = await call("PUT", `/explore/hidden/${coat}`);
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toEqual({ error: "already_tagged", tagId: id });
+      await expectCoatEvents(0.6);
+    });
+
+    it("answers 404 for an unknown product and 401 without a session", async () => {
+      const path = `/explore/hidden/${randomUUID()}`;
+      expect((await call("PUT", path)).status).toBe(404);
+      expect((await app.request(`/v1${path}`, { method: "PUT" })).status).toBe(401);
+      expect((await app.request(`/v1${path}`, { method: "DELETE" })).status).toBe(401);
+    });
   });
 
   it("moves labels only when the product has no brand", async () => {

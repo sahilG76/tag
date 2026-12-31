@@ -155,12 +155,36 @@ export interface paths {
         };
         /**
          * The Explore feed
-         * @description One feed ranked for the viewer, up to 300 products. Without `cursor` it ranks again, as on pull to refresh. With one it continues that ranking, which lasts 30 minutes. Never has products the viewer tagged or that are unavailable. Rate-limited per user.
+         * @description One feed ranked for the viewer, up to 300 products. Without `cursor` it ranks again, as on pull to refresh. With one it continues that ranking, which lasts 30 minutes. Never has products the viewer tagged or hid, or that are unavailable. Rate-limited per user.
          */
         get: operations["getExplore"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/explore/hidden/{productId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Suggest less like this
+         * @description Hides the product from the viewer's Explore, an open feed included, and lowers their taste for its styles and brand, and less so its category. Repeating it changes nothing. Search still finds the product. Only the viewer knows.
+         */
+        put: operations["hideProduct"];
+        post?: never;
+        /**
+         * Undo Suggest less like this
+         * @description Lets the product back into the viewer's Explore and gives back the taste that hiding it took. Does nothing when it isn't hidden.
+         */
+        delete: operations["unhideProduct"];
         options?: never;
         head?: never;
         patch?: never;
@@ -652,7 +676,7 @@ export interface paths {
         put?: never;
         /**
          * Tag a product from the save sheet
-         * @description Saves the product to the viewer's Tags and appends it to each picked board. With no boards it is Skip: saved privately to Tags only. The price at save is read from the product. One Tag per person per product.
+         * @description Saves the product to the viewer's Tags and appends it to each picked board. With no boards it is Skip: saved privately to Tags only. The price at save is read from the product. One Tag per person per product. A product hidden from Explore no longer is.
          */
         post: operations["postTag"];
         delete?: never;
@@ -2041,6 +2065,118 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+        };
+    };
+    hideProduct: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The product is hidden. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description No product has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description The viewer has tagged this product, so it isn't in their Explore. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlreadyTagged"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+        };
+    };
+    unhideProduct: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The product isn't hidden. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
                 };
             };
         };

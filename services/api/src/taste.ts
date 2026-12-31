@@ -54,7 +54,7 @@ export function brandKey(): RawBuilder<string> {
  * @param since - When the score was set.
  * @returns The expression: 1 at that time, 0.5 one half-life later.
  */
-function decay(since: Expression<Date>): RawBuilder<number> {
+export function decay(since: Expression<Date>): RawBuilder<number> {
   return sql<number>`power(0.5, extract(epoch from now() - ${since})::float8 / 86400 / ${sql.lit(taste.halfLifeDays)})`;
 }
 

@@ -90,9 +90,11 @@ private final class FakeBackend: BoardsBackend {
         return try await onBoards(sort)
     }
 
-    func createBoard(name: String) async throws -> BoardSummary {
-        record("create \(name)")
-        return try await onCreate(name)
+    func createBoard(name: String, visibility: BoardVisibility) async throws -> BoardSummary {
+        record("create \(name) \(visibility.rawValue)")
+        var board = try await onCreate(name)
+        board.visibility = visibility
+        return board
     }
 
     func rename(_ boardID: String, to name: String) async throws -> BoardSummary {
@@ -945,7 +947,7 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
         backend.onCreate = { _ in throw Failed() }
         let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
 
-        let created = await model.create(name: "Spring trip")
+        let created = await model.create(name: "Spring trip", visibility: .private)
 
         #expect(created == nil)
         #expect(model.boards.isEmpty)
@@ -1069,7 +1071,7 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
         }
         let fetch = Task { await model.load() }
         await eventually { backend.calls("boards").count == 2 }
-        let created = await model.create(name: "Spring trip")!
+        let created = await model.create(name: "Spring trip", visibility: .private)!
 
         #expect(await model.delete(created))
         gate.open()
@@ -1084,10 +1086,29 @@ private let noPrompt = SharePrompt(accountID: nil, defaults: isolatedDefaults())
         let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
         await model.load()
 
-        let created = await model.create(name: "Spring trip")
+        let created = await model.create(name: "Spring trip", visibility: .private)
 
         #expect(created?.name == "Spring trip")
         #expect(model.boards.first?.name == "Spring trip")
+    }
+
+    @Test(arguments: BoardVisibility.allCases)
+    func aNewBoardIsCreatedWithThePickedVisibilityInOneCall(visibility: BoardVisibility) async {
+        let backend = FakeBackend()
+        let model = BoardsModel(backend: backend, defaults: isolatedDefaults())
+
+        let created = await model.create(name: "Spring trip", visibility: visibility)
+
+        #expect(created?.visibility == visibility)
+        #expect(model.boards.first?.visibility == visibility)
+        #expect(backend.calls("create") == ["create Spring trip \(visibility.rawValue)"])
+        #expect(backend.calls("visibility").isEmpty)
+    }
+
+    @Test func theChoiceSaysWhoCanSeeTheBoard() {
+        #expect(BoardVisibility.allCases.map(\.cardLabel) == ["Private", "Friends"])
+        #expect(BoardVisibility.private.choiceCaption == "Only you can see it. You can change this anytime.")
+        #expect(BoardVisibility.friends.choiceCaption == "Your friends can see it. You can change this anytime.")
     }
 }
 

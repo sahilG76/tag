@@ -311,18 +311,19 @@ final class TagStore {
         enqueueSave(request, boards: boards) { nil }
     }
 
-    /// Creates a private board and saves the open sheet's Tag onto it and the other picked boards.
+    /// Creates a board and saves the open sheet's Tag onto it and the other picked boards.
     ///
     /// - Parameters:
     ///   - name: The new board's name.
+    ///   - visibility: Who can see the new board.
     ///   - boards: The other picked boards.
-    func saveToNewBoard(named name: String, with boards: [BoardSummary]) {
+    func saveToNewBoard(named name: String, visibility: BoardVisibility, with boards: [BoardSummary]) {
         guard let request = close() else { return }
         let backend = backend
         var created: BoardSummary?
         enqueueSave(request, boards: boards) { [weak self] in
             if let created { return self?.boards.wasDeleted(created.id) == true ? nil : created }
-            let board = try await backend.createBoard(name: name)
+            let board = try await backend.createBoard(name: name, visibility: visibility)
             created = board
             self?.boardCreated(board)
             return board
@@ -346,13 +347,13 @@ final class TagStore {
     ///
     /// - Parameters:
     ///   - boards: The names of the boards it was saved to; empty for none.
-    ///   - newBoard: Whether the last of `boards` was just created.
+    ///   - newBoard: Who can see the last of `boards`, when it was just created.
     /// - Returns: e.g. `Tagged to Summer linen`, `Tagged to 2 boards` or `Saved to your Tags · private`.
-    static func savedMessage(boards: [String], newBoard: Bool) -> String {
-        switch boards.count {
-        case 0: skippedMessage
-        case 1 where newBoard: "Tagged to \(boards[0]) (new, private)"
-        case 1: "Tagged to \(boards[0])"
+    static func savedMessage(boards: [String], newBoard: BoardVisibility?) -> String {
+        switch (boards.count, newBoard) {
+        case (0, _): skippedMessage
+        case (1, let visibility?): "Tagged to \(boards[0]) (new, \(visibility.headerLabel))"
+        case (1, nil): "Tagged to \(boards[0])"
         default: "Tagged to \(boards.count) boards"
         }
     }
@@ -414,7 +415,7 @@ final class TagStore {
             if request.mode == .new {
                 Analytics.capture(.tagSaved, properties: ["source": request.source.rawValue, "boards": ids.count])
             }
-            let message = Self.savedMessage(boards: remaining.map(\.name), newBoard: created != nil)
+            let message = Self.savedMessage(boards: remaining.map(\.name), newBoard: created?.visibility)
             show(Toast(message: message, kind: .success, retry: nil))
             revision += 1
             await boards.load()

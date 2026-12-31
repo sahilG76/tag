@@ -1,14 +1,15 @@
 import DesignTokens
 import SwiftUI
 
-/// The Name board sheet: name a new board, which starts private. The sheet grows with its text, and scrolls when that is
+/// The Name board sheet: name a new board and pick who can see it, Private at first. The sheet grows with its text, and scrolls when that is
 /// taller than the screen.
 struct NameBoardSheet: View {
     /// Creates the board; returns whether it was made, closing the sheet when it was.
-    let create: (String) async -> Bool
+    let create: (String, BoardVisibility) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
+    @State private var visibility = BoardVisibility.private
     @State private var creating = false
     @State private var failed = false
     @State private var contentHeight = Self.minHeight
@@ -75,14 +76,11 @@ struct NameBoardSheet: View {
                 .frame(minHeight: 52)
                 .background(Theme.colors.ground, in: .rect(cornerRadius: Theme.Radius.md))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.colors.text, lineWidth: 1.5))
+            BoardVisibilityPicker(selection: $visibility)
             if failed {
                 Text("Couldn't create the board — try again")
                     .font(Theme.Typography.caption.font)
                     .foregroundStyle(Theme.colors.redText)
-            } else {
-                Text("Starts private. Switch it to friends whenever you're ready.")
-                    .font(Theme.Typography.caption.font)
-                    .foregroundStyle(Theme.colors.muted)
             }
             Button(action: submit) {
                 Group {
@@ -113,7 +111,7 @@ struct NameBoardSheet: View {
         guard !trimmed.isEmpty, !creating else { return }
         creating = true
         Task {
-            if await create(trimmed) {
+            if await create(trimmed, visibility) {
                 dismiss()
             } else {
                 creating = false

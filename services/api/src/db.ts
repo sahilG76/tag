@@ -7,9 +7,51 @@ import {
   PostgresQueryCompiler,
 } from "kysely";
 import pg from "pg";
-import type { Database } from "./schema.js";
+import type { ProductImages, Products, Database as Schema, Sources } from "./schema.js";
 
-export type { Database };
+type HiddenWithBrand = "url" | "image_key" | "image_w" | "image_h" | "blurhash";
+
+type SharedWithProducts =
+  | "id"
+  | "title"
+  | "brand"
+  | "store_name"
+  | "handle"
+  | "price_cents"
+  | "currency"
+  | "department"
+  | "fit_note"
+  | "colors"
+  | "label_ids"
+  | "first_seen_at"
+  | "refreshed_at"
+  | "search"
+  | "search_text"
+  | "availability"
+  | "listed";
+
+/**
+ * A product as the app may show it, from the `catalog_products` view. While its brand is hidden it
+ * is unlisted and unavailable, with no photo and no store URL.
+ */
+export type CatalogProducts = Pick<Products, SharedWithProducts> & {
+  [Column in HiddenWithBrand]: Products[Column] | null;
+} & {
+  source_kind: Sources["kind"];
+  /** Whether the product's brand is hidden from the whole app. */
+  brand_hidden: boolean;
+  /** Whether search and Explore may show it: listed, available and with its main photo ready. */
+  showable: boolean;
+};
+
+/**
+ * The tables and views the API may query. Products are read only through `catalog_products` and
+ * `catalog_product_images`, which apply hidden brands, so the tables under them are left out.
+ */
+export type Database = Omit<Schema, "products" | "product_images" | "sources"> & {
+  catalog_products: CatalogProducts;
+  catalog_product_images: ProductImages;
+};
 
 /** The Kysely handle the API uses for every query. */
 export type Db = Kysely<Database>;

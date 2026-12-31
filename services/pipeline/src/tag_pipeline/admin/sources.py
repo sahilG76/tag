@@ -1,4 +1,4 @@
-"""The curated brand list in `sources`: add, pause, permission notes, and queuing an import."""
+"""The curated brand list in `sources`: add, pause, hide, permission notes, and queuing an import."""
 
 from typing import Literal
 from urllib.parse import urlsplit
@@ -9,7 +9,7 @@ from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, JsonValue, field_validator, model_validator
 
-from tag_pipeline import jobs
+from tag_pipeline import hidden_images, jobs
 from tag_pipeline.schema import Sources
 
 IMPORT_JOB_KIND = "import_source"
@@ -44,6 +44,10 @@ def bare_domain(value: str) -> str:
     if "." not in host:
         raise ValueError("Domain must look like brand.com")
     return host.removeprefix("www.")
+
+
+class SourceHiddenError(RuntimeError):
+    """A hidden source cannot be imported."""
 
 
 class NewSource(BaseModel):
@@ -103,6 +107,19 @@ def list_sources(conn: Connection) -> list[Sources]:
         return cur.execute("select * from sources order by lower(name), id").fetchall()
 
 
+def badges(source: Sources) -> str:
+    """The source's state as Streamlit badges, for the pages that list sources.
+
+    Args:
+        source: The source.
+
+    Returns:
+        Markdown: Active or Paused, and Hidden when the brand is hidden.
+    """
+    status = ":orange-badge[Paused]" if source.status == "paused" else ":green-badge[Active]"
+    return f"{status} :red-badge[Hidden]" if source.hidden_at else status
+
+
 def add_source(conn: Connection, source: NewSource) -> Sources:
     """Add an active source, unless one with the same domain exists.
 
@@ -146,6 +163,31 @@ def set_status(conn: Connection, source_id: UUID, status: Literal["active", "pau
         raise SourceNotFoundError(source_id)
 
 
+def set_hidden(conn: Connection, source_id: UUID, *, hidden: bool) -> None:
+    """Hide a brand from the whole app, or show it again, and queue the update of its photos.
+
+    Only `sources.hidden_at` changes, so showing it again brings back exactly what showed before. The
+    `catalog_products` view applies it to everything the API reads. A hidden source is not imported, refreshed or
+    labeled, whatever its status.
+
+    Args:
+        conn: Database connection in autocommit mode.
+        source_id: The source.
+        hidden: Whether to hide it.
+
+    Raises:
+        SourceNotFoundError: No source has that id.
+    """
+    with conn.transaction():
+        updated = conn.execute(
+            "update sources set hidden_at = case when %s then coalesce(hidden_at, now()) end where id = %s",
+            (hidden, source_id),
+        ).rowcount
+        if updated != 1:
+            raise SourceNotFoundError(source_id)
+        jobs.enqueue(conn, hidden_images.JOB_KIND)
+
+
 def set_permission_note(conn: Connection, source_id: UUID, note: str) -> None:
     """Replace a source's permission note. A blank note clears it.
 
@@ -175,13 +217,17 @@ def import_now(conn: Connection, source_id: UUID) -> UUID | None:
     Raises:
         SourceNotFoundError: No source has that id.
         SourcePausedError: The source is paused.
+        SourceHiddenError: The source is hidden.
     """
     payload: dict[str, JsonValue] = {"source_id": str(source_id)}
     with conn.transaction():
-        status = conn.execute("select status from sources where id = %s for update", (source_id,)).fetchone()
-        if status is None:
+        row = conn.execute("select status, hidden_at from sources where id = %s for update", (source_id,)).fetchone()
+        if row is None:
             raise SourceNotFoundError(source_id)
-        if status[0] == "paused":
+        status, hidden_at = row
+        if hidden_at is not None:
+            raise SourceHiddenError(source_id)
+        if status == "paused":
             raise SourcePausedError(source_id)
         pending = conn.execute(
             """

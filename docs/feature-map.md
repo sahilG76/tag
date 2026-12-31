@@ -52,7 +52,7 @@ flowchart TB
   end
 
   subgraph planned["Planned: Send to Tag"]
-    paste["Add from a link"]
+    paste["Add a Tag"]
     share["Share to Tag<br/>(iPhone share menu)"]
   end
 
@@ -89,7 +89,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile** (`App/Ro
 | Verify code | The SMS code. Not counted in the steps | **Not built yet** |
 | Pick your taste | Step 2 of 3: 5+ style and category picks, optional "What do you usually browse?" | `Onboarding/PickTasteView.swift` |
 | Add friends | Step 3 of 3: username search. Not built yet: contacts, invite link | `Onboarding/AddFriendsView.swift` |
-| Empty profile | Boards with nothing saved, where onboarding lands someone with no friends yet: start a board or browse Explore | `Profile/ProfileView.swift` |
+| Empty profile | Boards with nothing saved, where onboarding lands someone with no friends yet: start a board or browse Explore. Not built yet: Add a Tag from a link, under Start a board | `Profile/ProfileView.swift` |
 
 ### Friends tab (spec §4.6)
 
@@ -127,7 +127,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile** (`App/Ro
 | Edit profile | Opened by your photo and name: photo, name, username, pronouns | `EditProfile/EditProfileView.swift` |
 | Settings | Your style, sign out, delete account. Debug builds add API environment (`Dev/DevEnvironmentView.swift`) | `Settings/SettingsView.swift` |
 | Your style | Your picks from Pick your taste, to change later. Opens from Settings | `EditProfile/YourStyleView.swift` |
-| Add from a link | Paste a store's product link to save it. Opens from the + in the header of your own Profile tab ([Send to Tag](adr/0001-send-to-tag.md)) | **Not built yet** |
+| Add a Tag | Paste a store's product link to save it. Opens from the + in the header of your own Profile tab, which becomes a menu: Add a Tag first, then New board on Boards or Find in Explore on Tags. Also opens from the Empty profile ([Send to Tag](adr/0001-send-to-tag.md)) | **Not built yet** |
 
 ### Shared across tabs
 
@@ -136,7 +136,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile** (`App/Ro
 | Move and Scale | Opens on a photo picked in Make your profile or Edit profile: drag, pinch or double-tap to choose the part inside the circle, then Choose or Cancel | `Shared/MoveAndScaleView.swift` |
 | Product card | The card on Explore, search and friend board grids: photo, title, price · store, Tag button. Compact shows only the photo and button. Boards and Tags use their own version (`Profile/SavedTagCardView.swift`) | `Shared/ProductCardView.swift` |
 | Save sheet | Opened by the Tag button: pick boards, + New board, Skip, Remove from my Tags | `Tagging/SaveSheet.swift` |
-| Tag detail | Full product view: photos, price, department, fit note, View at [store], style label once saved. From a friend it also says whose board it came from (`Friends/FriendTagDetailView.swift`) | `Shared/TagDetailView.swift` |
+| Tag detail | Full product view: photos, price, department, fit note, View at [store], style label once saved. For a hidden brand: no photos, "No longer available", and no View at [store]. From a friend it also says whose board it came from (`Friends/FriendTagDetailView.swift`) | `Shared/TagDetailView.swift` |
 | Store page | The product at its store, in a browser inside the app. Opens from View at [store] | `Shared/SafariView.swift` |
 | Board preview | What a non-friend sees from a shared board link: name and owner, add-friend prompt | **Not built yet** |
 | Share to Tag | Tag in the iPhone share menu: send a product page from another app ([Send to Tag](adr/0001-send-to-tag.md)) | **Not built yet** |
@@ -159,7 +159,7 @@ Paths are under `services/pipeline/src/tag_pipeline/admin/`. It opens on Sources
 
 | Page | What it is | Code |
 |---|---|---|
-| Sources | The brand list: add, pause, permission note, import now | `sources_page.py` |
+| Sources | The brand list: add, pause, hide or show a brand in the whole app, permission note, import now | `sources_page.py` |
 | Bulk add | On Sources: paste up to 100 domains; each working Shopify store is added and its import queued. Production only | `sources_page.py`, `bulk_add.py` |
 | Import health | Last runs, failures, validation rate | `import_health_page.py` |
 | Labeling | Products labeled and cost per month, how many are waiting, and why it stopped | `labeling_page.py` |

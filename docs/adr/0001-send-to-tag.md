@@ -1,6 +1,6 @@
 # 0001: Send to Tag
 
-**Status:** proposed, 2026-12-31 · [SAH-169](https://linear.app/sahbuilds/issue/SAH-169)
+**Status:** accepted, 2026-12-31 · [SAH-169](https://linear.app/sahbuilds/issue/SAH-169)
 
 ## Problem
 
@@ -24,14 +24,14 @@ The API records the send and queues a `read_link` job. The worker reads the stor
 
 ### Where it fits
 
-White boxes and plain arrows exist today. Purple boxes and arrows are new. Add from a link opens from the + in the header of your own Profile tab.
+White boxes and plain arrows exist today. Purple boxes and arrows are new. Add a Tag opens from the + in the header of your own Profile tab.
 
 ```mermaid
 flowchart TB
   subgraph phone["iPhone app"]
     direction LR
     share["Share to Tag<br/>(share menu)"]
-    paste["Add from a link"]
+    paste["Add a Tag"]
     boards["Your own<br/>Profile tab"]
     browse["Explore, Search,<br/>Friends feed,<br/>Friend board"]
     detail["Tag detail"]
@@ -186,7 +186,7 @@ The step that starts a brand counts and starts it in one locked transaction, so 
 
 **Reading a product.** The importer's format comes from `/products/<handle>.json`, and stock from `/products/<handle>.js`, because the first has no availability ([pipeline README](../../services/pipeline/README.md)). Both go through the importer's own `normalize` ([shopify.py](../../services/pipeline/src/tag_pipeline/shopify.py#L408)), so the next import should see the same product and not pay to label it twice. A price or photo that fails the importer's checks is never shown.
 
-**Speed.** `read_link` gets its own worker loop, so a slow store can't hold up refreshes or profile photos, and gives up after 20 seconds. It doesn't retry by itself: the person is waiting and has Try again. It copies the product's photos itself, since photos are otherwise only copied at night ([cron.py](../../services/pipeline/src/tag_pipeline/cron.py#L38-L43)).
+**Speed.** `read_link` gets its own worker loop, so a slow store can't hold up refreshes or profile photos, and gives up after 20 seconds. It doesn't retry by itself: the person is waiting and has Try again. It copies the product's photos itself, since photos are otherwise only copied at night ([cron.py](../../services/pipeline/src/tag_pipeline/cron.py#L38-L44)).
 
 **Blocked by stores.** The phone does not read pages in this version, for the reason under option C. We record every refusal. If refusals turn out to be common, a phone-read product could be shown only to the person who sent it.
 
@@ -220,22 +220,22 @@ They run once per new store, before anything is added. Existing sources skip the
 
 ## Consequences
 
-- Sent products and brands appear for everyone, unreviewed. Hiding a brand ([SAH-167](https://linear.app/sahbuilds/issue/SAH-167)) has to ship first.
+- Sent products and brands appear for everyone, unreviewed. Hiding a brand ([SAH-167](https://linear.app/sahbuilds/issue/SAH-167)) shipped first, so we can take one down.
 - Expect many "can't tell" answers early on. Sent stores shows how many.
 - A sent color opens the product's main photo, not that color.
 - Custom storefronts that hide Shopify's standard pages are turned away as not Shopify.
 - The three numbers we want to learn come from `sends`, `link_reads` and the Tag source `send`.
 - The specs in Linear need edits: the Product Spec lists "manual URL pasting" as out of scope, and Costs & Guardrails still says $5 for labeling.
 
-## Open questions for Sahil
+## Decided by Sahil
 
-1. **Is a US address, US dollars and a policy that treats US orders as domestic enough proof?** A US brand could still ship from abroad without saying so. *Recommend yes:* asking for more would block most stores.
-2. **Where does "Add from a link" live?** *Recommend* the + on Profile, which becomes a small menu: New board, Add from a link.
-3. **What happens if someone closes the share menu before the product is read?** *Recommend* that the menu waits and shows the board picker, and if closed early, Tag offers the product next time it opens. Nothing is saved without them.
-4. **Can people save something sold out?** *Recommend no,* as today, with a message saying so.
-5. **Is 30 sends a day per person right?** *Recommend yes;* it only stops abuse.
-6. **Do 3 brands a day still fit the $10 labeling budget?** They could use $8.10 of it, leaving about $2 for nightly imports. *Recommend keeping 3* and checking after two weeks. When credit runs out, sending still works and new products wait for labels.
-7. **Wording for the other messages.** Yours for non-Shopify stores is used as written. *Recommend:*
+1. **A US address, US dollars and a policy that treats US orders as domestic are enough proof.** A US brand could still ship from abroad without saying so, but asking for more would block most stores.
+2. **Add a Tag opens from the + on your own Profile.** The + opens a menu. Its first item is always Add a Tag, with the subtitle "Paste a link from a store". The second is New board on Boards, and Find in Explore on Tags. The empty profile also has "Add a Tag from a link" under Start a board.
+3. **The share menu waits while the product is read, then shows the board picker.** If it's closed early, Tag offers the product next time it opens. Nothing is saved without the person.
+4. **Something sold out can't be saved,** as today, and a message says so.
+5. **30 sends a day per person.** It only stops abuse.
+6. **3 new brands a day, checked again after two weeks.** They could use $8.10 of the $10 labeling budget, leaving about $2 for nightly imports. When credit runs out, sending still works and new products wait for labels.
+7. **Wording for the other messages.** Sahil's own wording for non-Shopify stores is used as written.
    - Duties: "We couldn't confirm that US orders from this store arrive without import duties, so we can't add it yet."
    - Down or busy: "This store isn't answering right now." with Try again.
    - Refused: "This store doesn't let Tag read its products."
@@ -257,13 +257,13 @@ No store was contacted for this record. To confirm in production, in issue 2 bel
 
 | # | Issue | Needs |
 |---|---|---|
-| 1 | Hide a brand everywhere (SAH-167, in progress) | — |
-| 2 | One safe client for every store request; save each store's shop id on import; record what `/meta.json` and the policy page return for stores we already have | — |
+| 1 | Hide a brand everywhere ([SAH-167](https://linear.app/sahbuilds/issue/SAH-167), done) | — |
+| 2 | [SAH-173](https://linear.app/sahbuilds/issue/SAH-173): one safe client for every store request; save each store's shop id on import; record what `/meta.json` and the policy page return for stores we already have | — |
 | 3 | `read_link`: tables, reading a product, outcomes, saved pages for tests | 2 |
 | 4 | Duties checks, their switch, and Sent stores in admin | 3 |
 | 5 | Sends in the API: record, daily limit, outcome, save source `send` | 3 |
-| 6 | Add from a link in the app | 5 |
+| 6 | Add a Tag in the app | 5 |
 | 7 | Brand import after a send, 3 a day | 4 |
-| 8 | Share to Tag: empty extension on Sahil's phone first, then the rest | 6 |
+| 8 | Share to Tag: empty extension on Sahil's phone first ([SAH-174](https://linear.app/sahbuilds/issue/SAH-174)), then the rest | 6 |
 
-1, 2 and the empty extension in 8 can start together. Sending stays off in production until 1, 4 and 7 are done.
+2 and the empty extension in 8 can run together. Sending stays off in production until 4 and 7 are done.

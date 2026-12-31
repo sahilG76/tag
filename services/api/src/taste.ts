@@ -129,7 +129,7 @@ export async function recordTasteEvent(
     where product_id = ${productId}
     union all
     select ${userId}::uuid, 'brand', ${brandDimId(sql.ref("brand"))}, ${weight} * ${sql.lit(taste.brandFactor)}
-    from products
+    from catalog_products as products
     where id = ${productId} and ${brandDimId(sql.ref("brand"))} is not null
     on conflict (user_id, dim, dim_id) do update
     set score = ${decayedScore()} + excluded.score, updated_at = now()

@@ -4,6 +4,7 @@ from collections.abc import Iterator, Sequence
 import httpx
 import pytest
 
+from tag_pipeline.hidden_images import LIST_KEY
 from tag_pipeline.img_proxy import ImageProxy
 
 KEY = f"p/{'a' * 64}/540.webp"
@@ -60,7 +61,25 @@ def test_ignores_query_strings(base: str, store: RecordingStore) -> None:
     response = httpx.get(f"{base}/{KEY}?w=9999&v=2")
 
     assert response.status_code == 200
-    assert store.reads == [KEY]
+    assert store.reads == [LIST_KEY, KEY]
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_a_hidden_brands_photo_is_a_briefly_cached_404(base: str, store: RecordingStore, method: str) -> None:
+    store.objects[LIST_KEY] = KEY.removesuffix("/540.webp").encode()
+
+    response = httpx.request(method, f"{base}/{KEY}")
+
+    assert response.status_code == 404
+    assert response.headers["Cache-Control"] == "public, max-age=60"
+    assert store.reads == [LIST_KEY]
+    assert httpx.get(f"{base}/{PHOTO}/240.webp").status_code == 200
+
+
+def test_the_list_of_hidden_photos_is_not_served(base: str, store: RecordingStore) -> None:
+    store.objects[LIST_KEY] = b""
+
+    assert httpx.get(f"{base}/{LIST_KEY}").status_code == 404
 
 
 def test_head_has_no_body(base: str) -> None:

@@ -13,6 +13,7 @@ from pydantic import TypeAdapter, ValidationError
 from tag_pipeline import (
     catalog_copy,
     catalog_load,
+    hidden_images,
     images,
     importer,
     labeling,
@@ -69,7 +70,7 @@ def sync_labels(conn: Connection, job: Jobs) -> None:
 
 
 def import_source(conn: Connection, job: Jobs) -> None:
-    """Import the source named by the payload's `source_id`, unless it is paused when the job runs.
+    """Import the source named by the payload's `source_id`, unless it is paused or hidden when the job runs.
 
     Args:
         conn: Database connection.
@@ -173,6 +174,21 @@ def prune_images(conn: Connection, job: Jobs) -> None:
     """
     deleted = images.prune(conn, S3Store(BucketSettings.from_env()))
     log.info("images: %d unused images deleted", deleted)
+
+
+def sync_hidden_images(conn: Connection, job: Jobs) -> None:
+    """Write the list of hidden brands' photos to the images bucket, for the `img` service.
+
+    Args:
+        conn: Database connection in autocommit mode.
+        job: The claimed job.
+    """
+    store = S3Store(BucketSettings.from_env())
+    with conn.transaction():
+        conn.execute("select pg_advisory_xact_lock(hashtext(%s))", (hidden_images.JOB_KIND,))
+        body = hidden_images.build_list(conn)
+        store.put(hidden_images.LIST_KEY, body, content_type="text/plain", cache_control="no-store")
+    log.info("images: %d photos of hidden brands blocked", len(body.split()))
 
 
 def resize_profile_photo(conn: Connection, job: Jobs) -> None:
@@ -299,10 +315,11 @@ HANDLERS: Mapping[str, Handler] = {
     labeling.POLL_JOB_KIND: _production_only(poll_label_batch),
     images.COPY_JOB_KIND: _production_only(copy_images),
     images.PRUNE_JOB_KIND: prune_images,
+    hidden_images.JOB_KIND: sync_hidden_images,
     profile_photos.JOB_KIND: resize_profile_photo,
     refresh.JOB_KIND: _production_only(refresh_product),
     catalog_copy.JOB_KIND: _production_only(save_catalog_copy),
     catalog_load.JOB_KIND: load_catalog_copy,
 }
 
-FIRST_KINDS: tuple[str, ...] = (profile_photos.JOB_KIND, refresh.JOB_KIND)
+FIRST_KINDS: tuple[str, ...] = (profile_photos.JOB_KIND, hidden_images.JOB_KIND, refresh.JOB_KIND)

@@ -161,11 +161,12 @@ def load(conn: Connection, product_id: UUID, unless_refreshed_since: datetime | 
 
     Raises:
         ProductNotFoundError: No product has the id.
-        NotRefreshableError: The source is paused or isn't Shopify, or the product has no handle.
+        NotRefreshableError: The source is paused, hidden or isn't Shopify, or the product has no handle.
     """
     row = conn.execute(
         """
-        select p.external_id, p.handle, p.refreshed_at, s.kind, s.status, s.domain
+        select p.external_id, p.handle, p.refreshed_at, s.kind,
+               case when s.hidden_at is null then s.status else 'hidden' end, s.domain
         from products p join sources s on s.id = p.source_id
         where p.id = %s
         """,

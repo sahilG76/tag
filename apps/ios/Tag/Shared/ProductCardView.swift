@@ -30,7 +30,7 @@ struct ProductCardView: View {
                     details
                     if hasQuickActions, !tags.isTagged(product) {
                         QuickActionsButton(product: product, color: Theme.colors.muted)
-                            .padding(.vertical, -6)
+                            .padding(.vertical, -8)
                             .padding(.leading, -4)
                             .padding(.trailing, -6)
                             .accessibilityHidden(true)

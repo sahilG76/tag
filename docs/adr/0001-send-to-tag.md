@@ -24,7 +24,7 @@ The API records the send and queues a `read_link` job. The worker reads the stor
 
 ### Where it fits
 
-White boxes and dark arrows exist today. Purple boxes and arrows are new.
+White boxes and plain arrows exist today. Purple boxes and arrows are new.
 
 ```mermaid
 flowchart TB

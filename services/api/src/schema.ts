@@ -270,6 +270,7 @@ export interface Sources {
   status: Generated<"active" | "paused">;
   permission_note: string | null;
   last_import_at: Timestamp | null;
+  hidden_at: Timestamp | null;
 }
 
 export interface StoredImages {

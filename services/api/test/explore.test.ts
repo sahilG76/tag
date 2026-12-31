@@ -6,7 +6,7 @@ import { FixedWindowLimiter } from "../src/rate-limit.js";
 import { IMPRESSION_BATCH_LIMIT } from "../src/routes/explore.js";
 import type { Timestamp } from "../src/schema.js";
 import { mockProviders, type ProviderMock, testApp } from "./auth.js";
-import { testDb } from "./db.js";
+import { asApi, testDb } from "./db.js";
 
 interface Page {
   requestId: string;
@@ -212,8 +212,9 @@ describe("Explore", () => {
       .transaction()
       .setIsolationLevel("repeatable read")
       .execute(async (trx) => {
-        const viewer = await loadViewer(trx, me.id);
-        return [await rankFeed(trx, viewer), await rankFeed(trx, await loadViewer(trx, me.id))];
+        const api = asApi(trx);
+        const viewer = await loadViewer(api, me.id);
+        return [await rankFeed(api, viewer), await rankFeed(api, await loadViewer(api, me.id))];
       });
     expect(second).toEqual(first);
     await explore();
@@ -539,7 +540,7 @@ describe("Explore", () => {
         await sql`insert into tags (user_id, product_id, source) select ${me.id}, id, 'explore' from products where listed and brand is distinct from 'Only Brand'`.execute(
           trx,
         );
-        const ranked = await rankFeed(trx, await loadViewer(trx, me.id));
+        const ranked = await rankFeed(asApi(trx), await loadViewer(asApi(trx), me.id));
         throw Object.assign(new Error("rollback"), { ranked });
       })
       .catch((error: { ranked?: string[] }) => error.ranked);

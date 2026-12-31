@@ -196,6 +196,7 @@ export function testApp(
       | "exploreLimiter"
       | "impressionsLimiter"
       | "devRoutes"
+      | "refreshProduct"
     >
   > = {},
 ) {

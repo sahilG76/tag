@@ -47,7 +47,7 @@ const getOutRoute = defineRoute({
       }),
     },
     404: {
-      description: "No product has this id, or its store URL is not https.",
+      description: "No product has this id, its brand is hidden, or its store URL is not https.",
       content: { "application/json": { schema: OutNotFoundSchema } },
     },
   },
@@ -79,11 +79,11 @@ export function outRoutes({ db, auth }: { db: Db; auth: Auth }) {
     const { productId } = c.req.valid("param");
     const surface = toSurface(c.req.valid("query").s);
     const product = await db
-      .selectFrom("products")
+      .selectFrom("catalog_products as products")
       .select("url")
       .where("id", "=", productId)
       .executeTakeFirst();
-    const location = product ? httpsUrl(product.url) : null;
+    const location = product?.url ? httpsUrl(product.url) : null;
     if (!location) return c.json({ error: "not_found" as const }, 404);
 
     try {

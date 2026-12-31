@@ -56,7 +56,7 @@ export async function findInProfile(db: Db, viewerId: string, q: string): Promis
   if (words.length === 0) return { tagIds: [], boardIds: [] };
   const [tags, boards] = await Promise.all([
     ownTags(db, viewerId)
-      .innerJoin("products", "products.id", "tags.product_id")
+      .innerJoin("catalog_products as products", "products.id", "tags.product_id")
       .select("tags.id")
       .where((eb) =>
         eb.and(

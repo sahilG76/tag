@@ -69,7 +69,7 @@ def _error(job: JobError) -> None:
 def _product_counts(counts: ProductCounts) -> None:
     shown, hidden, labeled = st.columns(3)
     shown.metric("Shown", f"{counts.shown:,}", help=f"At most {STORE_PRODUCT_CAP:,} per store, plus tagged products")
-    hidden.metric("Hidden", f"{counts.hidden:,}", help="Over the store cap, or failing validation")
+    hidden.metric("Hidden", f"{counts.hidden:,}", help="Over the store cap, failing validation, or of a hidden brand")
     labeled.metric("Labeled", f"{counts.labeled:,}", help="Shown products that have labels")
 
 
@@ -77,8 +77,7 @@ def _source(
     source: Sources, runs: Sequence[ImportRuns], errors: Sequence[JobError], counts: ProductCounts | None
 ) -> None:
     with st.container(border=True):
-        status = ":orange-badge[Paused]" if source.status == "paused" else ":green-badge[Active]"
-        st.markdown(f"**{source.name}** {status}")
+        st.markdown(f"**{source.name}** {sources.badges(source)}")
         if not runs:
             st.caption(f"{source.domain} · no import run yet")
         else:

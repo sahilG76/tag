@@ -5,7 +5,7 @@ import { rankingConfig } from "../src/ranking-config.js";
 import { tasteRoutes } from "../src/routes/taste.js";
 import { decayedScore, recordTasteEvent } from "../src/taste.js";
 import { mockProviders, type ProviderMock, testApp } from "./auth.js";
-import { testDb } from "./db.js";
+import { asApi, testDb } from "./db.js";
 
 const labelId = (n: number) => `01900000-0000-7000-8000-00000033${String(n).padStart(4, "0")}`;
 const s1 = labelId(1);
@@ -337,7 +337,7 @@ describe("taste routes", () => {
         ).score;
 
       const tagS2 = () =>
-        db.transaction().execute((trx) => recordTasteEvent(trx, userId, productId, "board"));
+        db.transaction().execute((trx) => recordTasteEvent(asApi(trx), userId, productId, "board"));
 
       beforeAll(async () => {
         await db

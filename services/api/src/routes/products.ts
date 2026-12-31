@@ -41,6 +41,9 @@ const ProductDetailSchema = ProductCardSchema.extend({
     description: "Path of the View at [store] link, relative to the API origin.",
     example: "/v1/out/01900000-0000-7000-8000-00000000e001?s=detail",
   }),
+  hasStoreLink: z.boolean().openapi({
+    description: "False when the store must not be linked, so `outPath` answers 404.",
+  }),
   styleLabel: StyleLabelSchema.nullable().openapi({
     description:
       "The product's highest-weight visible style label. Null unless the viewer has tagged it.",
@@ -54,7 +57,7 @@ const getProductRoute = defineRoute({
   tags: ["products"],
   summary: "Get a product for Tag detail",
   description:
-    "Unlisted products stay readable, so existing Tags keep working. With a session, `tagged` and `styleLabel` are for the viewer; without one, both are empty. A Shopify product not refreshed in the last hour is refreshed from its store first, waiting at most 1.5 s; past that the stored data is returned and the refresh finishes in the background. Served only outside production until the signed-in product endpoints replace it.",
+    "Unlisted products stay readable, so existing Tags keep working. A product of a hidden brand is unavailable, with no photos and no store link. With a session, `tagged` and `styleLabel` are for the viewer; without one, both are empty. A Shopify product not refreshed in the last hour is refreshed from its store first, waiting at most 1.5 s; past that the stored data is returned and the refresh finishes in the background. Served only outside production until the signed-in product endpoints replace it.",
   security: [...sessionSecurity, {}],
   request: {
     params: z.object({
@@ -115,28 +118,28 @@ export function productRoutes({ db, auth, refreshProduct = null }: ProductRoutes
   return router.openapi(getProductRoute, async (c) => {
     const { id } = c.req.valid("param");
     const state = await db
-      .selectFrom("products")
-      .innerJoin("sources", "sources.id", "products.source_id")
+      .selectFrom("catalog_products as products")
       .select([
         "products.id",
         "products.refreshed_at as refreshedAt",
         "products.handle",
-        "sources.kind as sourceKind",
+        "products.source_kind as sourceKind",
+        "products.brand_hidden as brandHidden",
       ])
       .where("products.id", "=", id)
       .executeTakeFirst();
     if (!state) return c.json({ error: "not_found" as const }, 404);
-    await refreshIfStale(db, refreshProduct, state);
+    if (!state.brandHidden) await refreshIfStale(db, refreshProduct, state);
 
     const row = await db
-      .selectFrom("products")
-      .select([...productCardColumns, "department", "fit_note"])
+      .selectFrom("catalog_products as products")
+      .select([...productCardColumns, "department", "fit_note", "url"])
       .where("id", "=", id)
       .executeTakeFirst();
     if (!row) return c.json({ error: "not_found" as const }, 404);
 
     const extraImages = await db
-      .selectFrom("product_images")
+      .selectFrom("catalog_product_images as product_images")
       .select(["key", "w", "h"])
       .where("product_id", "=", id)
       .orderBy("position")
@@ -155,6 +158,7 @@ export function productRoutes({ db, auth, refreshProduct = null }: ProductRoutes
         department: row.department,
         fitNote: row.fit_note,
         outPath: `/v1/out/${row.id}?s=detail`,
+        hasStoreLink: row.url !== null,
         styleLabel: card.tagged ? await topVisibleStyleLabel(db, row.id) : null,
       },
       200,

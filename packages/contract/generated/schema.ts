@@ -610,7 +610,7 @@ export interface paths {
         };
         /**
          * Get a product for Tag detail
-         * @description Unlisted products stay readable, so existing Tags keep working. With a session, `tagged` and `styleLabel` are for the viewer; without one, both are empty. A Shopify product not refreshed in the last hour is refreshed from its store first, waiting at most 1.5 s; past that the stored data is returned and the refresh finishes in the background. Served only outside production until the signed-in product endpoints replace it.
+         * @description Unlisted products stay readable, so existing Tags keep working. A product of a hidden brand is unavailable, with no photos and no store link. With a session, `tagged` and `styleLabel` are for the viewer; without one, both are empty. A Shopify product not refreshed in the last hour is refreshed from its store first, waiting at most 1.5 s; past that the stored data is returned and the refresh finishes in the background. Served only outside production until the signed-in product endpoints replace it.
          */
         get: operations["getProduct"];
         put?: never;
@@ -1245,6 +1245,8 @@ export interface components {
             extraImages: components["schemas"]["ProductExtraImage"][];
             /** @description A short note on fit, at most 60 characters. */
             fitNote: string | null;
+            /** @description False when the store must not be linked, so `outPath` answers 404. */
+            hasStoreLink: boolean;
             /**
              * @description Path of the View at [store] link, relative to the API origin.
              * @example /v1/out/01900000-0000-7000-8000-00000000e001?s=detail
@@ -3585,7 +3587,7 @@ export interface operations {
                     "application/json": components["schemas"]["BadRequest"];
                 };
             };
-            /** @description No product has this id, or its store URL is not https. */
+            /** @description No product has this id, its brand is hidden, or its store URL is not https. */
             404: {
                 headers: {
                     [name: string]: unknown;

@@ -387,7 +387,7 @@ export function boardColumns(eb: ExpressionBuilder<Database, "boards">) {
       .as("tag_count"),
     jsonArrayFrom(
       boardItemsOfOwner(eb)
-        .innerJoin("products", "products.id", "tags.product_id")
+        .innerJoin("catalog_products as products", "products.id", "tags.product_id")
         .select(["products.image_key", "products.image_w", "products.image_h", "products.blurhash"])
         .where("products.image_key", "is not", null)
         .orderBy(byteOrder("board_items.position"))
@@ -685,7 +685,7 @@ export function boardRoutes({ db, auth }: BoardRoutesDeps) {
 
       const rows = await visibleBoardItems(db, viewerId, id)
         .innerJoin("tags", "tags.id", "board_items.tag_id")
-        .innerJoin("products", "products.id", "tags.product_id")
+        .innerJoin("catalog_products as products", "products.id", "tags.product_id")
         .select((eb) => [
           "board_items.tag_id",
           "board_items.position",

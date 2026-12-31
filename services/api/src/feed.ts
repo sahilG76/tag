@@ -105,6 +105,8 @@ async function friendCards(db: Db, viewerId: string, until: Date): Promise<Frien
             .onRef("tags.id", "=", "board_items.tag_id")
             .onRef("tags.user_id", "=", "boards.owner_id"),
         )
+        .innerJoin("catalog_products as products", "products.id", "tags.product_id")
+        .where("products.brand_hidden", "=", false)
         .where(sql<SqlBool>`${visibleSince} <= ${until}`)
         .distinctOn("tags.id")
         .select([
@@ -180,9 +182,11 @@ async function sharedBoardCards(
         eb
           .selectFrom("board_items")
           .innerJoin("tags", "tags.id", "board_items.tag_id")
+          .innerJoin("catalog_products as products", "products.id", "tags.product_id")
           .select(eb.lit(1).as("one"))
           .whereRef("board_items.board_id", "=", "boards.id")
-          .whereRef("tags.user_id", "=", "boards.owner_id"),
+          .whereRef("tags.user_id", "=", "boards.owner_id")
+          .where("products.brand_hidden", "=", false),
       ),
     )
     .$if(after !== null, (qb) => {
@@ -285,6 +289,8 @@ export async function sharedBoardItems(
             .onRef("tags.id", "=", "board_items.tag_id")
             .onRef("tags.user_id", "=", "boards.owner_id"),
         )
+        .innerJoin("catalog_products as products", "products.id", "tags.product_id")
+        .where("products.brand_hidden", "=", false)
         .where("boards.id", "in", boardIds)
         .select((eb) => [
           "boards.id as board_id",

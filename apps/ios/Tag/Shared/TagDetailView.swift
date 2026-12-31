@@ -2,7 +2,8 @@ import APIClient
 import DesignTokens
 import SwiftUI
 
-/// Tag detail: the product's photos with its Tag button, price, department, fit note and View at [store].
+/// Tag detail: the product's photos with its Tag button, price, department, fit note and View at [store],
+/// which is left out when the store may not be linked.
 ///
 /// It opens with the card's photo, title and price, and fills in the rest once the product loads. The olive style label
 /// shows only while the product is tagged, and the product reloads once a new Tag is saved, to fetch it. Opening it puts
@@ -51,7 +52,9 @@ struct TagDetailView: View {
         }
         .background(Theme.colors.ground)
         .measuresToastFloor()
-        .safeAreaBar(edge: .bottom) { viewAtStore }
+        .safeAreaBar(edge: .bottom) {
+            if detail?.hasStoreLink != false { viewAtStore }
+        }
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarVisibility(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)

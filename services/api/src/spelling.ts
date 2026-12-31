@@ -144,18 +144,18 @@ export class WordList {
 export async function loadWordList(db: Db): Promise<WordList> {
   const { rows } = await sql<{ word: string; count: number }>`
     select word, count(*)::integer as count
-    from products, regexp_split_to_table(lower(products.search_text), '[^[:alpha:]]+') as word
+    from catalog_products as products, regexp_split_to_table(lower(products.search_text), '[^[:alpha:]]+') as word
     where products.listed and length(word) >= ${sql.lit(MIN_WORD_LENGTH)}
     group by word
   `.execute(db);
   const protectedWords = await sql<{ word: string }>`
     select distinct word
-    from (select distinct brand, store_name from products) as names,
+    from (select distinct brand, store_name from catalog_products as products) as names,
       regexp_split_to_table(lower(concat_ws(' ', names.brand, names.store_name)), '[^[:alpha:]]+') as word
   `.execute(db);
   const names = await sql<{ name: string }>`
     select distinct lower(name) as name
-    from (select distinct brand, store_name from products where listed) as shown,
+    from (select distinct brand, store_name from catalog_products as products where listed) as shown,
       unnest(array[shown.brand, shown.store_name]) as name
     where length(btrim(name)) >= ${sql.lit(MIN_WORD_LENGTH)}
     order by name

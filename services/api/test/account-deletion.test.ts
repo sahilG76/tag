@@ -103,6 +103,7 @@ async function giveEverything(user: Account, friend: Account) {
       { from_id: friend.id, to_id: user.id, status: "declined" },
     ])
     .execute();
+  await db.insertInto("invites").values({ user_id: user.id, code: randomUUID() }).execute();
   await db
     .insertInto("push_tokens")
     .values({ token: `apns-${randomUUID()}`, user_id: user.id, env: "sandbox" })

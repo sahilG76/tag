@@ -108,6 +108,7 @@ def add_people(db: Connection) -> None:
         "insert into phone_hashes (user_id, hash) values (%(ava)s, 'do-not-copy'::bytea)",
         "insert into friend_requests (from_id, to_id) values (%(ava)s, %(ben)s)",
         "insert into friendships (user_a, user_b) values (%(ava)s, %(ben)s)",
+        "insert into invites (user_id, code) values (%(ava)s, 'do-not-copy')",
         "insert into push_tokens (token, user_id, env) values ('do-not-copy', %(ava)s, 'sandbox')",
         """insert into tags (user_id, product_id, source, source_ref)
              values (%(ava)s, %(product)s, 'detail', 'do-not-copy')""",

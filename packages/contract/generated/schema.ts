@@ -218,7 +218,7 @@ export interface paths {
         put?: never;
         /**
          * Send a friend request
-         * @description Sends a request by username or user id. One open request per pair: asking again while yours shows as Requested returns it unchanged. Rate-limited per user.
+         * @description Sends a request by username, user id or invite code. One open request per pair: asking again while yours shows as Requested returns it unchanged. Rate-limited per user.
          */
         post: operations["postFriendRequest"];
         delete?: never;
@@ -352,6 +352,46 @@ export interface paths {
          * @description Logs a batch of cards the viewer saw, once per card and `requestId`. Cards that weren't in that ranking, or whose ranking is gone, are ignored. Rate-limited per user.
          */
         post: operations["postImpressions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get your invite code
+         * @description Makes your invite code the first time and returns the same one from then on. Anyone can use it, any number of times. Rate-limited per user.
+         */
+        post: operations["postInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * See who an invite is from
+         * @description The inviter's name and photo, nothing else. Public. Rate-limited per client address.
+         */
+        get: operations["getInvite"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1009,6 +1049,23 @@ export interface components {
                 path: string;
             }[];
         };
+        Invite: {
+            /**
+             * @description Your invite code. The link to share is `<web origin>/i/<code>`.
+             * @example h7Kq2mVx9RtB4nWcY8sLpD
+             */
+            code: string;
+        };
+        InviteError: {
+            /** @enum {string} */
+            error: "profile_required";
+        };
+        Inviter: {
+            /** @example Maya Chen */
+            name: string;
+            /** @description The profile photo's key, or null. Load `<img>/<photoKey>/<width>.webp` with a width of 96, 240 or 480. */
+            photoKey: string | null;
+        };
         Me: {
             /**
              * Format: uuid
@@ -1129,8 +1186,13 @@ export interface components {
         PostBoardItems: {
             tagIds: string[];
         };
-        /** @description Who to ask: exactly one of `username` and `userId`. */
+        /** @description Who to ask: exactly one of `username`, `userId` and `inviteCode`. */
         PostFriendRequest: {
+            /**
+             * @description The code of an invite they shared.
+             * @example h7Kq2mVx9RtB4nWcY8sLpD
+             */
+            inviteCode?: string;
             /** Format: uuid */
             userId?: string;
             /** @example maya */
@@ -2246,7 +2308,7 @@ export interface operations {
                     "application/json": components["schemas"]["Unauthorized"];
                 };
             };
-            /** @description Nobody with that username or id has finished making a profile. */
+            /** @description Nobody with that username, id or invite code has finished making a profile. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2652,6 +2714,129 @@ export interface operations {
                 };
             };
             /** @description Too many requests: wait `retryAfter` seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+        };
+    };
+    postInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Your code. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invite"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description No valid session: sign in again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description You haven't finished making your profile. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteError"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+            /** @description Too many calls: wait `retryAfter` seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimited"];
+                };
+            };
+        };
+    };
+    getInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Who the invite is from. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inviter"];
+                };
+            };
+            /** @description A malformed X-App-Version header, or a request that fails the route's schema. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description The code doesn't work. The same answer whether it never existed or its owner's account is gone. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description The app is older than the minimum supported version and must update. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequired"];
+                };
+            };
+            /** @description Too many lookups: wait `retryAfter` seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

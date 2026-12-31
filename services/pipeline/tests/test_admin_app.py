@@ -327,3 +327,33 @@ def test_imports_are_off_outside_production(db: Connection, monkeypatch: pytest.
     assert app.button(key=f"import-{source.id}").disabled
     assert _button(app, "Check and add").disabled
     assert not _button(app, "Add source").disabled
+
+
+def test_hides_a_brand_after_confirming_and_shows_it_again(db: Connection) -> None:
+    source = sources.add_source(db, NewSource(kind="shopify", name="Example Brand", domain="brand.example.com"))
+    app = _run(ADMIN)
+
+    app.button(key=f"hide-{source.id}").click().run()
+    assert "Example Brand** disappears from Explore" in _texts(app)
+    assert sources.list_sources(db)[0].hidden_at is None
+
+    app.button(key=f"confirm-hide-{source.id}").click().run()
+    assert sources.list_sources(db)[0].hidden_at is not None
+    assert "Hidden" in _texts(app)
+    assert app.button(key=f"import-{source.id}").disabled
+    assert app.button(key=f"status-{source.id}").label == "Pause"
+
+    app.button(key=f"show-{source.id}").click().run()
+    assert sources.list_sources(db)[0].hidden_at is None
+    assert app.button(key=f"hide-{source.id}").label == "Hide brand"
+
+
+def test_canceling_hides_nothing(db: Connection) -> None:
+    source = sources.add_source(db, NewSource(kind="shopify", name="Example Brand", domain="brand.example.com"))
+    app = _run(ADMIN)
+
+    app.button(key=f"hide-{source.id}").click().run()
+    app.button(key=f"cancel-hide-{source.id}").click().run()
+
+    assert sources.list_sources(db)[0].hidden_at is None
+    assert db.execute("select count(*) from jobs").fetchone() == (0,)

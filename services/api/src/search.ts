@@ -147,7 +147,7 @@ async function findRareWords(db: Db, q: string): Promise<ReadonlySet<string>> {
         select ${word}::text as word
         where (
           select count(*) from (
-            select 1 from products where ${isShowable()} and ${matchesText(word)}
+            select 1 from catalog_products as products where ${isShowable()} and ${matchesText(word)}
             limit ${sql.lit(MIN_EXACT_MATCHES)}
           ) as exact
         ) < ${sql.lit(MIN_EXACT_MATCHES)}
@@ -169,7 +169,7 @@ function matchingProducts(
   const matches = (word: string) =>
     rareWords.has(word) ? matchesWord(sql.val(word), searchText) : matchesText(sql.val(word));
   return db
-    .selectFrom("products")
+    .selectFrom("catalog_products as products")
     .where(isShowable())
     .where(hasSearchableWord(words))
     .where((eb) => eb.and(words.map(matches)))
@@ -318,7 +318,11 @@ async function relevantPage(
   const cards =
     ids.length === 0
       ? []
-      : await db.selectFrom("products").select(productCardColumns).where("id", "in", ids).execute();
+      : await db
+          .selectFrom("catalog_products as products")
+          .select(productCardColumns)
+          .where("id", "in", ids)
+          .execute();
   const byId = new Map(cards.map((card) => [card.id, card]));
   return {
     rows: ids.flatMap((id) => byId.get(id) ?? []),
@@ -401,7 +405,7 @@ export async function correctQuery(
       return sql`
         select ${word}::text as word
         where numnode(plainto_tsquery('english', ${word})) > 0
-          and not exists (select 1 from products where ${known(word)})
+          and not exists (select 1 from catalog_products as products where ${known(word)})
       `;
     }),
     sql` union all `,

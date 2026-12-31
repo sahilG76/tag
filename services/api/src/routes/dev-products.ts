@@ -46,7 +46,7 @@ export function devProductRoutes({ db, auth }: { db: Db; auth: Auth }) {
   router.use("/dev/products", optionalSession(auth));
   return router.openapi(listDevProductsRoute, async (c) => {
     const rows = await db
-      .selectFrom("products")
+      .selectFrom("catalog_products as products")
       .select(productCardColumns)
       .where("listed", "=", true)
       .orderBy("first_seen_at", "desc")

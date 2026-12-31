@@ -85,9 +85,10 @@ def product_counts(conn: Connection) -> dict[UUID, ProductCounts]:
     """
     rows = conn.execute(
         """
-        select source_id, count(*) filter (where listed), count(*) filter (where not listed),
-               count(*) filter (where listed and label_version is not null)
-        from products group by source_id
+        select p.source_id, count(*) filter (where p.listed and s.hidden_at is null),
+               count(*) filter (where not p.listed or s.hidden_at is not null),
+               count(*) filter (where p.listed and s.hidden_at is null and p.label_version is not null)
+        from products p join sources s on s.id = p.source_id group by p.source_id
         """
     ).fetchall()
     return {source_id: ProductCounts(shown, hidden, labeled) for source_id, shown, hidden, labeled in rows}

@@ -317,6 +317,7 @@ class Sources(BaseModel):
     status: Literal["active", "paused"]
     permission_note: str | None
     last_import_at: datetime | None
+    hidden_at: datetime | None
 
 
 class StoredImages(BaseModel):

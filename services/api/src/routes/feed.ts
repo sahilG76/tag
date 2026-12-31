@@ -238,7 +238,7 @@ export function feedRoutes({ db, auth }: FeedRoutesDeps) {
         productIds.length === 0
           ? []
           : db
-              .selectFrom("products")
+              .selectFrom("catalog_products as products")
               .select(productCardColumns)
               .where("id", "in", productIds)
               .execute(),

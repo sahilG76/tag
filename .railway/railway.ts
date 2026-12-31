@@ -37,6 +37,8 @@ export default defineRailway(() => {
 
   const catalogCopy = bucket("catalog-copy", { region: "iad" });
 
+  const backups = bucket("backups", { region: "iad" });
+
   const catalogCopyReader = {
     CATALOG_COPY_READ_BUCKET: preserve(),
     CATALOG_COPY_READ_ENDPOINT: preserve(),
@@ -114,6 +116,11 @@ export default defineRailway(() => {
       CATALOG_COPY_REGION: ref(catalogCopy, "REGION"),
       CATALOG_COPY_ACCESS_KEY_ID: ref(catalogCopy, "ACCESS_KEY_ID"),
       CATALOG_COPY_SECRET_ACCESS_KEY: ref(catalogCopy, "SECRET_ACCESS_KEY"),
+      BACKUPS_BUCKET: ref(backups, "BUCKET"),
+      BACKUPS_ENDPOINT: ref(backups, "ENDPOINT"),
+      BACKUPS_REGION: ref(backups, "REGION"),
+      BACKUPS_ACCESS_KEY_ID: ref(backups, "ACCESS_KEY_ID"),
+      BACKUPS_SECRET_ACCESS_KEY: ref(backups, "SECRET_ACCESS_KEY"),
       ...catalogCopyReader,
     },
   });
@@ -164,6 +171,6 @@ export default defineRailway(() => {
 
   return project("tag", {
     variables: { managed: true },
-    resources: [db, images, catalogCopy, api, web, pipelineWorker, img, pipelineCron, admin],
+    resources: [db, images, catalogCopy, backups, api, web, pipelineWorker, img, pipelineCron, admin],
   });
 });

@@ -9,7 +9,7 @@ from uuid import UUID
 import psycopg
 from psycopg import Connection
 
-from tag_pipeline import catalog_copy, catalog_load, production, store_cap
+from tag_pipeline import backups, catalog_copy, catalog_load, production, store_cap
 from tag_pipeline.admin import sources
 from tag_pipeline.config import Settings
 from tag_pipeline.images import COPY_JOB_KIND, PRUNE_JOB_KIND
@@ -34,7 +34,11 @@ class Schedule:
     weekdays: frozenset[int] = EVERY_DAY
 
 
-SCHEDULES: tuple[Schedule, ...] = (Schedule("heartbeat"), Schedule(PRUNE_JOB_KIND))
+SCHEDULES: tuple[Schedule, ...] = (
+    Schedule("heartbeat"),
+    Schedule(backups.JOB_KIND),
+    Schedule(PRUNE_JOB_KIND),
+)
 AFTER_IMPORTS: tuple[Schedule, ...] = (
     Schedule(store_cap.JOB_KIND),
     Schedule(COPY_JOB_KIND),
@@ -114,7 +118,7 @@ def enqueue_today(conn: Connection, today: date) -> list[UUID]:
     Returns:
         Ids of the jobs enqueued.
     """
-    if production.skips("the nightly import, photos, labeling and catalog copy"):
+    if production.skips("the nightly import, photos, labeling, catalog copy and backup"):
         return enqueue_due(conn, today, OUTSIDE_PRODUCTION)
     return enqueue_due(conn, today) + enqueue_imports(conn) + enqueue_due(conn, today, AFTER_IMPORTS)
 

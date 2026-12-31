@@ -12,6 +12,7 @@ Everything Tag runs on Railway is declared in [`railway.ts`](railway.ts) (Railwa
 | `admin` | Admin app (Streamlit), health check `GET /_stcore/health`. Google sign-in and allowlist from `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_ALLOWED_EMAILS` | `services/pipeline/Dockerfile` |
 | `postgres` | Postgres, private networking only | — |
 | `images` | Object Storage bucket for product photos. `pipeline-worker` writes it with the bucket's credentials | — |
+| `backups` | Private Object Storage bucket for nightly database backups, kept 14 days (see [Backups](../services/pipeline/README.md#backups)). Holds personal data: only `pipeline-worker` gets its credentials | — |
 
 Every service deploys from `main` to `production`. Each PR gets its own environment, cloned from `production`. Watch patterns decide which services a change redeploys.
 

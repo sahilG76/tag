@@ -139,11 +139,10 @@ flowchart TB
   duties -->|no| s7["Stop: can't confirm duties.<br/>Listed in Sent stores for Sahil"]
   duties -->|"yes, or already a source"| valid{"Photo, title, price,<br/>in stock?"}
   valid -->|no| s8["Stop: sold out, or<br/>couldn't read it properly"]
-  valid -->|yes| write["Write the product,<br/>copy its photos"]
+  valid -->|yes| write["Write the product, copy its<br/>photos. New brand: also start<br/>the brand import below"]
   write --> sheet
   have --> sheet["Save sheet: pick boards"]
   sheet --> done(["Saved Tag"])
-  write -.->|"new brand"| brand["Brand import, below"]
 
   classDef stop fill:#ffe3e0,stroke:#b3261e,color:#410e0b
   classDef good fill:#dff3e0,stroke:#2e7d32,color:#0f2e12

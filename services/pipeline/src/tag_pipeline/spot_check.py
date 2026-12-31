@@ -55,7 +55,7 @@ class SampledProduct:
 
 
 def brands(conn: Connection) -> list[tuple[UUID, str]]:
-    """List the sources that have listed, labeled products.
+    """List the shown sources that have listed, labeled products.
 
     Args:
         conn: Database connection.
@@ -66,7 +66,7 @@ def brands(conn: Connection) -> list[tuple[UUID, str]]:
     rows = conn.execute(
         """
         select s.id, s.name from sources s
-        where exists (
+        where s.hidden_at is null and exists (
           select 1 from products p where p.source_id = s.id and p.listed and p.label_version is not null
         )
         order by lower(s.name), s.id
@@ -76,7 +76,7 @@ def brands(conn: Connection) -> list[tuple[UUID, str]]:
 
 
 def sample(conn: Connection, size: int, seed: str, source_id: UUID | None = None) -> list[SampledProduct]:
-    """Pick listed, labeled products at random.
+    """Pick listed, labeled products of shown sources at random.
 
     The order depends only on `seed`, so the same seed gives the same sample.
 
@@ -108,7 +108,7 @@ def sample(conn: Connection, size: int, seed: str, source_id: UUID | None = None
                (select l.name from product_labels pl join labels l on l.id = pl.label_id
                 where pl.product_id = p.id and l.kind = 'category'
                 order by pl.weight desc, l.name limit 1)
-        from products p
+        from products p join sources s on s.id = p.source_id and s.hidden_at is null
         where p.listed and p.label_version is not null
           and (%(source_id)s::uuid is null or p.source_id = %(source_id)s::uuid)
         order by md5(p.id::text || %(seed)s), p.id

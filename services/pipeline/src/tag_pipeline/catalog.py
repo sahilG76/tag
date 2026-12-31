@@ -240,7 +240,7 @@ def write_feed(
     complete: bool = True,
     fetch_started_at: datetime | None = None,
 ) -> ImportReport | None:
-    """Write what was read of a source's feed in one transaction, unless the source is paused by then.
+    """Write what was read of a source's feed in one transaction, unless the source is paused or hidden by then.
 
     Every product is upserted with `last_seen_at` at the run's time. It is listed only when valid and within
     `config.STORE_PRODUCT_CAP`: tagged products first, then in stock, then sold out, each in feed order. Price,
@@ -262,7 +262,7 @@ def write_feed(
         fetch_started_at: When the run started fetching the feed; the transaction's start when None.
 
     Returns:
-        What was written, or None when the source is paused and nothing was written.
+        What was written, or None when the source is paused or hidden and nothing was written.
 
     Raises:
         SourceGoneError: The source no longer exists.
@@ -273,12 +273,12 @@ def write_feed(
         raise EmptyFeedError(source_id)
     with conn.transaction():
         row = conn.execute(
-            "select name, status, last_import_at, now() from sources where id = %s for update", (source_id,)
+            "select name, status, hidden_at, last_import_at, now() from sources where id = %s for update", (source_id,)
         ).fetchone()
         if row is None:
             raise SourceGoneError(source_id)
-        store_name, status, previous_run, started_at = row
-        if status == "paused":
+        store_name, status, hidden_at, previous_run, started_at = row
+        if status == "paused" or hidden_at is not None:
             return None
         shown = _shown(conn, source_id, store_name, feed)
         rows = []

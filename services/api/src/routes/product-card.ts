@@ -1,8 +1,7 @@
 import { z } from "@hono/zod-openapi";
 import { type Selectable, sql } from "kysely";
 import { ownTags } from "../authz.js";
-import type { Db } from "../db.js";
-import type { Products } from "../schema.js";
+import type { CatalogProducts, Db } from "../db.js";
 
 /** A product's main photo on the CDN, with its size and placeholder. */
 export const ProductImageSchema = z
@@ -58,19 +57,16 @@ export const productCardColumns = [
   "blurhash",
 ] as const;
 
-type ProductCardRow = Pick<Selectable<Products>, (typeof productCardColumns)[number]>;
+type ProductCardRow = Pick<Selectable<CatalogProducts>, (typeof productCardColumns)[number]>;
 
 /**
- * Whether search and Explore may show a `products` row: listed, available and with its main photo
- * ready.
+ * Whether search and Explore may show a product: listed, available, with its main photo ready and
+ * from a brand that isn't hidden.
  *
- * @returns The condition, for a query that selects from `products`.
+ * @returns The condition, for a query over `catalog_products as products`.
  */
 export function isShowable() {
-  return sql<boolean>`(
-    products.listed and products.availability = 'available'
-    and products.image_key is not null and products.image_w is not null and products.image_h is not null
-  )`;
+  return sql<boolean>`products.showable`;
 }
 
 /**

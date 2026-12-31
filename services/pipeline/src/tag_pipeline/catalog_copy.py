@@ -32,7 +32,7 @@ MAX_WAIT = timedelta(hours=6)
 WAITS_FOR = (IMPORT_JOB_KIND, STORE_CAP_JOB_KIND, COPY_JOB_KIND)
 
 COPIED: Mapping[str, tuple[str, ...]] = {
-    "sources": ("id", "kind", "name", "domain", "status"),
+    "sources": ("id", "kind", "name", "domain", "status", "hidden_at"),
     "labels": ("id", "slug", "name", "kind", "definition", "status", "merged_into", "created_at"),
     "products": (
         "id",

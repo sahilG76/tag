@@ -138,7 +138,7 @@ export async function findCandidates(db: Db, viewer: Viewer): Promise<Candidates
       : await db
           .with("matches", (cte) =>
             cte
-              .selectFrom("products")
+              .selectFrom("catalog_products as products")
               .innerJoin("product_labels", "product_labels.product_id", "products.id")
               .innerJoin("user_taste", (join) =>
                 join
@@ -155,7 +155,7 @@ export async function findCandidates(db: Db, viewer: Viewer): Promise<Candidates
               ])
               .where(sql<boolean>`products.label_ids && ${sql.val(viewer.topLabels)}::uuid[]`)
               .where(showable(viewer))
-              .groupBy("products.id"),
+              .groupBy(["products.id", "products.brand", "products.store_name"]),
           )
           .selectFrom((eb) =>
             eb
@@ -179,7 +179,7 @@ export async function findCandidates(db: Db, viewer: Viewer): Promise<Candidates
     viewer.topBrands.length === 0
       ? []
       : await db
-          .selectFrom("products")
+          .selectFrom("catalog_products as products")
           .select("id")
           .where(brandDimId(sql.ref("products.brand")), "in", viewer.topBrands)
           .where(showable(viewer))
@@ -192,7 +192,7 @@ export async function findCandidates(db: Db, viewer: Viewer): Promise<Candidates
   const random = await db
     .selectFrom((eb) =>
       eb
-        .selectFrom("products")
+        .selectFrom("catalog_products as products")
         .select([
           "id",
           brandKey().as("brand_key"),
@@ -246,7 +246,7 @@ export async function scoreProducts(
       coalesce(label_match.styles, '{}') as styles,
       coalesce(brand_match.score, 0) as brand,
       coalesce(seen.times, 0)::integer as seen
-    from products
+    from catalog_products as products
     left join (
       select
         product_labels.product_id,
@@ -396,7 +396,7 @@ export async function servePage(
 ): Promise<{ products: ProductCard[]; nextOffset: number | null }> {
   const remaining = snapshot.productIds.slice(offset);
   const rows = await db
-    .selectFrom("products")
+    .selectFrom("catalog_products as products")
     .select(productCardColumns)
     .where(sql<boolean>`products.id = any(${sql.val(remaining)}::uuid[])`)
     .where(showable(viewer))

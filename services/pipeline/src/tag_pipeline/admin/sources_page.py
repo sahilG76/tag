@@ -1,4 +1,4 @@
-"""The Sources page: add a brand or many at once, pause it, keep its permission note, and queue an import."""
+"""The Sources page: add a brand or many at once, pause or hide it, keep its permission note, and queue an import."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -66,6 +66,34 @@ def _set_status(source_id: UUID, status: Literal["active", "paused"]) -> None:
         st.toast(GONE, icon=":material/error:")
 
 
+def _set_hidden(source_id: UUID, name: str, *, hidden: bool) -> None:
+    try:
+        with _connect() as conn:
+            sources.set_hidden(conn, source_id, hidden=hidden)
+    except sources.SourceNotFoundError:
+        st.toast(GONE, icon=":material/error:")
+        return
+    st.toast(f"{name} is hidden" if hidden else f"{name} is showing again")
+
+
+@st.dialog("Hide this brand?")
+def _confirm_hide(source_id: UUID, name: str) -> None:
+    st.markdown(
+        f"**{name}** disappears from Explore, search and the Friends feed, and nobody can save its products. "
+        "Imports, refreshes and labeling stop."
+    )
+    st.markdown(
+        "People who already saved a product keep it, marked unavailable, with no photo and no link to the store."
+    )
+    st.markdown("Nothing is deleted. **Show brand** brings back everything that showed before.")
+    cancel, confirm = st.columns(2)
+    if cancel.button("Cancel", key=f"cancel-hide-{source_id}", width="stretch"):
+        st.rerun()
+    if confirm.button("Hide brand", key=f"confirm-hide-{source_id}", type="primary", width="stretch"):
+        _set_hidden(source_id, name, hidden=True)
+        st.rerun()
+
+
 def _save_note(source_id: UUID) -> None:
     try:
         with _connect() as conn:
@@ -85,6 +113,9 @@ def _import_now(source_id: UUID, name: str) -> None:
         return
     except sources.SourcePausedError:
         st.toast(f"{name} is paused. Resume it to import.", icon=":material/error:")
+        return
+    except sources.SourceHiddenError:
+        st.toast(f"{name} is hidden. Show it to import.", icon=":material/error:")
         return
     st.toast(f"Import of {name} queued" if job_id else f"An import of {name} is already queued")
 
@@ -179,10 +210,10 @@ def _bulk_add_form(locked: bool) -> DeltaGenerator:
 
 def _source_card(source: Sources, imported_at: datetime | None, import_pending: bool, locked: bool) -> None:
     paused = source.status == "paused"
+    hidden = source.hidden_at is not None
     with st.container(border=True):
         heading, actions = st.columns([3, 2], vertical_alignment="center")
-        status = ":orange-badge[Paused]" if paused else ":green-badge[Active]"
-        heading.markdown(f"**{source.name}** {status}")
+        heading.markdown(f"**{source.name}** {sources.badges(source)}")
         last_import = imported_at.strftime("%Y-%m-%d %H:%M UTC") if imported_at else "never"
         heading.caption(f"{KIND_LABELS[source.kind]} · {source.domain} · last import {last_import}")
         if source.feed_url:
@@ -201,11 +232,23 @@ def _source_card(source: Sources, imported_at: datetime | None, import_pending: 
             "Import queued" if import_pending else "Import now",
             key=f"import-{source.id}",
             type="primary",
-            disabled=locked or paused or import_pending or not is_production(),
+            disabled=locked or paused or hidden or import_pending or not is_production(),
             on_click=_import_now,
             args=(source.id, source.name),
             width="stretch",
         )
+        if hidden:
+            actions.button(
+                "Show brand",
+                key=f"show-{source.id}",
+                on_click=_set_hidden,
+                args=(source.id, source.name),
+                kwargs={"hidden": False},
+                width="stretch",
+                disabled=locked,
+            )
+        elif actions.button("Hide brand", key=f"hide-{source.id}", width="stretch", disabled=locked):
+            _confirm_hide(source.id, source.name)
 
         st.text_area(
             "Permission note",

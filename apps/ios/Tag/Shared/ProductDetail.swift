@@ -13,6 +13,8 @@ struct ProductDetail: Equatable, Sendable {
     let photos: [ProductImage]
     /// The path of the View at [store] link, relative to the API origin.
     let outPath: String
+    /// Whether the store may be linked. When false, View at [store] is left out.
+    let hasStoreLink: Bool
 
     /// The View at [store] link, which logs the click and redirects to the store.
     ///
@@ -60,7 +62,8 @@ extension ProductDetail {
             fitNote: detail.value2.fitNote,
             styleLabel: detail.value2.styleLabel?.name,
             photos: Self.distinctPhotos((card.image.map { [$0] } ?? []) + extras),
-            outPath: detail.value2.outPath
+            outPath: detail.value2.outPath,
+            hasStoreLink: detail.value2.hasStoreLink
         )
     }
 }

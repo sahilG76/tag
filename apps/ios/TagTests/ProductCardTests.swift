@@ -107,7 +107,8 @@ import Testing
     private func detail(
         department: [String] = ["men", "women"],
         extras: [Components.Schemas.ProductExtraImage] = [],
-        image: Components.Schemas.ProductImage? = .init(blurhash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj", height: 1350, key: "p/main", width: 1080)
+        image: Components.Schemas.ProductImage? = .init(blurhash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj", height: 1350, key: "p/main", width: 1080),
+        hasStoreLink: Bool = true
     ) -> Components.Schemas.ProductDetail {
         .init(
             value1: .init(
@@ -115,7 +116,7 @@ import Testing
                 image: image, priceCents: 4200, store: "Fieldnote Supply", tagged: false, title: "Canvas tote"
             ),
             value2: .init(
-                department: department, extraImages: extras, fitNote: "One size", outPath: "/v1/out/01900000-0000-7000-8000-00000000e001",
+                department: department, extraImages: extras, fitNote: "One size", hasStoreLink: hasStoreLink, outPath: "/v1/out/01900000-0000-7000-8000-00000000e001",
                 styleLabel: nil
             )
         )
@@ -152,6 +153,10 @@ import Testing
         #expect(ProductDetail(detail(image: nil)).photos.isEmpty)
     }
 
+    @Test(arguments: [true, false]) func knowsWhetherTheStoreMayBeLinked(hasStoreLink: Bool) {
+        #expect(ProductDetail(detail(hasStoreLink: hasStoreLink)).hasStoreLink == hasStoreLink)
+    }
+
     @Test func resolvesTheOutLinkAgainstTheAPI() throws {
         let base = try #require(URL(string: "https://api-tag-pr-9.up.railway.app"))
 
@@ -186,7 +191,7 @@ private struct LoadFailed: Error {}
 @Suite struct TagDetailModelTests {
     private let product = ProductDetail(
         card: ProductCard(id: "a", title: "Canvas tote", store: "Fieldnote Supply", price: "$42.00", image: nil, available: true),
-        departments: ["Unisex"], fitNote: nil, styleLabel: nil, photos: [], outPath: "/v1/out/a"
+        departments: ["Unisex"], fitNote: nil, styleLabel: nil, photos: [], outPath: "/v1/out/a", hasStoreLink: true
     )
 
     @Test func showsTheLoadedProduct() async {

@@ -1,5 +1,4 @@
 import logging
-import socket
 from collections.abc import Iterator
 from datetime import date
 from uuid import UUID, uuid7
@@ -9,7 +8,7 @@ import pytest
 from psycopg import Connection
 from pydantic import JsonValue
 
-from tag_pipeline import cron, images, labeling, production, shopify
+from tag_pipeline import cron, images, labeling, production, shopify, store_client
 from tag_pipeline.config import Settings
 from tag_pipeline.cron import AFTER_IMPORTS, SCHEDULES, enqueue_today
 from tag_pipeline.handlers import HANDLERS
@@ -54,7 +53,7 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*args: object, **kwargs: object) -> None:
         raise AssertionError("something resolved a host outside production")
 
-    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    monkeypatch.setattr(store_client, "_resolve", refuse)
 
 
 @pytest.fixture

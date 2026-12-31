@@ -25,11 +25,15 @@ class FakeStore:
     def __init__(self, products: list[object]) -> None:
         self.products = products
         self.requests: list[httpx.Request] = []
+        self.meta: dict[str, object] = {"id": 2147483999, "country": "US", "currency": "USD"}
+        self.policy_status = 200
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if request.url.path == "/meta.json":
-            return httpx.Response(200, json={"currency": "USD"})
+            return httpx.Response(200, json=self.meta)
+        if request.url.path == "/policies/shipping-policy":
+            return httpx.Response(self.policy_status)
         page = int(request.url.params["page"])
         return httpx.Response(200, json={"products": self.products if page == 1 else []})
 
@@ -65,7 +69,11 @@ def test_imports_a_shopify_source(db: Connection, store: FakeStore) -> None:
     assert report is not None
     assert (report.seen, report.inserted, report.invalid) == (3, 3, 1)
     assert listed(db) == [("1001", True), ("1002", True), ("1003", False)]
-    assert [request.url.path for request in store.requests] == ["/meta.json", "/products.json"]
+    assert [request.url.path for request in store.requests] == [
+        "/meta.json",
+        "/products.json",
+        "/policies/shipping-policy",
+    ]
     row = db.execute("select price_cents, currency, department, url from products where external_id = '1001'")
     assert row.fetchone() == (12850, "USD", ["men"], "https://shop.example.com/products/wool-overshirt")
 
@@ -224,6 +232,58 @@ def test_feed_failures_that_retrying_wont_fix_are_permanent(
         importer.import_source(db, add(db))
 
 
+def store_facts(db: Connection) -> tuple[object, ...] | None:
+    return db.execute("select shop_id, country, currency, has_shipping_policy from sources").fetchone()
+
+
+def test_an_import_saves_what_the_store_says_about_itself(db: Connection, store: FakeStore) -> None:
+    source_id = add(db)
+    assert store_facts(db) == (None, None, None, None)
+
+    importer.import_source(db, source_id)
+
+    assert store_facts(db) == ("2147483999", "US", "USD", True)
+
+
+def test_an_answer_missing_later_keeps_the_last_one(db: Connection, store: FakeStore) -> None:
+    source_id = add(db)
+    importer.import_source(db, source_id)
+    store.meta = {"currency": "CAD"}
+    store.policy_status = 429
+
+    importer.import_source(db, source_id)
+
+    assert store_facts(db) == ("2147483999", "US", "CAD", True)
+
+
+def test_a_store_without_a_policy_page_still_imports(db: Connection, store: FakeStore) -> None:
+    store.policy_status = 404
+
+    assert importer.import_source(db, add(db)) is not None
+    assert store_facts(db) == ("2147483999", "US", "USD", False)
+
+
+def test_every_import_request_waits_on_the_stores_throttle(
+    db: Connection, store: FakeStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waits: list[str] = []
+    monkeypatch.setattr(shopify.THROTTLES, "wait", waits.append)
+
+    importer.import_source(db, add(db))
+
+    assert waits == ["shop.example.com"] * len(store.requests)
+
+
+@pytest.mark.parametrize("location", ["https://10.0.0.5/", "http://shop.example.com/", "/products.json?page=1"])
+def test_an_unsafe_or_endless_redirect_is_permanent(
+    db: Connection, store: FakeStore, monkeypatch: pytest.MonkeyPatch, location: str
+) -> None:
+    respond(store, monkeypatch, "/products.json", httpx.Response(302, headers={"Location": location}))
+
+    with pytest.raises(PermanentJobError):
+        importer.import_source(db, add(db))
+
+
 def test_too_many_pages_is_permanent(db: Connection, store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shopify, "PAGE_SIZE", 1)
     monkeypatch.setattr(shopify, "MAX_PAGES", 2)
@@ -304,6 +364,8 @@ def paged(store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> FakeStore:
         self.requests.append(request)
         if request.url.path == "/meta.json":
             return httpx.Response(200, json={"currency": "USD"})
+        if request.url.path == "/policies/shipping-policy":
+            return httpx.Response(404)
         start = (int(request.url.params["page"]) - 1) * 2
         return httpx.Response(200, json={"products": self.products[start : start + 2]})
 

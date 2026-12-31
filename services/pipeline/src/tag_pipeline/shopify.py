@@ -1,10 +1,13 @@
 """Shopify stores: fetch `products.json` politely and normalize it to `catalog.FeedProduct`."""
 
+import logging
 import re
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from http import HTTPStatus
 from typing import Any, Protocol
 from urllib.parse import quote
 
@@ -13,14 +16,15 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Valida
 
 from tag_pipeline import colors
 from tag_pipeline.catalog import FeedImage, FeedProduct
-from tag_pipeline.production import require_production
+from tag_pipeline.store_client import open_client
 
-USER_AGENT = "TagCatalogBot/1.0 (+https://github.com/sahilG76/tag)"
+log = logging.getLogger(__name__)
+
 PAGE_SIZE = 250
 MAX_PAGES = 400
 MAX_PRICE_CENTS = 2**31 - 1
 MIN_REQUEST_INTERVAL = 0.5
-TIMEOUT = httpx.Timeout(30.0)
+MAX_RESPONSE_BYTES = 50 * 1024 * 1024
 
 _DEPARTMENTS = {
     "men": "men",
@@ -38,6 +42,7 @@ _DEPARTMENTS = {
 }
 _COLOR_OPTION = re.compile(r"\bcolou?r(?:way)?s?\b", re.IGNORECASE)
 _MAX_OPTIONS = 3
+_SHIPPING_POLICY_PATH = "/policies/shipping-policy"
 _GENDER_PREFIX = re.compile(r"^(?:.*\bgender\s*(?:=>|:|=|_|-)\s*)?(?P<value>.+)$")
 
 
@@ -201,7 +206,7 @@ THROTTLES = DomainThrottles(MIN_REQUEST_INTERVAL)
 
 
 def client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
-    """An HTTP client that names Tag in its User-Agent.
+    """The shared store client (`store_client.open_client`), asking for JSON.
 
     Args:
         transport: Transport to use instead of the network, for tests.
@@ -212,18 +217,26 @@ def client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
     Raises:
         NotProductionError: It would use the network outside the production environment.
     """
-    if transport is None:
-        require_production("contacting stores")
-    return httpx.Client(
-        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
-        timeout=TIMEOUT,
-        follow_redirects=True,
-        transport=transport,
-    )
+    return open_client("application/json", MAX_RESPONSE_BYTES, transport)
 
 
-def fetch_currency(http: httpx.Client, domain: str, throttle: Pacer) -> str:
-    """Read the store's currency from its `/meta.json`.
+@dataclass(frozen=True)
+class StoreMeta:
+    """What a store's `/meta.json` says about it.
+
+    Attributes:
+        currency: The ISO 4217 currency code, upper case.
+        shop_id: The store's Shopify shop id, the same on all its domains; None when missing.
+        country: The ISO 3166 two-letter country code, upper case; None when missing.
+    """
+
+    currency: str
+    shop_id: str | None
+    country: str | None
+
+
+def fetch_meta(http: httpx.Client, domain: str, throttle: Pacer) -> StoreMeta:
+    """Read the store's currency, shop id and country from its `/meta.json`.
 
     Args:
         http: Client from `client`.
@@ -231,7 +244,7 @@ def fetch_currency(http: httpx.Client, domain: str, throttle: Pacer) -> str:
         throttle: The domain's throttle.
 
     Returns:
-        The ISO 4217 currency code, upper case.
+        What the store says about itself.
 
     Raises:
         httpx.HTTPError: The request failed.
@@ -241,10 +254,41 @@ def fetch_currency(http: httpx.Client, domain: str, throttle: Pacer) -> str:
     throttle.wait()
     response = http.get(f"https://{domain}/meta.json")
     response.raise_for_status()
-    currency = _json_object(response).get("currency")
+    meta = _json_object(response)
+    currency, shop_id, country = meta.get("currency"), meta.get("id"), meta.get("country")
     if not isinstance(currency, str) or not re.fullmatch(r"[A-Za-z]{3}", currency):
         raise ValueError(f"{domain}/meta.json has no currency")
-    return currency.upper()
+    return StoreMeta(
+        currency=currency.upper(),
+        shop_id=str(shop_id) if isinstance(shop_id, int) and not isinstance(shop_id, bool) else None,
+        country=country.upper() if isinstance(country, str) and re.fullmatch(r"[A-Za-z]{2}", country) else None,
+    )
+
+
+def has_shipping_policy(http: httpx.Client, domain: str, throttle: Pacer) -> bool | None:
+    """Whether the store has a page at `/policies/shipping-policy`.
+
+    Args:
+        http: Client from `client`.
+        domain: The store's domain.
+        throttle: The domain's throttle.
+
+    Returns:
+        True when the page is there, False when the store answers 404, and None when it can't be told: the
+        request failed, another status came back, or the store redirected to a different page.
+    """
+    throttle.wait()
+    try:
+        response = http.get(f"https://{domain}{_SHIPPING_POLICY_PATH}", headers={"Accept": "text/html"})
+    except httpx.HTTPError as error:
+        log.info("%s%s failed: %r", domain, _SHIPPING_POLICY_PATH, error)
+        return None
+    if response.status_code == HTTPStatus.NOT_FOUND:
+        return False
+    if response.status_code == HTTPStatus.OK and response.url.path.rstrip("/").endswith(_SHIPPING_POLICY_PATH):
+        return True
+    log.info("%s%s answered %d at %s", domain, _SHIPPING_POLICY_PATH, response.status_code, response.url.path)
+    return None
 
 
 def fetch_pages(http: httpx.Client, domain: str, throttle: Pacer) -> Iterator[list[dict[str, object]]]:

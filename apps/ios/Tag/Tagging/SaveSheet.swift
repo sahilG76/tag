@@ -22,9 +22,11 @@ struct SaveSheet: View {
     @State private var savedTagFailed = false
     @State private var naming = false
     @State private var boardName = ""
+    @State private var boardVisibility = BoardVisibility.private
     @State private var topHeight: CGFloat = 0
     @State private var listHeight: CGFloat = 0
     @State private var bottomHeight: CGFloat = 0
+    @State private var nameHeight: CGFloat = 0
     @State private var hasMoreBelow = false
     @FocusState private var nameFocused: Bool
     @Environment(\.dynamicTypeSize) private var textSize
@@ -74,10 +76,11 @@ struct SaveSheet: View {
 
     private static let topPadding = Theme.Spacing.space6
     private static let bottomPadding = Theme.Spacing.space3
+    private static let minNameHeight: CGFloat = 300
 
     private var detents: Set<PresentationDetent> {
         if textSize.isAccessibilitySize { return [.large] }
-        if naming { return [.height(300)] }
+        if naming { return [.height(max(Self.topPadding + nameHeight + Self.bottomPadding, Self.minNameHeight))] }
         let list = BoardListHeight.preferred(content: listHeight)
         let spacing = 2 * Theme.Spacing.space2
         return [.height(Self.topPadding + topHeight + list + bottomHeight + spacing + Self.bottomPadding), .large]
@@ -215,6 +218,7 @@ struct SaveSheet: View {
     private var newBoardButton: some View {
         Button {
             boardName = ""
+            boardVisibility = .private
             naming = true
         } label: {
             Label("New board", systemImage: "plus")
@@ -331,9 +335,7 @@ struct SaveSheet: View {
                     .overlay {
                         RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.colors.text, lineWidth: 1.5)
                     }
-                Text("Starts private. Switch it to friends whenever you're ready.")
-                    .font(Theme.Typography.caption.font)
-                    .foregroundStyle(Theme.colors.muted)
+                BoardVisibilityPicker(selection: $boardVisibility)
                 Button(action: createBoard) {
                     Text("Create board")
                         .font(.custom(Theme.Typography.family, size: 16).weight(.bold))
@@ -349,6 +351,8 @@ struct SaveSheet: View {
                 .disabled(trimmedName.isEmpty)
                 .opacity(trimmedName.isEmpty ? 0.5 : 1)
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { nameHeight = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
         .onAppear { nameFocused = true }
@@ -380,7 +384,7 @@ struct SaveSheet: View {
 
     private func createBoard() {
         guard !trimmedName.isEmpty, trimmedName.utf16.count <= Self.boardNameLimit, ready else { return }
-        tags.saveToNewBoard(named: trimmedName, with: pickedBoards)
+        tags.saveToNewBoard(named: trimmedName, visibility: boardVisibility, with: pickedBoards)
     }
 
     // MARK: - Checked boards

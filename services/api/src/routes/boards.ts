@@ -151,13 +151,18 @@ const postBoardRoute = defineRoute({
   operationId: "postBoard",
   tags: ["boards"],
   summary: "Create a board",
-  description: "New boards start private and empty, first in the Custom order.",
+  description:
+    "New boards start empty, first in the Custom order, and private unless `visibility` says otherwise.",
   security: sessionSecurity,
   request: {
     body: {
       required: true,
       content: {
-        "application/json": { schema: z.object({ name: BoardNameSchema }).openapi("PostBoard") },
+        "application/json": {
+          schema: z
+            .object({ name: BoardNameSchema, visibility: z.enum(visibilities).default("private") })
+            .openapi("PostBoard"),
+        },
       },
     },
   },
@@ -577,7 +582,7 @@ export function boardRoutes({ db, auth }: BoardRoutesDeps) {
     })
     .openapi(postBoardRoute, async (c) => {
       const viewerId = c.get("user").id;
-      const { name } = c.req.valid("json");
+      const { name, visibility } = c.req.valid("json");
       const id = await db.transaction().execute(async (trx) => {
         await lockBoardOrder(trx, viewerId);
         const first = await trx
@@ -592,6 +597,7 @@ export function boardRoutes({ db, auth }: BoardRoutesDeps) {
           .values({
             owner_id: viewerId,
             name,
+            visibility,
             position: generateKeyBetween(null, first?.position ?? null),
           })
           .returning("id")

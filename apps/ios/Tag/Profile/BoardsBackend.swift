@@ -37,8 +37,8 @@ enum BoardsError: Error, Equatable {
 protocol BoardsBackend: Sendable {
     /// The viewer's boards in the given order.
     func boards(sort: BoardSort) async throws -> [BoardSummary]
-    /// Creates a private, empty board.
-    func createBoard(name: String) async throws -> BoardSummary
+    /// Creates an empty board that `visibility` lets others see.
+    func createBoard(name: String, visibility: BoardVisibility) async throws -> BoardSummary
     /// Renames a board and returns it after the change.
     func rename(_ boardID: String, to name: String) async throws -> BoardSummary
     /// Changes who can see a board and returns it after the change.
@@ -73,8 +73,8 @@ struct APIBoardsBackend: BoardsBackend {
         return try ok.body.json.boards.map(BoardSummary.init)
     }
 
-    func createBoard(name: String) async throws -> BoardSummary {
-        guard case .created(let created) = try await client.postBoard(body: .json(.init(name: name))) else {
+    func createBoard(name: String, visibility: BoardVisibility) async throws -> BoardSummary {
+        guard case .created(let created) = try await client.postBoard(body: .json(.init(name: name, visibility: visibility))) else {
             throw BoardsError.unexpectedResponse
         }
         return try BoardSummary(created.body.json)

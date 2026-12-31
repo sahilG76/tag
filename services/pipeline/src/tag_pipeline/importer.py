@@ -14,6 +14,8 @@ from tag_pipeline import catalog, config, shopify, store_cap
 from tag_pipeline.catalog import FeedProduct, ImportReport
 from tag_pipeline.jobs import PermanentJobError
 from tag_pipeline.schema import Sources
+from tag_pipeline.shopify import StoreMeta
+from tag_pipeline.store_client import RefusedRequestError
 
 log = logging.getLogger(__name__)
 
@@ -64,13 +66,36 @@ def read_until_filled(
     return FeedRead(products, dropped, complete=True)
 
 
+def _record_store(conn: Connection, source: Sources, meta: StoreMeta, has_policy: bool | None) -> None:
+    conn.execute(
+        """
+        update sources set
+          shop_id = coalesce(%s, shop_id),
+          country = coalesce(%s, country),
+          currency = %s,
+          has_shipping_policy = coalesce(%s, has_shipping_policy)
+        where id = %s
+        """,
+        (meta.shop_id, meta.country, meta.currency, has_policy, source.id),
+    )
+    log.info(
+        "store %s: shop id %s, country %s, currency %s, shipping policy %s",
+        source.domain,
+        meta.shop_id or "missing",
+        meta.country or "missing",
+        meta.currency,
+        {True: "found", False: "not found", None: "unknown"}[has_policy],
+    )
+
+
 def import_source(
     conn: Connection, source_id: UUID, transport: httpx.BaseTransport | None = None
 ) -> ImportReport | None:
     """Import one source up to the store cap, unless it is paused or hidden, and record the run in `import_runs`.
 
     The feed is read only until the cap can be filled. Once the products read are written, products over the cap
-    are hidden (`store_cap.enforce`).
+    are hidden (`store_cap.enforce`). What the store says about itself (shop id, country, currency, and
+    whether it has a shipping policy page) is saved on the source; a missing answer keeps the last one.
 
     Both are checked before fetching and again when the feed is written, so a source paused or hidden
     while its job was queued or running is not imported.
@@ -85,8 +110,8 @@ def import_source(
 
     Raises:
         PermanentJobError: The source doesn't exist, its kind has no importer yet, or its feed fails in a way
-            retrying won't fix: a client error other than 429, a response that isn't the JSON expected, no
-            currency, too many pages, or no products.
+            retrying won't fix: a client error other than 429, a request `store_client` refuses, too many
+            redirects, a response that isn't the JSON expected, no currency, too many pages, or no products.
     """
     with conn.cursor(row_factory=class_row(Sources)) as cur:
         source = cur.execute("select * from sources where id = %s", (source_id,)).fetchone()
@@ -106,11 +131,12 @@ def import_source(
     throttle = shopify.THROTTLES.for_domain(source.domain)
     try:
         with shopify.client(transport) as http:
-            currency = shopify.fetch_currency(http, source.domain, throttle)
+            meta = shopify.fetch_meta(http, source.domain, throttle)
             feed = read_until_filled(
-                shopify.fetch_pages(http, source.domain, throttle), source.domain, source.name, currency
+                shopify.fetch_pages(http, source.domain, throttle), source.domain, source.name, meta.currency
             )
-    except (shopify.TooManyPagesError, ValueError) as error:
+            has_policy = shopify.has_shipping_policy(http, source.domain, throttle)
+    except (shopify.TooManyPagesError, RefusedRequestError, httpx.TooManyRedirects, ValueError) as error:
         raise PermanentJobError(f"feed of {source.domain} can't be imported: {error}") from error
     except httpx.HTTPStatusError as error:
         status = error.response.status_code
@@ -118,6 +144,7 @@ def import_source(
             raise PermanentJobError(f"{error.request.url} answered {status}") from error
         raise
 
+    _record_store(conn, source, meta, has_policy)
     try:
         report = catalog.write_feed(
             conn,

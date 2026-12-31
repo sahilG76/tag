@@ -2,7 +2,7 @@ import APIClient
 import Foundation
 
 /// Who can see a board: only its owner, or the owner's friends too.
-enum BoardVisibility: String, Hashable, Sendable {
+enum BoardVisibility: String, CaseIterable, Hashable, Sendable {
     case `private`
     case friends
 
@@ -19,6 +19,14 @@ enum BoardVisibility: String, Hashable, Sendable {
     /// The line under a board's name in its header: `private` or `friends can see`.
     var headerLabel: String {
         self == .private ? "private" : "friends can see"
+    }
+
+    /// The line under the Private | Friends choice for a new board.
+    var choiceCaption: String {
+        switch self {
+        case .private: "Only you can see it. You can change this anytime."
+        case .friends: "Your friends can see it. You can change this anytime."
+        }
     }
 
     /// The toast after switching a board to this visibility.
@@ -110,6 +118,17 @@ struct SavedTag: Identifiable, Hashable, Sendable {
         case 1: "In \(boardNames[0])"
         default: "In \(boardNames.count) boards"
         }
+    }
+}
+
+extension Components.Schemas.PostBoard {
+    /// Builds the API's request for a new board.
+    ///
+    /// - Parameters:
+    ///   - name: The board's name.
+    ///   - visibility: Who can see it.
+    init(name: String, visibility: BoardVisibility) {
+        self.init(name: name, visibility: visibility == .friends ? .friends : ._private)
     }
 }
 

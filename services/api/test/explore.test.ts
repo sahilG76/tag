@@ -168,7 +168,13 @@ describe("Explore", () => {
   });
 
   beforeEach(async () => {
-    for (const table of ["impressions", "feed_snapshots", "tags", "user_taste"] as const) {
+    for (const table of [
+      "impressions",
+      "feed_snapshots",
+      "tags",
+      "hidden_products",
+      "user_taste",
+    ] as const) {
       await db.deleteFrom(table).where("user_id", "=", me.id).execute();
     }
     await db
@@ -274,6 +280,47 @@ describe("Explore", () => {
     const served = own(second.products.map((product) => product.id));
     expect(served.slice(0, expected.length)).toEqual(expected);
     expect(second.products.every((product) => product.available && !product.tagged)).toBe(true);
+  });
+
+  it("hides a product from an open feed and later ones, not from search, until Undo", async () => {
+    await pickTaste([minimal]);
+    const first = await explore("?limit=5");
+    const shown = first.products.map((product) => product.id);
+    const ahead = (await explore(`?limit=5&cursor=${first.nextCursor}`)).products[0]?.id as string;
+    for (const id of [shown[0], ahead]) {
+      expect((await call("PUT", `/explore/hidden/${id}`)).status).toBe(204);
+    }
+
+    const next = await explore(`?limit=5&cursor=${first.nextCursor}`);
+    expect(next.products).toHaveLength(5);
+    expect(next.products.map((product) => product.id)).not.toContain(ahead);
+    const { matched, random } = await findCandidates(db, await loadViewer(db, me.id));
+    expect([...matched, ...random]).not.toContain(ahead);
+    const viewer = await loadViewer(db, other.id);
+    const theirs = await findCandidates(db, viewer);
+    expect([...theirs.matched, ...theirs.random]).toContain(ahead);
+    const search = await call("GET", "/search?q=explore%20product&limit=1");
+    const total = ((await search.json()) as { total: number }).total;
+
+    expect((await call("DELETE", `/explore/hidden/${ahead}`)).status).toBe(204);
+    const again = await call("GET", "/search?q=explore%20product&limit=1");
+    expect(((await again.json()) as { total: number }).total).toBe(total);
+    const restored = await explore(`?limit=5&cursor=${first.nextCursor}`);
+    expect(restored.products[0]?.id).toBe(ahead);
+  });
+
+  it("shows less of a style after several hides, and still shows its category", async () => {
+    await pickTaste([minimal, western, coats]);
+    const westernShare = (ids: string[]) =>
+      ids.slice(0, 48).filter((id) => styleOf.get(id) === western).length;
+    const before = westernShare(await ranking());
+
+    const four = products.filter((product) => product.style === western).slice(0, 4);
+    for (const { id } of four) await call("PUT", `/explore/hidden/${id}`);
+
+    const after = await ranking();
+    expect(westernShare(after)).toBeLessThan(before / 2);
+    expect(own(after.slice(0, 48)).length).toBeGreaterThan(40);
   });
 
   it("answers 410 for an expired cursor and for someone else's", async () => {

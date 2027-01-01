@@ -207,6 +207,16 @@ private func makeTag(id: String, productID: String, boardIDs: [String]) -> Saved
         dismissAll()
     }
 
+    @Test func aConfirmedSaveIsReportedAndAFailedOneIsNot() async {
+        var saved: [String] = []
+        store.onSaved = { saved.append($0) }
+        backend.failOnce = ["tag"]
+        await tag(to: [])
+        #expect(saved.isEmpty)
+        await tag(to: [])
+        #expect(saved == ["p1"])
+    }
+
     // MARK: - Deleting a board
 
     @Test func aDeletedBoardIsNeverOfferedAgainAndItsTagsStay() async {

@@ -111,6 +111,10 @@ function showable(viewer: Viewer) {
     and not exists (
       select 1 from tags where tags.user_id = ${viewer.id} and tags.product_id = products.id
     )
+    and not exists (
+      select 1 from hidden_products
+      where hidden_products.user_id = ${viewer.id} and hidden_products.product_id = products.id
+    )
     and ${inBrowse(viewer)}
   )`;
 }
@@ -121,7 +125,7 @@ function brandMost(total: number) {
 
 /**
  * Finds the products to score (Tech Spec §6.2 step 1): listed, available, with a photo, not
- * tagged by the viewer and in what they browse. Unisex products and ones with no department are in
+ * tagged or hidden by the viewer and in what they browse. Unisex products and ones with no department are in
  * every choice.
  *
  * @param db - The database.
@@ -376,8 +380,8 @@ export async function findSnapshot(
 }
 
 /**
- * Serves one page of a snapshot and logs its impressions. Products tagged, unlisted, sold out,
- * left without a photo or outside what the viewer browses since the ranking are skipped, and later
+ * Serves one page of a snapshot and logs its impressions. Products tagged, hidden, unlisted, sold
+ * out, left without a photo or outside what the viewer browses since the ranking are skipped, and later
  * ones fill the page.
  *
  * @param db - The database.

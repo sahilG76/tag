@@ -12,6 +12,7 @@ import {
   touchBoards,
 } from "../board-items.js";
 import type { Db } from "../db.js";
+import { unhideProduct } from "../hidden-products.js";
 import { requireSession, type SessionEnv } from "../middleware/session.js";
 import { recordTasteEvent, tagEvent } from "../taste.js";
 import {
@@ -82,7 +83,8 @@ const TagErrorSchema = z
   })
   .openapi("TagError");
 
-const AlreadyTaggedSchema = z
+/** The refusal when the viewer has a Tag of the product. */
+export const AlreadyTaggedSchema = z
   .object({
     error: z.literal("already_tagged"),
     tagId: z.uuid().openapi({ description: "The viewer's Tag of this product." }),
@@ -106,7 +108,7 @@ const postTagRoute = defineRoute({
   operationId: "postTag",
   tags: ["tags"],
   summary: "Tag a product from the save sheet",
-  description: `Saves the product to the viewer's Tags and appends it to each picked board. With no boards it is Skip: saved privately to Tags only. The price at save is read from the product. One Tag per person per product.`,
+  description: `Saves the product to the viewer's Tags and appends it to each picked board. With no boards it is Skip: saved privately to Tags only. The price at save is read from the product. One Tag per person per product. A product hidden from Explore no longer is.`,
   security: sessionSecurity,
   request: {
     body: { required: true, content: { "application/json": { schema: PostTagSchema } } },
@@ -309,6 +311,7 @@ export function tagRoutes({ db, auth }: TagRoutesDeps) {
             .executeTakeFirst();
           if (!tag) return { error: "already_tagged" as const };
           await appendToBoards(trx, owned, [tag.id]);
+          await unhideProduct(trx, viewerId, product.id);
           await recordTasteEvent(trx, viewerId, product.id, tagEvent(body.source, owned.length));
           return { tagId: tag.id };
         });

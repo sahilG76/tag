@@ -70,6 +70,13 @@ export interface Friendships {
   created_at: Generated<Timestamp>;
 }
 
+export interface HiddenProducts {
+  user_id: string;
+  product_id: string;
+  taste: Json;
+  created_at: Generated<Timestamp>;
+}
+
 export interface ImportRuns {
   id: Generated<string>;
   source_id: string;
@@ -334,6 +341,7 @@ export interface Database {
   feed_snapshots: FeedSnapshots;
   friend_requests: FriendRequests;
   friendships: Friendships;
+  hidden_products: HiddenProducts;
   import_runs: ImportRuns;
   impressions: Impressions;
   invites: Invites;

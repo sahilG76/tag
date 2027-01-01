@@ -16,9 +16,13 @@ struct TagDetailView: View {
     @Environment(APIStore.self) private var api
     @Environment(TagStore.self) private var tags
     @Environment(RecentlyViewed.self) private var recentlyViewed
+    @Environment(\.dismiss) private var dismiss
     @State private var model = TagDetailModel()
     @State private var storePage: StorePage?
 
+    private static let summarySpacing: CGFloat = 6
+    private static let quickActionsSize: CGFloat = 44
+    private static let storeRowOutset = (quickActionsSize - Theme.Typography.overline.lineHeight) / 2
     private static let factsTopPadding = 6 + Theme.Spacing.space2
 
     var body: some View {
@@ -39,7 +43,7 @@ struct TagDetailView: View {
                         }
                     summary
                         .padding(.horizontal, Theme.Spacing.space6)
-                        .padding(.top, Theme.Spacing.space6)
+                        .padding(.top, Theme.Spacing.space6 - Self.storeRowOutset)
                     facts
                         .padding(.horizontal, Theme.Spacing.space6)
                         .padding(.top, Self.factsTopPadding)
@@ -94,11 +98,21 @@ struct TagDetailView: View {
     }
 
     private var summary: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(card.store.uppercased())
-                .font(Theme.Typography.overline.font)
-                .tracking(0.72)
-                .foregroundStyle(Theme.colors.muted)
+        VStack(alignment: .leading, spacing: Self.summarySpacing) {
+            HStack(spacing: Theme.Spacing.space2) {
+                Text(card.store.uppercased())
+                    .font(Theme.Typography.overline.font)
+                    .tracking(0.72)
+                    .foregroundStyle(Theme.colors.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !tags.isTagged(card) {
+                    QuickActionsButton(product: card, color: Theme.colors.text) { dismiss() }
+                        .background(Theme.colors.surface, in: .circle)
+                        .padding(.trailing, -Theme.Spacing.space2)
+                }
+            }
+            .frame(minHeight: Self.quickActionsSize)
+            .padding(.bottom, -Self.summarySpacing)
             Text(card.title)
                 .font(Theme.Typography.title.font)
                 .foregroundStyle(Theme.colors.text)

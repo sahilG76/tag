@@ -21,6 +21,7 @@ struct ExploreScreen: View {
 
     @Environment(SessionModel.self) private var session
     @Environment(TagStore.self) private var tags
+    @Environment(HiddenProducts.self) private var hidden
     @Environment(\.scenePhase) private var scenePhase
     @State private var feed: ExploreFeedModel
     @State private var viewed: ViewedCards
@@ -87,8 +88,10 @@ struct ExploreScreen: View {
         .padding(.bottom, Theme.Spacing.space3)
     }
 
+    private var hasCards: Bool { feed.products.contains { !hidden.ids.contains($0.id) } }
+
     @ViewBuilder private var content: some View {
-        if feed.phase == .loaded, !feed.products.isEmpty {
+        if feed.phase == .loaded, hasCards || feed.hasMore {
             grid
         } else {
             VStack(spacing: 0) {
@@ -117,7 +120,9 @@ struct ExploreScreen: View {
     private var grid: some View {
         ProductResultsGrid(
             products: feed.products,
+            hidden: hidden.ids,
             layout: layout,
+            hasQuickActions: true,
             source: .explore,
             hasMore: feed.hasMore,
             loadMoreFailed: feed.loadMoreFailed,
@@ -138,6 +143,7 @@ struct ExploreScreen: View {
         .environment(api)
         .environment(SessionModel(backend: APISessionBackend(api: api)))
         .environment(tags)
+        .environment(HiddenProducts(backend: APIHiddenProductsBackend(api: api), tags: tags))
         .environment(RecentlyViewed(accountID: nil))
         .preferredColorScheme(.dark)
 }

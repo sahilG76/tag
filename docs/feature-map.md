@@ -107,7 +107,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile** (`App/Ro
 
 | Screen | What it is | Code |
 |---|---|---|
-| Explore | One ranked masonry feed | `Explore/ExploreView.swift` |
+| Explore | One ranked masonry feed. Press and hold a card, or tap its …, for the Quick actions menu | `Explore/ExploreView.swift` |
 | Search | Search bar with recent and suggested searches, before any results | `Explore/SearchView.swift` |
 | Search results | Results with Filters · Department · Color · Price chips | `Explore/SearchView.swift` |
 | Filters sheet | Sort, Department, Color, Price, "Show N results" | `Explore/FiltersSheet.swift` |
@@ -135,6 +135,7 @@ Three tabs on a floating tab bar: **Friends**, **Explore**, **Profile** (`App/Ro
 |---|---|---|
 | Move and Scale | Opens on a photo picked in Make your profile or Edit profile: drag, pinch or double-tap to choose the part inside the circle, then Choose or Cancel | `Shared/MoveAndScaleView.swift` |
 | Product card | The card on Explore, search and friend board grids: photo, title, price · store, Tag button. Compact shows only the photo and button. Boards and Tags use their own version (`Profile/SavedTagCardView.swift`) | `Shared/ProductCardView.swift` |
+| Quick actions menu | One item, Suggest less like this: hides the product from Explore, with Undo in the toast. On an Explore card (press and hold, or the … beside its text; Compact has press and hold only) and on Tag detail (the … level with the store name), until the product is tagged | `Shared/QuickActions.swift` |
 | Save sheet | Opened by the Tag button: pick boards, + New board (name it and pick Private or Friends), Skip, Remove from my Tags | `Tagging/SaveSheet.swift` |
 | Tag detail | Full product view: photos, price, department, fit note, View at [store], style label once saved. For a hidden brand: no photos, "No longer available", and no View at [store]. From a friend it also says whose board it came from (`Friends/FriendTagDetailView.swift`) | `Shared/TagDetailView.swift` |
 | Store page | The product at its store, in a browser inside the app. Opens from View at [store] | `Shared/SafariView.swift` |

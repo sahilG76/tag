@@ -119,6 +119,8 @@ def add_people(db: Connection) -> None:
         "insert into impressions (user_id, product_id, surface) values (%(ava)s, %(product)s, 'do-not-copy')",
         "insert into clicks (user_id, product_id, surface) values (%(ava)s, %(product)s, 'detail')",
         "insert into feed_snapshots (user_id, product_ids) values (%(ava)s, array[%(product)s::uuid])",
+        """insert into hidden_products (user_id, product_id, taste)
+             values (%(ava)s, %(product)s, '[{"dim": "brand", "dim_id": "do-not-copy", "score": -1}]')""",
         "insert into search_queries (query, day) values ('do-not-copy', date_trunc('day', now(), 'UTC'))",
         "insert into jobs (kind, payload, run_after) values ('do-not-copy', '{}', 'infinity')",
         "insert into label_candidates (name) values ('do-not-copy')",

@@ -40,7 +40,7 @@ final class TagStore {
         var id: String { product.id }
     }
 
-    /// A short message above the tab bar: olive dot for success, red dot with Retry for a failure.
+    /// A short message above the tab bar: olive dot for success, with Undo when it can be undone, red dot with Retry for a failure.
     struct Toast: Identifiable, Equatable {
         enum Kind: Equatable {
             case success
@@ -51,6 +51,8 @@ final class TagStore {
         let message: String
         let kind: Kind
         let retry: (() -> Void)?
+        /// Takes back what the toast reports, from its Undo button.
+        var undo: (() -> Void)?
 
         static func == (lhs: Toast, rhs: Toast) -> Bool { lhs.id == rhs.id }
     }
@@ -108,6 +110,9 @@ final class TagStore {
 
     /// The viewer's boards, shared with Profile.
     let boards: BoardsModel
+
+    /// Told each product whose Tag was just saved.
+    @ObservationIgnored var onSaved: (_ productID: String) -> Void = { _ in }
 
     @ObservationIgnored private let backend: any TaggingBackend
     @ObservationIgnored private let sharePrompt: SharePrompt
@@ -412,6 +417,7 @@ final class TagStore {
             guard let self else { return }
             let current = boardsVersion(for: productID) == startVersion && !isBoardsChangePending(for: productID)
             entries[productID]?.confirmed = Confirmed(tagged: true, tagID: tag.id, boardIDs: current ? tag.boardIDs : nil)
+            onSaved(productID)
             if request.mode == .new {
                 Analytics.capture(.tagSaved, properties: ["source": request.source.rawValue, "boards": ids.count])
             }
@@ -516,6 +522,7 @@ final class TagStore {
     }
 
     private func show(_ toast: Toast) {
+        if toast.undo != nil { toasts.removeAll { $0.undo != nil } }
         switch toast.kind {
         case .failure:
             let index = toasts.firstIndex { $0.kind == .success } ?? toasts.endIndex

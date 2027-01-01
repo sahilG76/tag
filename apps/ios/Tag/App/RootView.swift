@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The app's three tabs on the system's floating tab bar: Friends, Explore and Profile. A deep link such as `tag://explore` selects a tab.
 ///
-/// It owns the app-wide ``TagStore``, the signed-in person's ``AccountStore``, the ``BoardsModel`` it shares with Profile, the
+/// It owns the app-wide ``TagStore``, the ``HiddenProducts`` of this session, the signed-in person's ``AccountStore``, the ``BoardsModel`` it shares with Profile, the
 /// ``FriendsListModel`` Friends and Profile count friends with and the account's ``RecentlyViewed`` products, so tagged state and boards start fresh with each session, and shows the save
 /// sheet and toasts over every tab.
 struct RootView: View {
@@ -24,6 +24,7 @@ struct RootView: View {
             accountID: session.userID?.uuidString.lowercased(),
             account: APIAccountBackend(api: api),
             friends: APIFriendsBackend(client: api.client),
+            hidden: APIHiddenProductsBackend(api: api),
             isSignedIn: { [session, userID = session.userID] in session.userID == userID }
         ) { [api] accountID in
             TagStore.live(api: api, accountID: accountID)
@@ -34,6 +35,7 @@ struct RootView: View {
 private struct Tabs: View {
     @State private var selection: AppTab
     @State private var tags: TagStore
+    @State private var hidden: HiddenProducts
     @State private var recentlyViewed: RecentlyViewed
     @State private var account: AccountStore
     @State private var friends: FriendsListModel
@@ -41,10 +43,12 @@ private struct Tabs: View {
 
     init(
         initialTab: AppTab, accountID: String?, account: any AccountBackend, friends: any FriendsBackend,
-        isSignedIn: @escaping @MainActor () -> Bool, makeTags: (String?) -> TagStore
+        hidden: any HiddenProductsBackend, isSignedIn: @escaping @MainActor () -> Bool, makeTags: (String?) -> TagStore
     ) {
         _selection = State(initialValue: initialTab)
-        _tags = State(initialValue: makeTags(accountID))
+        let tags = makeTags(accountID)
+        _tags = State(initialValue: tags)
+        _hidden = State(initialValue: HiddenProducts(backend: hidden, tags: tags))
         _recentlyViewed = State(initialValue: RecentlyViewed(accountID: accountID))
         _account = State(initialValue: AccountStore(
             backend: account, accountID: accountID, isSignedIn: isSignedIn
@@ -80,6 +84,7 @@ private struct Tabs: View {
             }
         }
         .environment(tags)
+        .environment(hidden)
         .environment(tags.boards)
         .environment(recentlyViewed)
         .environment(account)

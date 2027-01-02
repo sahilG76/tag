@@ -37,7 +37,31 @@ enum APIEnvironment: Equatable, Sendable {
         #endif
     }
 
+    /// The environment the share extension uses: the app's current one. Release builds always use production.
+    ///
+    /// - Parameter item: The Keychain item the app leaves its environment in.
+    static func sharedByApp(in item: SharedKeychainItem = sharedItem) -> APIEnvironment {
+        #if DEBUG
+        return item.read().flatMap(APIEnvironment.init(origin:)) ?? .production
+        #else
+        return .production
+        #endif
+    }
+
+    /// The Keychain item a debug build leaves its environment in for the share extension.
+    static let sharedItem = SharedKeychainItem(service: "com.sahbuilds.tag.environment", account: "current")
+
     #if DEBUG
+    /// Tells the share extension to use this environment. Production clears what was shared.
+    ///
+    /// - Parameter item: The Keychain item the extension reads.
+    func shareWithExtension(in item: SharedKeychainItem = sharedItem) {
+        switch self {
+        case .production: item.delete()
+        case .custom(let url): try? item.save(url.absoluteString)
+        }
+    }
+
     /// The launch argument naming an API origin, and the `UserDefaults` key it is remembered under.
     static let overrideKey = "apiBaseURL"
 

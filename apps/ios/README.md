@@ -6,6 +6,7 @@ SwiftUI, iOS 26+, with Observation. See [MVP Tech Spec §7](https://linear.app/s
 |---|---|
 | `Tag.xcodeproj` | The app (`Tag`) and its unit tests (`TagTests`), scheme `Tag`. Folders are synchronized: add files on disk, not in the project |
 | `Tag/` | App sources: `App/` (entry, floating tab bar), one folder per tab, `Shared/` (product card, masonry grid, Tag detail, and `tagRefreshable`, the pull to refresh every page uses), `Networking/` (API environment and client), `Dev/` (debug only: the API environment sheet, the TEST badge and the unavailable-server screen) |
+| `TagShare/` | The share extension: Tag in the iPhone share menu, embedded in debug builds only. It also builds the few files of `Tag/` it shares with the app, listed in the project as the folder's exceptions for `TagShare` |
 | `TagTests/` | Swift Testing unit tests |
 | [`Packages/APIClient`](Packages/APIClient) | Client generated from `packages/contract/openapi.yaml` |
 | `Packages/DesignTokens` | The generated `Theme` from `packages/tokens` (symlinked) |
@@ -35,6 +36,25 @@ Away from production, a tiny TEST badge under the Dynamic Island names the envir
 ## Sign-in
 
 Signed out, the app shows Welcome; Continue with Google runs the [GoogleSignIn](https://github.com/google/GoogleSignIn-iOS) SDK and sends its ID token and nonce to `POST /api/auth/sign-in/social`. The `set-auth-token` header is kept in the Keychain per API origin (`Tag/Session/`), and every request sends it as `Authorization: Bearer`. The API's session cookie is never kept or sent: every request, the photo upload included, goes through `TagAPI.session`, which has no cookie storage, because the API refuses a sign-in or sign-out that carries a cookie without an `Origin`. Cookies saved by older builds are deleted at launch. At launch and after a debug environment switch, `GET /v1/me` routes to the first incomplete onboarding step, or to the tabs once onboarding is `done`: `GET /v1/friends`, asked at the same time, opens them on Friends for someone with friends, else on Profile (also when it fails or takes over a second longer). A `401` on any request forgets the token, resets analytics and shows Welcome; any other failure keeps the session and shows Can't reach Tag with Try again. The iOS OAuth client id is the `GOOGLE_IOS_CLIENT_ID` build setting (`GIDClientID` in `Info.plist`), and `GOOGLE_REVERSED_CLIENT_ID` registers its URL scheme; the API's `GOOGLE_IOS_CLIENT_ID` must match. Signing in on a simulator needs a real Google account.
+
+## Share menu
+
+`TagShare/` is a share extension that puts Tag in the iPhone share menu for one web page or link ([Send to Tag](../../docs/adr/0001-send-to-tag.md)). For now Share to Tag only shows the store's address and Signed in or Signed out: it sends and saves nothing. Only debug builds embed it, because Release leaves `TagShare.appex` out with `EXCLUDED_SOURCE_FILE_NAMES`.
+
+The app and the extension share the session through the Keychain group `com.sahbuilds.tag.session`, in both targets' entitlements (`Config/*.entitlements`). `$(AppIdentifierPrefix)` puts the signing team in front of it, and `TagSessionKeychainGroup` in each `Info.plist` tells the code the result, so the repo names no team. At launch the app moves sessions that older builds kept for the app alone into the group, so nobody signs in again; until the updated app has been opened once, the extension says Signed out. Debug builds also leave their API environment in the group, so the extension looks for the session of the API the app is on.
+
+To try it on a simulator without a Google account, start a local API as in [Friends](#friends) and run `scripts/verify-ios` with `--signed-in-as ava --keep-signed-in`: without `--keep-signed-in` the sign-in lives in the app's memory and the extension can't see it. Then share a page from Safari.
+
+On an iPhone, pass the team on the command line and let Xcode register the second app id, `com.sahbuilds.tag.share`:
+
+```sh
+xcodebuild build -project Tag.xcodeproj -scheme Tag -configuration Debug \
+  -destination 'generic/platform=iOS' -derivedDataPath ../../.build/phone \
+  -allowProvisioningUpdates -skipPackagePluginValidation -skipMacroValidation \
+  DEVELOPMENT_TEAM=<team id>
+xcrun devicectl device install app --device <device id> \
+  ../../.build/phone/Build/Products/Debug-iphoneos/Tag.app
+```
 
 ## Onboarding
 

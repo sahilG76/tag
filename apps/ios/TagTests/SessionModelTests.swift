@@ -465,6 +465,74 @@ struct KeychainTokenStoreTests {
     }
 }
 
+struct SharedSessionTests {
+    private let account = "https://keychain-test-\(UUID().uuidString).invalid"
+    private let service = "shared-session-test-\(UUID().uuidString)"
+
+    private func query(service: String, group: String? = nil) -> [String: Any] {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        query[kSecAttrAccessGroup as String] = group
+        return query
+    }
+
+    private func saveAsOlderBuild(_ token: String, service: String) {
+        var item = query(service: service)
+        item[kSecValueData as String] = Data(token.utf8)
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        #expect(SecItemAdd(item as CFDictionary, nil) == errSecSuccess)
+    }
+
+    private func readAsExtension(service: String) throws -> String? {
+        var lookup = query(service: service, group: try #require(SharedKeychainItem.group))
+        lookup[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess else { return nil }
+        return (result as? Data).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    @Test func anAppSignedInBeforeTheUpdateStaysSignedInAndTheExtensionSeesIt() throws {
+        let store = KeychainTokenStore(origin: try #require(URL(string: account)))
+        defer { store.delete() }
+        saveAsOlderBuild("before-update", service: KeychainTokenStore.service)
+        #expect(store.read() == "before-update")
+        #expect(try readAsExtension(service: KeychainTokenStore.service) == nil)
+
+        KeychainTokenStore.shareExistingSessions()
+
+        #expect(store.read() == "before-update")
+        #expect(try readAsExtension(service: KeychainTokenStore.service) == "before-update")
+        KeychainTokenStore.shareExistingSessions()
+        #expect(store.read() == "before-update")
+        store.delete()
+        #expect(store.read() == nil)
+    }
+
+    @Test func aSessionAnOlderBuildSavedLaterReplacesTheSharedOne() throws {
+        let item = SharedKeychainItem(service: service, account: account)
+        defer { item.delete() }
+        try item.save("shared")
+        saveAsOlderBuild("newer", service: service)
+
+        SharedKeychainItem.shareExisting(service: service)
+
+        #expect(item.read() == "newer")
+        #expect(try readAsExtension(service: service) == "newer")
+    }
+
+    @Test func aNewSignInIsSharedAndASignOutEndsItForTheExtension() throws {
+        let item = SharedKeychainItem(service: service, account: account)
+        defer { item.delete() }
+        try item.save("token")
+        #expect(try readAsExtension(service: service) == "token")
+        item.delete()
+        #expect(try readAsExtension(service: service) == nil)
+    }
+}
+
 #if DEBUG && targetEnvironment(simulator)
 struct LaunchTokenStoreTests {
     private func file(_ contents: String) throws -> URL {

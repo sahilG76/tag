@@ -62,6 +62,18 @@ import Testing
     }
 
     @MainActor
+    @Test func theShareExtensionFollowsTheAppsEnvironment() throws {
+        let item = SharedKeychainItem(service: "environment-test-\(UUID().uuidString)", account: "current")
+        defer { item.delete() }
+        #expect(APIEnvironment.sharedByApp(in: item) == .production)
+        let test = try #require(APIEnvironment(origin: "http://localhost:3000"))
+        test.shareWithExtension(in: item)
+        #expect(APIEnvironment.sharedByApp(in: item) == test)
+        APIEnvironment.production.shareWithExtension(in: item)
+        #expect(APIEnvironment.sharedByApp(in: item) == .production)
+    }
+
+    @MainActor
     @Test func switchingBackFindsEachAccountStillSignedIn() throws {
         let defaults = defaults(nil)
         let first = try #require(APIEnvironment(origin: "https://first-\(UUID().uuidString).example"))
